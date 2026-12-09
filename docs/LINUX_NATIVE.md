@@ -111,6 +111,17 @@ On a CPU with all of x86-64-v3 (AVX2, BMI1/2, FMA, F16C, LZCNT, MOVBE: every AVX
 build targets it, about 3.7% faster on the Deck; float results are unchanged (`-ffp-contract=off`).
 `DES_MARCH=0` builds for plain x86-64 + AVX2 instead.
 
+`DES_LIFT_OPT` (on; `DES_LIFT_OPT=0` turns it off): the build compiles `tools/lift_opt.py`'s rewrite of the lifted
+PPU code (a copy under the build folder; `port/recompiled` stays what the lifter and `patches/lifted-code*.patch`
+made). The passes are described at the top of that script: the guest memory accesses test one byte of a page table
+instead of a per-function snapshot, range compare, watch globals and SPU-reservation bitmap; the call-return drain is
+one test of a thread-local pointer; XER.SO (never set) is dropped from every compare; a compare that only feeds a
+branch is compared directly and its `cr` store dropped when the field is dead under the PowerPC ABI; dead callee-saved
+register spills go; each function takes `ctx` as `__restrict`. About 45% fewer host instructions in a typical lifted
+function and ~30% less code. The debug TOC-register check after every call is compiled only with `-DDS_TOC_CHECK`.
+`tools/tests/test_lift_opt.py` pins the passes' edge cases (`python3 -m unittest test_lift_opt` in `tools/tests`).
+A PGO profile made before this does not match the rewritten code: make a new one (below).
+
 **Making a PGO profile** (the profile is built from the disc's code, 40 MB, so it stays out of the repo): an
 instrumented build, one run through the scene you want fast, then the merge.
 ```sh

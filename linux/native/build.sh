@@ -27,6 +27,8 @@
 #                     link). Changing it reconfigures the build folder, which then rebuilds everything
 #   DES_PGO=<file>    an llvm-profdata profile to optimize with (-fprofile-use); see docs/LINUX_NATIVE.md.
 #                     Default: port/pgo/des.profdata when it exists (DES_PGO=0: none)
+#   DES_LIFT_OPT=0    build from the lifter's output as it is, not tools/lift_opt.py's rewrite of it (default: the
+#                     rewrite; see that script's header). Changing it reconfigures the build folder, which rebuilds
 #   DES_MARCH=0       build for plain x86-64 + AVX2 instead of x86-64-v3 (used when the CPU has all of v3)
 #   DES_DISTROBOX=<name>  the distrobox container the build step compiles in. On SteamOS (no compiler on the
 #                     host, and an older glibc than a current toolchain builds for) the default is "des-build"
@@ -147,7 +149,7 @@ for s in $steps; do
     mkdir -p "$DES_ROOT/hdd0" "$DES_ROOT/hdd1" "$DES_ROOT/no_flash" "$DES_ROOT/logs"
     if [ -n "$BOX" ]; then
       echo "  compiling in the distrobox container '$BOX'"
-      distrobox enter "$BOX" -- env DES_DISTROBOX= DES_BUILD="$DES_BUILD" DES_LTO="${DES_LTO:-}" DES_PGO="${DES_PGO:-}" DES_PGO_GEN="${DES_PGO_GEN:-}" \
+      distrobox enter "$BOX" -- env DES_DISTROBOX= DES_BUILD="$DES_BUILD" DES_LTO="${DES_LTO:-}" DES_PGO="${DES_PGO:-}" DES_PGO_GEN="${DES_PGO_GEN:-}" DES_LIFT_OPT="${DES_LIFT_OPT:-}" \
         JOBS="${JOBS:-}" DES_NESTED=1 bash "$here/build.sh" build | grep --line-buffered -v '^==> ' || exit 1
       echo "$BOX" >"$DES_BUILD/.distrobox"
     else
@@ -182,6 +184,7 @@ for s in $steps; do
       cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
             -DCMAKE_C_COMPILER="$(command -v clang)" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
             -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$lflags" \
+            -DDS_LIFT_OPT=$([ "${DES_LIFT_OPT:-1}" = 0 ] && echo OFF || echo ON) \
             -DDS_AVX2=$avx -DDS_BOOT_HARNESS=ON -DPS3RECOMP_BUILD_TESTS=OFF \
             -DPS3RECOMP_FFMPEG_RUNTIME=ON -DPS3RECOMP_RSX_VULKAN=ON \
             -DPS3RECOMP_DIR="$DES_ROOT/deps/ps3recomp" -DRECOMP_DIR="$DES_ROOT/port/recompiled" \

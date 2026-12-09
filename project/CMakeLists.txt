@@ -51,6 +51,31 @@ if(NOT EXISTS "${RECOMP_DIR}/ppu_recomp.h")
         "or point -DRECOMP_DIR= at wherever it already is.")
 endif()
 
+# DS_LIFT_OPT: build from tools/lift_opt.py's rewrite of the lifted PPU code (a copy under the build
+# folder, so port/recompiled stays what the lifter plus patches/lifted-code*.patch made, for
+# patch_sync). The passes are listed in that script; DS_LIFT_OPT_PASSES picks a subset.
+option(DS_LIFT_OPT "Optimise the lifted PPU code with tools/lift_opt.py" OFF)
+set(DS_LIFT_OPT_PASSES "drain,mem,so,cs,cr,noalias" CACHE STRING "tools/lift_opt.py --passes")
+set(DS_LIFT_OPT_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../tools/lift_opt.py")
+if(DS_LIFT_OPT)
+    if(NOT EXISTS "${DS_LIFT_OPT_SCRIPT}")
+        message(FATAL_ERROR "DS_LIFT_OPT: ${DS_LIFT_OPT_SCRIPT} is missing")
+    endif()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    file(GLOB DS_LIFT_OPT_IN CONFIGURE_DEPENDS "${RECOMP_DIR}/*")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DS_LIFT_OPT_IN} "${DS_LIFT_OPT_SCRIPT}")
+    set(DS_LIFT_OPT_DIR "${CMAKE_BINARY_DIR}/lift_opt")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${DS_LIFT_OPT_SCRIPT}" "${RECOMP_DIR}" "${DS_LIFT_OPT_DIR}"
+                            --passes "${DS_LIFT_OPT_PASSES}"
+                    RESULT_VARIABLE DS_LIFT_OPT_RC OUTPUT_VARIABLE DS_LIFT_OPT_OUT ERROR_VARIABLE DS_LIFT_OPT_ERR)
+    if(NOT DS_LIFT_OPT_RC EQUAL 0)
+        message(FATAL_ERROR "tools/lift_opt.py failed:\n${DS_LIFT_OPT_OUT}${DS_LIFT_OPT_ERR}")
+    endif()
+    string(REGEX MATCH "lift_opt: [0-9]+ files, [0-9]+ written" DS_LIFT_OPT_SUMMARY "${DS_LIFT_OPT_OUT}")
+    message(STATUS "Lift optimiser: ${DS_LIFT_OPT_SUMMARY} (${DS_LIFT_OPT_PASSES}) -> ${DS_LIFT_OPT_DIR}")
+    set(RECOMP_DIR "${DS_LIFT_OPT_DIR}")
+endif()
+
 # The lifted translation units. A game's lift is hundreds of generated files,
 # so they are globbed rather than listed; re-run CMake after a fresh lift.
 file(GLOB RECOMP_SOURCES CONFIGURE_DEPENDS
@@ -395,12 +420,19 @@ if(NOT MSVC AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MA
         set(DS_PPU_SIMD "${DS_PPU_SIMD};-mavx2;-mfma")
     endif()
 endif()
+# Lifted code reads a few globals of the executable (vm_base, ppu_pgcls) on every function entry: direct
+# RIP-relative accesses instead of a GOT load per access, and no 256-bit moves (their vzeroupper ahead of
+# every call) for the _cs_ register copies.
+if(DS_LIFT_OPT AND NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(DS_PPU_OPT_FLAGS_SEMI ";-fdirect-access-external-data;-mprefer-vector-width=128")
+endif()
 if(MSVC)
     set_source_files_properties(${RECOMP_SOURCES} PROPERTIES
         COMPILE_OPTIONS "/w;/bigobj${DS_PPU_SIMD}")
 else()
     set_source_files_properties(${RECOMP_SOURCES} PROPERTIES
-        COMPILE_OPTIONS "-w;-ffp-contract=off${DS_PPU_SIMD}")
+        COMPILE_OPTIONS "-w;-ffp-contract=off${DS_PPU_SIMD}${DS_PPU_OPT_FLAGS_SEMI}")
 endif()
 
 # The lifted PPU units HighGraphics spends ~90% of its lifted-code time in
@@ -413,7 +445,7 @@ foreach(u IN LISTS DS_PPU_O2_UNITS)
     if(MSVC)
         set_source_files_properties("${RECOMP_DIR}/ppu_recomp_${u}.cpp" PROPERTIES COMPILE_OPTIONS "/w;/bigobj${DS_PPU_SIMD};-O2")
     else()
-        set_source_files_properties("${RECOMP_DIR}/ppu_recomp_${u}.cpp" PROPERTIES COMPILE_OPTIONS "-w;-ffp-contract=off${DS_PPU_SIMD};-O2")
+        set_source_files_properties("${RECOMP_DIR}/ppu_recomp_${u}.cpp" PROPERTIES COMPILE_OPTIONS "-w;-ffp-contract=off${DS_PPU_SIMD}${DS_PPU_OPT_FLAGS_SEMI};-O2")
     endif()
 endforeach()
 
