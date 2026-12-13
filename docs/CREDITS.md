@@ -54,13 +54,10 @@ by them and contains none of their files.
 
 What is being worked on now. No dates: things ship when they work.
 
-- **Lower resolutions and 4:3:** 360p and 480p internal resolutions for weaker PCs and handhelds, and window
-  shapes like 4:3 (in testing). A true 4:3 picture that fills the screen is being looked into.
-- **Android:** plays at 30 fps on the Pixel 10 Pro XL and the AYN Thor; more devices and more speed next.
-- **One launcher everywhere:** the same launcher on Windows, Linux and macOS.
-- **Co-op:** seamless-style co-op is experimental; more testing over the Internet and fixes for its known limits.
-- **Speed on older PCs:** 40-60 fps on a GTX 1070 laptop is the goal.
-- **Bug fixes:** whatever you report (Report a problem below).
+- **More Android optimizations,** for the AYN Thor and other handhelds and phones.
+- **General optimizations and bug fixes:** whatever you report (Report a problem below).
+- **One launcher across all platforms:** the same launcher on Windows, Linux and macOS.
+- **Sensible suggestions:** good ideas from players get added. Open an issue with yours.
 
 ## Documentation
 
