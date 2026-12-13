@@ -329,6 +329,9 @@ share those**: they are the game.
 
 ## Credits and license
 
+Everyone who made, tested and reported for the port is in [docs/CREDITS.md](docs/CREDITS.md) (also the
+launcher's **Credits** page), with the plans.
+
 - [ps3recomp](https://github.com/sp00nznet/ps3recomp) by Ned Heller / sp00nznet (MIT): the recompiler and runtime.
 - [RPCS3](https://rpcs3.net): its public source provides the PS3 keys; it is the decryption fallback and the
   reference for PS3 behaviour.

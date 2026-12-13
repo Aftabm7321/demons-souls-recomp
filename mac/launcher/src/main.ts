@@ -10,6 +10,7 @@ import { initLog, renderLog, showLog } from "./gamelog";
 import { initMods, refreshMods, renderMods } from "./mods";
 import { initTrophies, refreshTrophies, renderTrophies } from "./trophies";
 import { flashSaved, human } from "./ui";
+import { showCredits } from "./credits";
 
 // ---- types shared with src-tauri/src/lib.rs (camelCase) ----------------------
 export interface Settings {
@@ -215,6 +216,7 @@ function showView(view: string, tab?: string) {
   }
   showControls(view === "controls");
   if (view === "advanced") showTab(tab ?? advancedTab);
+  if (view === "credits") showCredits();
 }
 
 function showTab(tab: string) {

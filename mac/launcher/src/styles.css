@@ -594,3 +594,10 @@ select.pad-pick { min-width: 0; width: auto; margin-left: 6px; padding: 3px 28px
 .inst-row .path { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
 .inst-row input[type="text"] { flex: 1; min-width: 200px; }
 #char-name { width: 220px; }
+
+/* Credits page (credits.ts) */
+.credits p { margin: 10px 0; line-height: 1.5; max-width: 760px; }
+.credits ul { margin: 8px 0 0; padding-left: 20px; max-width: 760px; }
+.credits li { margin: 6px 0; line-height: 1.5; }
+.credits strong { color: var(--text); }
+.credits a { color: var(--accent); }

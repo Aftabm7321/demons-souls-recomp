@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <richedit.h>
 #include <objidl.h>
 #include <winsock2.h>   // after windows.h is fine: WIN32_LEAN_AND_MEAN keeps the old winsock.h out
 #include <iphlpapi.h>   // GetAdaptersAddresses: this PC's addresses for Co-op: Host
@@ -574,7 +575,7 @@ enum {
     ID_PLAY = IDOK, ID_FPS = 100, ID_CUSTOM, ID_FPS_HINT, ID_RES, ID_SHADOW, ID_GAME0, ID_GAME1, ID_GAME2, ID_GAME3,
     ID_FULLSCREEN, ID_MOVIES, ID_GOD, ID_RECORD, ID_DUMP, ID_LETTER, ID_PIN, ID_NOREBUILD, ID_SKIPINTRO, ID_VRR, ID_EXTRA,
     ID_UPDATE, ID_REPORT, ID_CONTROLS, ID_FOLDERS, ID_STATUS, ID_BRSOULS, ID_GPUWARM, ID_LANG, ID_EASY, ID_OMNIROLL, ID_QOL, ID_MANA, ID_ADV, ID_WMIN, ID_WCLOSE, ID_BRSOULS_LBL,
-    ID_POWERSAVE,
+    ID_POWERSAVE, ID_CREDITS,
     ID_COOP, ID_COOP_LBL, ID_COOP_JOIN, ID_COOP_ADDR, ID_COOP_HINT, ID_COOP_NETLBL, ID_COOP_NET, ID_COOP_NETNOTE,
     ID_COOP_LANLBL, ID_COOP_COPY,
     ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): 8 dropdowns, 8 labels
@@ -2040,6 +2041,209 @@ static void on_controls() {
     ShowWindow(g_kw, SW_SHOW);
 }
 
+// Credits (GitHub #67): docs\CREDITS.md shown in a window of its own -- the people who made and tested the port,
+// what it is built on, the plans, and buttons to the guides. Read when the window opens, so new names need no
+// rebuild. Only a little Markdown is used: "# " (the title, left out), "## " a section, "- " a bullet, other lines
+// continue the paragraph or bullet above (the file is wrapped at ~115 columns), **bold** and [text](link) (shown as
+// its text). linux/native/launcher.py and the Mac launcher (mac/launcher/src/credits.ts) read it the same way.
+enum { ID_CR_TEXT = 500, ID_CR_PROJECT, ID_CR_README, ID_CR_GUIDES, ID_CR_NOTES, ID_CR_ISSUES, ID_CR_CLOSE };
+static HWND g_cw;   // the Credits window
+static const wchar_t* const REPO_URL = L"https://github.com/timboat/demons-souls-recomp";
+static void draw_button(const DRAWITEMSTRUCT* d);
+
+struct MdBlock { int kind; wstring text; };   // kind: 0 paragraph, 1 bullet, 2 section title
+static std::vector<MdBlock> md_blocks(const wstring& md) {
+    std::vector<MdBlock> blocks;
+    bool open = false;
+    size_t p = 0;
+    while (p <= md.size()) {
+        size_t e = md.find(L'\n', p);
+        if (e == wstring::npos) e = md.size();
+        wstring ln = md.substr(p, e - p);
+        p = e + 1;
+        if (!ln.empty() && ln.back() == L'\r') ln.pop_back();
+        const size_t b = ln.find_first_not_of(L" \t");
+        const wstring t = b == wstring::npos ? L"" : ln.substr(b);
+        if (t.empty()) { open = false; continue; }
+        if (b == 0 && t.rfind(L"# ", 0) == 0) { open = false; continue; }
+        if (b == 0 && t.rfind(L"## ", 0) == 0) { blocks.push_back({2, t.substr(3)}); open = false; continue; }
+        if (b == 0 && t.rfind(L"- ", 0) == 0) { blocks.push_back({1, t.substr(2)}); open = true; continue; }
+        if (open) blocks.back().text += L" " + t;
+        else { blocks.push_back({0, t}); open = true; }
+    }
+    return blocks;
+}
+// One block's text as RTF: **bold** -> \b, [text](link) -> text, \ { } escaped, the rest of Unicode as \uN?.
+static std::string rtf_inline(const wstring& t) {
+    std::string o;
+    bool bold = false;
+    for (size_t i = 0; i < t.size(); ++i) {
+        const wchar_t c = t[i];
+        if (c == L'*' && i + 1 < t.size() && t[i + 1] == L'*') { o += (bold = !bold) ? "\\b " : "\\b0 "; ++i; continue; }
+        if (c == L'[') {
+            const size_t m = t.find(L"](", i), e = m == wstring::npos ? m : t.find(L')', m);
+            if (e != wstring::npos) { o += rtf_inline(t.substr(i + 1, m - i - 1)); i = e; continue; }
+        }
+        if (c == L'\\' || c == L'{' || c == L'}') { o += '\\'; o += (char)c; }
+        else if (c >= 32 && c < 127) o += (char)c;
+        else o += "\\u" + std::to_string((int)(short)c) + "?";
+    }
+    if (bold) o += "\\b0 ";
+    return o;
+}
+static std::string credits_rtf(const wstring& md) {
+    auto col = [](COLORREF c) {
+        return "\\red" + std::to_string(GetRValue(c)) + "\\green" + std::to_string(GetGValue(c)) + "\\blue" +
+               std::to_string(GetBValue(c)) + ";";
+    };
+    NONCLIENTMETRICSW nm{};
+    nm.cbSize = sizeof nm;
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof nm, &nm, 0);
+    std::string face;
+    for (const wchar_t* f = nm.lfMessageFont.lfFaceName; *f; ++f) face += (*f < 127) ? (char)*f : '?';
+    std::string r = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss " + face + ";}{\\f1\\froman Georgia;}}{\\colortbl;" +
+                    col(nx::TEXT) + col(nx::GOLD) + col(nx::BRIGHT) + "}\\uc1\\f0\\fs19\\cf1 ";
+    bool first = true;
+    for (const MdBlock& b : md_blocks(md)) {
+        if (b.kind == 2)
+            r += std::string("\\pard\\sb") + (first ? "0" : "280") + "\\sa100\\f1\\fs26\\cf2 " + rtf_inline(b.text) +
+                 "\\f0\\fs19\\cf1\\par ";
+        else if (b.kind == 1) r += "\\pard\\fi-220\\li360\\sa50\\tx360 \\bullet\\tab " + rtf_inline(b.text) + "\\par ";
+        else r += "\\pard\\sa120 " + rtf_inline(b.text) + "\\par ";
+        first = false;
+    }
+    return r + "}";
+}
+static std::string read_credits_rtf() {
+    HANDLE f = CreateFileW(at(L"docs\\CREDITS.md").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0,
+                           nullptr);
+    std::string s;
+    if (f != INVALID_HANDLE_VALUE) {
+        char buf[16384];
+        DWORD n;
+        while (ReadFile(f, buf, sizeof buf, &n, nullptr) && n) s.append(buf, n);
+        CloseHandle(f);
+    }
+    if (s.size() >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB && (unsigned char)s[2] == 0xBF)
+        s.erase(0, 3);
+    if (s.empty())
+        s = "docs\\CREDITS.md is missing from this folder. The credits are also on GitHub: "
+            "https://github.com/timboat/demons-souls-recomp/blob/main/docs/CREDITS.md";
+    return credits_rtf(widen(s));
+}
+static void open_url(const wstring& u) { ShellExecuteW(nullptr, L"open", u.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+
+static LRESULT CALLBACK credits_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case ID_CR_PROJECT: open_url(REPO_URL); return 0;
+        case ID_CR_README: open_url(wstring(REPO_URL) + L"#readme"); return 0;
+        case ID_CR_GUIDES: open_url(wstring(REPO_URL) + L"/tree/main/docs"); return 0;
+        case ID_CR_NOTES: open_url(wstring(REPO_URL) + L"/blob/main/docs/NOTES.md"); return 0;
+        case ID_CR_ISSUES: open_url(wstring(REPO_URL) + L"/issues"); return 0;
+        case ID_CR_CLOSE: DestroyWindow(w); return 0;
+        }
+        break;
+    case WM_NOTIFY: {   // a web address in the text was clicked
+        const ENLINK* l = (const ENLINK*)lp;
+        if (l->nmhdr.code == EN_LINK && l->msg == WM_LBUTTONUP) {
+            wstring u((size_t)(l->chrg.cpMax - l->chrg.cpMin), L'\0');
+            TEXTRANGEW tr{l->chrg, u.data()};
+            u.resize(1 + u.size());
+            tr.lpstrText = u.data();
+            SendMessageW(l->nmhdr.hwndFrom, EM_GETTEXTRANGE, 0, (LPARAM)&tr);
+            u.resize(wcslen(u.c_str()));
+            if (u.rfind(L"http", 0) == 0) open_url(u);
+            return 1;
+        }
+        break;
+    }
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT* d = (const DRAWITEMSTRUCT*)lp;
+        if (d->CtlType != ODT_BUTTON) break;
+        draw_button(d);
+        return TRUE;
+    }
+    case WM_CTLCOLORBTN: return (LRESULT)g_br_bg;   // owner-drawn buttons erase with this first
+    case WM_CLOSE: DestroyWindow(w); return 0;
+    case WM_DESTROY: g_cw = nullptr; return 0;
+    }
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+static void on_credits() {
+    if (g_cw) { SetForegroundWindow(g_cw); return; }
+    static bool reg = false;
+    if (!reg) {
+        LoadLibraryW(L"Msftedit.dll");   // RICHEDIT50W: formatting, hanging indents, clickable links
+        WNDCLASSEXW wc{sizeof wc};
+        wc.lpfnWndProc = credits_proc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = g_br_bg;
+        wc.hIcon = (HICON)SendMessageW(g_wnd, WM_GETICON, ICON_BIG, 0);
+        wc.lpszClassName = L"DemonsSoulsCredits";
+        RegisterClassExW(&wc);
+        reg = true;
+    }
+    const int cw = 660, ch = 620, BH = 28, BY = ch - 14 - BH;
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT r{0, 0, S(cw), S(ch)};
+    AdjustWindowRect(&r, style, FALSE);
+    RECT pr;
+    GetWindowRect(g_wnd, &pr);
+    g_cw = CreateWindowExW(0, L"DemonsSoulsCredits", L"Credits - Demon's Souls PC port", style, pr.left + 30,
+                           pr.top + 30, r.right - r.left, r.bottom - r.top, nullptr, nullptr,
+                           GetModuleHandleW(nullptr), nullptr);
+    if (!g_cw) return;
+    if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) {   // the dark title bar of the main window
+        typedef HRESULT(WINAPI * SetAttr)(HWND, DWORD, LPCVOID, DWORD);
+        if (SetAttr set = (SetAttr)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute")) {
+            const BOOL dark = TRUE;
+            const COLORREF caption = nx::BG, text = nx::TEXT, edge = nx::PANEL_EDGE;
+            set(g_cw, 20, &dark, sizeof dark);
+            set(g_cw, 35, &caption, sizeof caption);
+            set(g_cw, 36, &text, sizeof text);
+            set(g_cw, 34, &edge, sizeof edge);
+        }
+    }
+    auto make = [&](const wchar_t* cls, const wchar_t* text, DWORD st, int id, int x, int y, int w, int h) {
+        HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | st, S(x), S(y), S(w), S(h), g_cw,
+                                 (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(c, WM_SETFONT, (WPARAM)g_font, FALSE);
+        return c;
+    };
+    HWND t = make(L"RICHEDIT50W", L"", ES_MULTILINE | ES_READONLY | WS_VSCROLL | ES_AUTOVSCROLL | ES_NOHIDESEL,
+                  ID_CR_TEXT, 14, 14, cw - 28, BY - 28);
+    SendMessageW(t, EM_SETBKGNDCOLOR, 0, (LPARAM)nx::PANEL);
+    if (HMODULE ux = LoadLibraryW(L"uxtheme.dll")) {   // a dark scroll bar (Windows 10 1809 and later; else the usual one)
+        typedef HRESULT(WINAPI * SetTheme)(HWND, LPCWSTR, LPCWSTR);
+        if (SetTheme set = (SetTheme)(void*)GetProcAddress(ux, "SetWindowTheme")) set(t, L"DarkMode_Explorer", nullptr);
+    }
+    SendMessageW(t, EM_AUTOURLDETECT, TRUE, 0);
+    SendMessageW(t, EM_SETEVENTMASK, 0, ENM_LINK);
+    RECT fr;   // a margin inside the box
+    SendMessageW(t, EM_GETRECT, 0, (LPARAM)&fr);
+    InflateRect(&fr, -S(10), -S(6));
+    SendMessageW(t, EM_SETRECT, 0, (LPARAM)&fr);
+    const std::string rtf = read_credits_rtf();
+    SETTEXTEX st{ST_DEFAULT, CP_ACP};
+    SendMessageW(t, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)rtf.c_str());
+    SendMessageW(t, EM_SETSEL, 0, 0);
+    struct B { int id; const wchar_t* text; int w; };
+    const B bs[] = {{ID_CR_PROJECT, L"Project page", 104}, {ID_CR_README, L"README", 80}, {ID_CR_GUIDES, L"Guides", 76},
+                    {ID_CR_NOTES, L"Development log", 124}, {ID_CR_ISSUES, L"Issues", 72}};
+    int x = 14;
+    for (const B& b : bs) {
+        make(WC_BUTTONW, b.text, BS_OWNERDRAW | WS_TABSTOP, b.id, x, BY, b.w, BH);
+        x += b.w + 6;
+    }
+    make(WC_BUTTONW, L"Close", BS_OWNERDRAW | WS_TABSTOP, ID_CR_CLOSE, cw - 14 - 88, BY, 88, BH);
+    ShowWindow(g_cw, SW_SHOW);
+    SetFocus(GetDlgItem(g_cw, ID_CR_CLOSE));
+}
+
 static void on_folders() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_F_SAVES, L"Saves");
@@ -2244,7 +2448,7 @@ static void create_controls() {
     g_page_main.clear();
     g_page_adv.clear();
     g_ring_ids = {ID_EASY, ID_OMNIROLL, ID_MANA};
-    g_links = {ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT};
+    g_links = {ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_CREDITS};
     auto main_ = [](HWND h) { g_page_main.push_back(GetDlgCtrlID(h)); return h; };
     auto adv_ = [](HWND h) { g_page_adv.push_back(GetDlgCtrlID(h)); return h; };
 
@@ -2440,15 +2644,16 @@ static void create_controls() {
     y += 54;
     struct Link { int id; const wchar_t* text; int w; const wchar_t* tip; };
     const Link links[] = {
-        {ID_ADV, L"Advanced", 92, L"Shadows, picture options (anti-aliasing, sharpening, colour), recording, CPU "
+        {ID_ADV, L"Advanced", 84, L"Shadows, picture options (anti-aliasing, sharpening, colour), recording, CPU "
                                   L"pinning, texture dumps, keys and Extra settings."},
-        {ID_CONTROLS, L"Controls", 92, L"Change the keyboard and mouse keys. The game's button prompts follow them."},
-        {ID_FOLDERS, L"Folders \u25b4", 92, L"Saves, logs, recordings, texture and model folders."},
+        {ID_CONTROLS, L"Controls", 82, L"Change the keyboard and mouse keys. The game's button prompts follow them."},
+        {ID_FOLDERS, L"Folders \u25b4", 86, L"Saves, logs, recordings, texture and model folders."},
         {ID_UPDATE, L"Check for Updates", 136,
          L"Asks GitHub whether there is a newer version, shows what changed and installs it if you want, then rebuilds "
          L"(BUILD.bat). No git needed: a copy from a release ZIP gets the newest release."},
-        {ID_REPORT, L"Report a problem", 128,
+        {ID_REPORT, L"Report a problem", 124,
          L"Packs your last session (recording, F8 marks, log, PC specs) into a zip and opens a GitHub issue (REPORT.bat)."},
+        {ID_CREDITS, L"Credits", 72, L"Who made and tested the port, what it is built on, the plans, and the guides."},
     };
     int lw = 0;
     for (const Link& k : links) lw += k.w;
@@ -2501,6 +2706,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         else if (id == ID_REPORT) run_report(w);
         else if (id == ID_CONTROLS) on_controls();
         else if (id == ID_FOLDERS) on_folders();
+        else if (id == ID_CREDITS) on_credits();
         else if (id == ID_FPS && code == CBN_SELCHANGE) {
             update_fps_hint();
             if (SendMessageW(item(ID_FPS), CB_GETCURSEL, 0, 0) == FPS_CUSTOM && !g_adv) {

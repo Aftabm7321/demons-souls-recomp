@@ -1,0 +1,72 @@
+# Credits
+
+Demon's Souls, natively recompiled for PC, Linux, Steam Deck, macOS and Android, built from your own disc.
+
+## The project
+
+- **timboat** - maintainer: the port, the runtime work, the launchers, releases.
+  https://github.com/timboat/demons-souls-recomp
+
+## Code contributors
+
+- **erikomis** - the native macOS version (arm64 / Metal, #30), its internal resolution, MetalFX, window
+  modes, LUTs and texture packs (#53), and the Mac launcher app.
+- **r41d** - Easy mode (#55) and OmniRoll, locked-on rolls that follow the stick (#57).
+- **gumbarros** - the native Linux installer's check for running as root (#66).
+
+## Testers
+
+- **zackcage6** - the first tester, and the biggest help since: his reports led to fullscreen, the launcher,
+  mouse controls, the keyboard & mouse button icons, AZERTY support, the white-shadow fix, higher resolutions and
+  this page. He also helped with the translation and tests every release.
+- **FunCatcher** - update 1.04 for the Asian and Japanese discs (#63).
+- **neurocontrarian** - the project's recomp.fyi listing (#64).
+- **konstantinsenchenkove-a11y** - the Power saving option (#59).
+- Everyone in the Discord who tested, reviewed and reported.
+
+## Community
+
+- **MrSuS60** - hosts the Discord where the port is discussed and tested, and helped with the translation.
+
+## Everyone who reported a bug or asked for a feature
+
+adrianlasoga, arcanjo-17, brunfelsia1, CaseySockxxx, dahmi123, depot37985, dimlfp, esahin,
+hombrelagartoenemigod, jaazyel26, kaiba121321-ui, konstantinsenchenkove-a11y, Malice27, maytize, mohawkmoe,
+neurocontrarian, OtaconRevengeance, r41d, recompsrus, saberhamzaww-cell, saint-james-fr, slenderblak, snekolen,
+systemdlul, TipeddZer0, TruePCgamer, Unsung729, Uptodown286, XotheYT, zackcage6.
+
+## Built on
+
+- **ps3recomp** by Ned Heller / sp00nznet (MIT): the recompiler and PS3 runtime this port is built with.
+  https://github.com/sp00nznet/ps3recomp
+- **RPCS3**: its public source provides the PS3 keys; it is the decryption fallback and the reference for how
+  the PS3 behaves. https://rpcs3.net
+- **PC Remaster** by fromsoftserve (Nexus Mods), built in as the PC Remaster option.
+- **Omnidirectional Roll** by hamzafallahi (MIT), carried as C code.
+  https://github.com/hamzafallahi/DeS-OmniRoll
+- **Tools:** LLVM / clang, xwin (the Windows SDK for the portable build), CMake, Ninja, Python with
+  cryptography, zstandard and Pillow, 7-Zip, Git; Tauri for the Mac launcher.
+
+Demon's Souls is © Sony Interactive Entertainment / FromSoftware. This project is not affiliated with or endorsed
+by them and contains none of their files.
+
+## Plans
+
+What is being worked on now. No dates: things ship when they work.
+
+- **Lower resolutions and 4:3:** 360p and 480p internal resolutions for weaker PCs and handhelds, and window
+  shapes like 4:3 (in testing). A true 4:3 picture that fills the screen is being looked into.
+- **Android:** plays at 30 fps on the Pixel 10 Pro XL and the AYN Thor; more devices and more speed next.
+- **One launcher everywhere:** the same launcher on Windows, Linux and macOS.
+- **Co-op:** seamless-style co-op is experimental; more testing over the Internet and fixes for its known limits.
+- **Speed on older PCs:** 40-60 fps on a GTX 1070 laptop is the goal.
+- **Bug fixes:** whatever you report (Report a problem below).
+
+## Documentation
+
+- [README](../README.md): setup, controls and options
+- Guides: [Linux](LINUX.md), [native Linux and Steam Deck](LINUX_NATIVE.md), [macOS](MACOS.md),
+  [Android](ANDROID.md), [co-op](COOP.md)
+- [Development log](NOTES.md): how the port was made, fix by fix
+- Report a problem: [GitHub issues](https://github.com/timboat/demons-souls-recomp/issues) (attach the zip
+  REPORT.bat makes)

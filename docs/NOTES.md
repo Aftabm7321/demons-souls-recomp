@@ -4702,6 +4702,20 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     pinned 4e8f3ca and gives the file that was built. Checked: main + this patch built with BUILD.bat and played into
     1-1 at the usual 50 fps (100 Hz monitor) in a test copy.
 
+226. **A Credits page in every launcher (GitHub #67, asked for by zackcage6; 2026-12-13).** docs/CREDITS.md holds the
+    people (maintainer, code contributors from merged PRs, testers -- zackcage6 first, the first tester --, the
+    community, everyone who opened an issue), what the port is built on, the plans, and links to the guides. The
+    launchers read it when the page opens, so a new name is a one-line edit with no rebuild: Windows (launcher.cpp)
+    a Credits link in the footer that opens a window of its own (RICHEDIT50W from Msftedit.dll: Georgia section titles
+    in the theme's gold, bold names, hanging-indent bullets, clickable web addresses; the launcher's owner-drawn
+    buttons, dark title bar and scroll bar), native Linux (launcher.py) a Credits button beside More (a tk.Text
+    window with tags), macOS (mac/launcher) a Credits item in the sidebar (credits.ts; read_credits in lib.rs reads it
+    from the port folder in use; rpcs3.net and DeS-OmniRoll added to the links the app opens). All three read the
+    same small Markdown: "# " left out, "## " a section, "- " a bullet, other lines continue the block (the file is
+    wrapped at ~115 columns), **bold**, [text](link) shown as its text. Checked: the Windows window and the Linux one
+    (tkinter on Windows) on screen, the Mac page type-checked and bundled (tsc, vite) and its Rust compiled
+    (cargo check); the Mac page itself not yet seen on a Mac.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

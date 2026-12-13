@@ -2169,6 +2169,8 @@ const URL_ALLOWED: &[&str] = &[
     "https://github.com/timboat/demons-souls-recomp",
     "https://github.com/sp00nznet/ps3recomp",
     "http://redump.org/disc/16199/",
+    "https://rpcs3.net",
+    "https://github.com/hamzafallahi/DeS-OmniRoll",
 ];
 
 #[tauri::command]
@@ -2253,6 +2255,13 @@ fn read_game_log(state: State<'_, AppState>, max_bytes: Option<u64>) -> Result<G
     f.take(max).read_to_end(&mut buf).map_err(|e| e.to_string())?;
     out.text = tail_text(&buf, out.truncated);
     Ok(out)
+}
+
+/// docs/CREDITS.md of the port folder in use, for the Credits page (GitHub #67); empty when it is not there.
+#[tauri::command]
+fn read_credits() -> String {
+    let st = load_settings_file();
+    port_root(&st).and_then(|r| fs::read_to_string(r.join("docs").join("CREDITS.md")).ok()).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -2714,6 +2723,7 @@ pub fn run() {
             stop_game,
             reveal,
             log_paths,
+            read_credits,
             read_game_log,
             shader_cache_info,
             shader_cache_clear,

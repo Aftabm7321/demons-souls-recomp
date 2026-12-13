@@ -518,6 +518,88 @@ def play_now(c):
     return subprocess.call(['bash', PLAY], cwd=ROOT, env=play_env(c, ch['env']))
 
 
+CREDITS = os.path.join(ROOT, 'docs', 'CREDITS.md')
+REPO_URL = 'https://github.com/timboat/demons-souls-recomp'
+
+
+def md_blocks(md):
+    """docs/CREDITS.md as (kind, text) blocks, kind 'p' paragraph, 'li' bullet, 'h' section title. The same small
+    Markdown as the Windows launcher reads: '# ' (the title) left out, '## ' a section, '- ' a bullet, other lines
+    continue the block above (the file is wrapped at ~115 columns)."""
+    blocks, open_ = [], False
+    for ln in md.splitlines():
+        t = ln.strip()
+        if not t or (ln.startswith('# ')):
+            open_ = False
+        elif ln.startswith('## '):
+            blocks.append(['h', t[3:]])
+            open_ = False
+        elif ln.startswith('- '):
+            blocks.append(['li', t[2:]])
+            open_ = True
+        elif open_:
+            blocks[-1][1] += ' ' + t
+        else:
+            blocks.append(['p', t])
+            open_ = True
+    return [tuple(b) for b in blocks]
+
+
+def md_runs(text):
+    """A block's text as (text, bold) runs: **bold** marked, [text](link) shown as its text."""
+    text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    return [(part, i % 2 == 1) for i, part in enumerate(text.split('**')) if part]
+
+
+def show_credits(root):
+    """The Credits window (GitHub #67): docs/CREDITS.md, read when it opens, with buttons to the guides."""
+    import tkinter as tk
+    import webbrowser
+    from tkinter import font as tkfont, ttk
+    win = tk.Toplevel(root)
+    win.title("Credits - Demon's Souls")
+    win.geometry('680x600')
+    base = tkfont.nametofont('TkDefaultFont')
+    size = base.cget('size') or 10
+    box = tk.Text(win, wrap='word', padx=14, pady=10, relief='flat', cursor='arrow', font=base)
+    bar = ttk.Scrollbar(win, orient='vertical', command=box.yview)
+    box.configure(yscrollcommand=bar.set)
+    box.tag_configure('p', spacing3=8)
+    box.tag_configure('li', lmargin1=14, lmargin2=30, spacing3=3)
+    box.tag_configure('h', font=(base.cget('family'), abs(size) + 4, 'bold'), spacing1=14, spacing3=6)
+    box.tag_configure('b', font=(base.cget('family'), size, 'bold'))
+    box.tag_configure('url', foreground='#2a6db0', underline=True)
+    try:
+        with open(CREDITS, encoding='utf-8-sig') as f:
+            md = f.read()
+    except OSError:
+        md = 'docs/CREDITS.md is missing from this folder. The credits are also on GitHub: %s/blob/main/docs/CREDITS.md' % REPO_URL
+    for kind, text in md_blocks(md):
+        if kind == 'li':
+            box.insert('end', '\u2022  ', (kind,))
+        for part, bold in md_runs(text):
+            pos = 0
+            for m in re.finditer(r'https?://\S+', part):
+                box.insert('end', part[pos:m.start()], (kind, 'b') if bold else (kind,))
+                tag = 'url%d' % len(box.tag_names())
+                box.tag_bind(tag, '<Button-1>', lambda e, u=m.group(0): webbrowser.open(u))
+                box.insert('end', m.group(0), (kind, 'url', tag))
+                pos = m.end()
+            box.insert('end', part[pos:], (kind, 'b') if bold else (kind,))
+        box.insert('end', '\n', (kind,))
+    box.configure(state='disabled')
+    btns = ttk.Frame(win, padding=(12, 8))
+    btns.pack(side='bottom', fill='x')
+    bar.pack(side='right', fill='y')
+    box.pack(side='left', fill='both', expand=True)
+    for label, url in (('Project page', REPO_URL), ('README', REPO_URL + '#readme'), ('Guides', REPO_URL + '/tree/main/docs'),
+                       ('Development log', REPO_URL + '/blob/main/docs/NOTES.md'), ('Issues', REPO_URL + '/issues')):
+        ttk.Button(btns, text=label, command=lambda u=url: webbrowser.open(u)).pack(side='left', padx=(0, 6))
+    ttk.Button(btns, text='Close', command=win.destroy).pack(side='right')
+    win.bind('<Escape>', lambda e: win.destroy())
+    return win
+
+
 class Gamepads:
     """The kernel's joystick devices (/dev/input/js*), read without blocking: poll() returns the actions
     since the last call -- 'up' 'down' 'left' 'right' (D-pad or left stick, repeating while held), 'a', 'b',
@@ -957,6 +1039,7 @@ def main_window(steam=False):
     b_quit.pack(side='right')
     more = ttk.Menubutton(btns, text='More')
     more.pack(side='right', padx=6)
+    ttk.Button(btns, text='Credits', command=lambda: show_credits(root)).pack(side='right')
     menu = tk.Menu(more, tearoff=0)
     more['menu'] = menu
 

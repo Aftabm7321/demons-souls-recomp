@@ -17,6 +17,7 @@
       <symbol id="i-game" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8" /><circle cx="12" cy="12" r="2.6" /><path d="M12 3.2a8.8 8.8 0 0 1 8.2 5.6" /></symbol>
       <symbol id="i-controls" viewBox="0 0 24 24"><path d="M7.5 7.5h9a4.5 4.5 0 0 1 4.4 3.6l.8 4.2a2.7 2.7 0 0 1-4.7 2.3L15 15.5H9l-2 2.1a2.7 2.7 0 0 1-4.7-2.3l.8-4.2a4.5 4.5 0 0 1 4.4-3.6z" /><path d="M8 10.2v3.2M6.4 11.8h3.2M15.6 11h.01M17.6 13h.01" /></symbol>
       <symbol id="i-advanced" viewBox="0 0 24 24"><path d="M4 6.5h9M17 6.5h3M4 12h3M11 12h9M4 17.5h11M19 17.5h1" /><circle cx="15" cy="6.5" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="17.5" r="2" /></symbol>
+      <symbol id="i-credits" viewBox="0 0 24 24"><path d="M12 20.2s-7.6-4.6-7.6-10.1A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.6 2.5c0 5.5-7.6 10.1-7.6 10.1z" /></symbol>
       <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" /></symbol>
       <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" /></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 21.5 20h-19z" /><path d="M12 10v4.5M12 17.2v.01" /></symbol>
@@ -36,6 +37,7 @@
       <button class="nav" data-view="game"><svg class="ico"><use href="#i-game" /></svg><span data-i18n="nav.game">Jogo</span></button>
       <button class="nav" data-view="controls"><svg class="ico"><use href="#i-controls" /></svg><span data-i18n="nav.controls">Controles</span></button>
       <button class="nav" data-view="advanced"><svg class="ico"><use href="#i-advanced" /></svg><span data-i18n="nav.advanced">Avançado</span></button>
+      <button class="nav" data-view="credits"><svg class="ico"><use href="#i-credits" /></svg><span data-i18n="nav.credits">Créditos</span></button>
       <div class="spacer"></div>
       <div class="sidebar-foot">
         <div id="save-state" class="save-state">
@@ -601,6 +603,24 @@
           <h2 data-i18n="controls.notesTitle">No Mac</h2>
           <p class="hint" data-i18n="controls.pairing"></p>
         </section>
+      </section>
+
+      <!-- Credits (GitHub #67): docs/CREDITS.md, see credits.ts ------------>
+      <section id="view-credits" class="view">
+        <header class="page-head">
+          <div>
+            <h1 data-i18n="nav.credits">Créditos</h1>
+            <p class="lead" data-i18n="page.credits"></p>
+          </div>
+        </header>
+        <div class="row actions">
+          <button data-url="https://github.com/timboat/demons-souls-recomp" data-i18n="credits.project">Página do projeto</button>
+          <button data-url="https://github.com/timboat/demons-souls-recomp#readme">README</button>
+          <button data-url="https://github.com/timboat/demons-souls-recomp/tree/main/docs" data-i18n="credits.guides">Guias</button>
+          <button data-url="https://github.com/timboat/demons-souls-recomp/blob/main/docs/NOTES.md" data-i18n="credits.notes">Diário de desenvolvimento</button>
+          <button data-url="https://github.com/timboat/demons-souls-recomp/issues" data-i18n="credits.issues">Problemas (GitHub)</button>
+        </div>
+        <div id="credits-body" class="credits"></div>
       </section>
 
       <!-- Advanced -------------------------------------------------------->
