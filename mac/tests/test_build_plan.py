@@ -1,4 +1,4 @@
-"""setup/build_plan.py: the "how much will this build compile, is it a big one" message (docs/NOTES.md fix 225).
+"""setup/build_plan.py: the "how much will this build compile, is it a big one" message (docs/NOTES.md fix 226).
 
 Run: python -m unittest mac.tests.test_build_plan   (from the repository root)
 """

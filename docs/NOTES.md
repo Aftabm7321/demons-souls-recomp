@@ -4691,7 +4691,17 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     pipeline cache and the direct present (fix 220): the Pixel branch's are in main. main's other Linux changes
     (the lock-line spin word, PS3_USLEEP_SPIN_US default 0) were not a problem in the same walk.
 
-225. **Updates recompile only what changed: staged recompile + byte-compare merge, update ZIP skips identical files
+225. **Windows did not link after lift_opt (3328b98): "duplicate symbol: ppu_pgcls" (2026-12-13, found testing branch
+    lower-resolutions on the 7950X3D + RTX 4090).** spu_coherency.c reaches ppu_loader.cpp's page-class table through
+    `extern uint8_t ppu_pgcls[] __attribute__((weak));`. On ELF and Mach-O that is a weak reference; with clang-cl and
+    lld-link (COFF) it became a second definition next to ppu_loader.cpp's weak one, and the link of
+    DemonsSoulsRecomp.exe stopped with "duplicate symbol: ppu_pgcls ... ps3recomp_runtime.lib(spu_coherency.c.obj)".
+    Every Windows build of main since 3328b98 failed at the last step. Windows now takes the plain declaration (the
+    runtime always defines the table in ppu_loader.cpp); other platforms keep the weak one. Only the spu_coherency.c
+    hunk of patches/ps3recomp-local.patch changed (its later hunks' new-side line numbers +6); it applies to the
+    pinned 4e8f3ca and gives the file that was built. Checked: main + this patch built with BUILD.bat and played into
+    1-1 at the usual 50 fps (100 Hz monitor) in a test copy.
+226. **Updates recompile only what changed: staged recompile + byte-compare merge, update ZIP skips identical files
     (2026-12-12; GitHub #52 "support older game builds" -- zackcage6 has a very old install and says every update
     "recompiles the whole game").** Measured over the 18 release tags (git history, Windows build): 3 updates made
     every chunk recompile -- v2026.11.04 (an edit of `ppu_recomp.h`, which every chunk includes; only 4 chunks use it),
