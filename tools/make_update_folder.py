@@ -15,9 +15,12 @@ saves, settings: the ZIP has none of them, so nothing there can be overwritten).
 it brings the generated code up to date (compiling only the files that come out different, setup/patch_sync.py) and
 says before it starts how much it will compile (setup/build_plan.py).
 
-Every file is dated a day back (a ZIP has no time zone; files dated in the future make CMake loop), like
-.github/workflows/release.yml does, and VERSION says which commit this is, so the launcher's "Check for updates" offers
-the next public release over it.
+Every file is dated a minute ago, NOT a day back like a public release's ZIP: the build compares timestamps, so a changed
+file dated before the person's last build would be skipped as "already built" (a release can date back because its
+readers last built weeks ago; this folder is applied right away, maybe a day after a build). A ZIP has no time zone:
+for someone west of here the files read as a few hours in the future, which BUILD.bat's fix_future_times() dates to
+"now" again; east of here a few hours old, harmless unless the last build was that recent. VERSION says which commit
+this is, so the launcher's "Check for updates" offers the next public release over it.
 """
 import argparse, datetime, io, os, subprocess, sys, tarfile, time, zipfile
 
@@ -74,8 +77,8 @@ def main():
         print('note: the working tree has uncommitted changes; they are NOT in the package (it is made from the commit).')
 
     raw = subprocess.run(['git', '-C', ROOT, 'archive', '--format=tar', a.ref], check=True, capture_output=True).stdout
-    when = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)).timetuple()[:6]
-    mtime = time.mktime(datetime.datetime(*when).timetuple())
+    mtime = time.time() - 60
+    when = time.localtime(mtime)[:6]
     files = []
     with tarfile.open(fileobj=io.BytesIO(raw)) as t:
         for m in t.getmembers():
