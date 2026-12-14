@@ -4768,6 +4768,67 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      scripted scene; the boss rush timer and text overlay at the new placements and the menu mouse at the new mapping were
      checked in pure functions and a mock window, not in the game; FXAA / SMAA / grain still act on the low-resolution picture
      before the enlargement (so grain is 2-3 window pixels at 360p), and the vignette is computed on the uncropped picture.
+308. **True 4:3: the game itself renders the world for the wanted shape (`DES_SCREEN`, branch true-4x3, 2026-12-13; Linux
+     Vulkan, US lift):** the 4:3 window of fix 307 only squeezes or crops the 16:9 picture. This is the real thing: the game's
+     camera code builds the world's projection for 4:3 (or 16:10, 21:9, any shape, or the window's own), the picture stays
+     the guest's 1280x720 buffer (its scene targets are hard-coded 1280x720: `func_00B3AFE0`, `func_0094CF58`, `func_00023EE8`,
+     `func_003EE328`, so a real 960x720 canvas is not viable) and the presenter shows the WHOLE buffer in a window of the
+     wanted shape: **anamorphic**. The 3D world comes out undistorted (the character is no longer tall and thin, the fountain
+     is round); the 2D layer (HUD, menus, subtitles, movies) is laid out for 16:9 in 1280x720 units and is squeezed with the
+     buffer (75% as wide in 4:3, 133% in a 2.37:1 window). Off unless `DES_SCREEN` is set: nothing changes then.
+   - **Finding (camera):** camera objects hold fov / aspect / near / far at +0x50 / +0x54 / +0x58 / +0x5C; the constructors
+     `func_0012F030` / `func_0012F098` store the defaults 0.7505 (a vertical angle, 43 degrees: the builders halve it, pool
+     0x018CEFD8 = 0.5) and 16/9 (pool 0x018CEFBC, a second copy at 0x0190433C). The vertical field of view is fixed, the aspect
+     only divides the projection's X scale. Three builders turn a camera into matrices: `func_00CD3CE0` (the render matrix;
+     fov and aspect are arguments, f1 / f2), `func_0012FAB8` (render matrix from a camera object) and `func_0012F100` (the
+     CPU culling frustum, from a camera object). **`DES_ASPECT_LOG=1`** shows who calls them (once a second per caller):
+     in the Palace courtyard the MAIN VIEW is `func_00CD3CE0` called from 0x00CD4D38 (fov 0.75049, aspect 1.7777778 exactly,
+     near 0.1, far 3000, 240 calls a second = 4 a frame at 60 fps) and the culling frustum is `func_0012F100` from 0x002A54D0
+     (60 a second, same camera); `func_0012FAB8` is never called there (hooked anyway, it takes the camera of other scenes).
+     Other cameras: `CD3CE0` from 0x00CD50D4 / 0x00CD5734 (fov 1.5708, aspect 16/9, far 1000: seen only in the first
+     seconds, at the loading screen) and one from 0x00CD4D38 with aspect 1.0 (near 0.01, far 20: a square camera, left alone).
+   - **Hooks (`patches/lifted-code.patch`, US only: `ppu_recomp_016.cpp` block before `func_0012F100`, one-line hunks in
+     both builders; `ppu_recomp_074.cpp` before `func_00CD3CE0`):** `des_cam_aspect(a)` = `g_des_screen_aspect` when that is > 0
+     and `a` is 16/9 (|a - 1.7777778| < 1e-3: only the default 16:9 cameras, a square one stays), else `a`; it is applied at the
+     three `fdivs` (`ppu_fdiv(1.0, aspect)`), so with the global 0 every hunk returns its input: byte-identical behaviour, the
+     cost is one float load and compare per camera build. `DES_SCREEN_FOV=horplus` also changes the fov at the same sites
+     (`DES_CAM_FOV`): fov' = 2 atan(tan(fov/2) (16/9) / A) keeps the 16:9 HORIZONTAL field; `func_0012FAB8` and
+     `func_0012F100` take the fov BEFORE they load the aspect, so the hunk reads the camera's +0x54 itself at the fov load.
+     `g_des_screen_hooked` is set by a static initialiser in the patched file, so a lift without the hunks (EU, Asia, Japan:
+     their patches are NOT regenerated yet, see below) never changes the picture (a 16:9 world squeezed would be worse than
+     bars): `DES_SCREEN` then logs one line and does nothing. A pool poke (the two 16/9 floats) was planned as a fallback and
+     is not needed.
+   - **Host (`libs/video/des_screen.{h,c}`, `rsx_present_fit.h`):** `DES_SCREEN` = `4:3`, `16:10`, `21:9`, `5:4`, `1024x768`, a
+     decimal ratio (`1.3333`), `window` (the shape of the window, followed live: the presenter reports the swap chain size every
+     present, the next camera build uses it) or `off`; `rpf_parse_screen` (16:9 itself = off, a bad value = off with one line).
+     The picture's shape replaces the guest buffer's 16:9 in the layout (`vk_pf_layout` in both Vulkan present paths and the
+     overlay), in the pointer (`hisdl_pointer`: `pic_aw` / `pic_ah`, -1 = the window's) and, for D3D12, in `ld_pres_layout`
+     (the menu pointer `ps3_host_client_to_guest` and the overlays follow the recorded layout, so they follow it too). The
+     default policy with a fixed `DES_SCREEN` is LETTERBOX (a 4:3 picture in a 16:9 window is pillarboxed, never stretched
+     wrong; in a window that already has the shape it fills it); `DES_ASPECT` still wins, `window` fills the window.
+     `DES_SCREEN_FOV=vert|horplus`: **Vert-** (default) keeps the vertical field of view and loses the sides of the 16:9 view;
+     Hor+ keeps the horizontal one and shows more above and below. Env plumbing only: `linux/native/play.sh` documents and
+     exports `DES_SCREEN`, `DES_SCREEN_FOV`, `DES_ASPECT_LOG`; no launcher UI.
+   - **Proven (GTX 980, Wayland, scripted save load, window dump of present 5000, Palace courtyard):** unset: log shows
+     `used=0`; 1024x768 default stretch is the squeezed picture. `DES_SCREEN=4:3 DES_SIZE=1024x768`: the log shows the main
+     camera's 16/9 replaced by 1.33333 (builders CD3CE0 and F100 both), the character and the round fountain are in proportion,
+     the vertical view is the old one (Vert-), the HUD is squeezed as before. `DES_SCREEN_FOV=horplus`: the horizontal view
+     (cart, rocks at the sides) is the 16:9 one, with more floor and sky. `DES_SCREEN=4:3` in the default 1280x720 window:
+     pillarboxed 960x720, undistorted. `DES_SCREEN=window DES_SIZE=1280x540`: the world is drawn for 2.37:1
+     (`used=2.37037`), the HUD is stretched wide. `DES_SCREEN=16:9`: off (`used=0`). Unit tests: `mac/tests/test_present_fit.c`
+     (parser, 4:3 layouts and pointer) and `test_des_screen.c` (four environments: off, unhooked, fixed + Hor+, window).
+   - **Not proven / follow-ups:** (1) the HUD, menus and subtitles are squeezed (4:3) or stretched (wider): they are laid out
+     in 1280x720 units by the 2D passes, so a real fix is a UI projection patch (render the 2D layer for the shape: needs the
+     2D matrices / the draw-plan viewport of the HUD entities found, not started); (2) movies are squeezed (a host letterbox
+     while a movie plays is a small follow-up); (3) a LIVE resize in `window` mode was not seen (the SDL window resize under
+     Wayland never reached the swap chain in a test; the state change is unit-tested and the first frame at the window's
+     size is proven); (4) lock-on markers, enemy health bars and other 3D-to-2D projections, shadows, SSAO and fog in
+     fights were not looked at (they should use the same matrices, but only the courtyard was checked); (5) Hor+ uses
+     the camera's +0x54 only at the three builders: other readers of the fov (if any) are untouched; (6) Windows (D3D12:
+     `ld_pres_layout` is changed but was never compiled), macOS (`des_screen.c` turns `DES_SCREEN` off on Apple: the Metal
+     presenter has no picture aspect) and Android are untested; (7) the EU, Asia and Japan patches (`lifted-code-eu.patch` ...)
+     are generated from the US one (`tools/port_patch_eu.py`, `--check` now says OUT OF DATE) and have not been regenerated,
+     so those releases ignore `DES_SCREEN`; (8) performance was not measured beyond a frame-rate glance.
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
