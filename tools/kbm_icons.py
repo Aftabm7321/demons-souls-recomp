@@ -166,6 +166,54 @@ def glyph(ch):
     return p.crop(box), pre, adv
 
 
+
+# The letters of the trophy popup (project/ds_trophies.cpp, NOTES fix 227): the game's own font at UI_FONT_PX a cell,
+# every printable ASCII and Latin-1 letter the font has (accents for the European languages). Same 'BRF1' format as
+# the boss rush timer's: u32 count, u32 cell height, then per glyph u32 code, i32 pre, i32 advance, u32 w, u32 h and
+# w*h (luminance, alpha) byte pairs.
+UI_FONT_PX = 48
+UI_FONT_VERSION = 1
+
+
+def ui_font(usr=None, out=None):
+    """Make <root>/textures/ui_font.bin (when missing or from an older UI_FONT_VERSION). -> letters written, 0 if
+    it was up to date."""
+    global U
+    out = out or os.path.join(ROOT, 'textures', 'ui_font.bin')
+    stamp = out + '.version'
+    try:
+        if os.path.isfile(out) and open(stamp).read().strip() == str(UI_FONT_VERSION):
+            return 0
+    except OSError:
+        pass
+    if usr:
+        U = usr
+    if not FONT_DATA:
+        load_font()
+    cmap = FONT_DATA['cmap']
+    cell = max(glyph(c)[0].height for c in '0AMg')
+    sc = UI_FONT_PX / float(cell)
+    recs = []
+    for code in list(range(32, 127)) + list(range(0xA0, 0x100)):
+        ch = chr(code)
+        if code not in cmap:
+            if code == 32:
+                recs.append(struct.pack('<IiiII', 32, 0, int(round(glyph('n')[2] * sc)), 0, 0))
+            continue
+        im, pre, adv = glyph(ch)
+        w, h = max(1, int(round(im.width * sc))), max(1, int(round(im.height * sc)))
+        im = im.convert('RGBA').resize((w, h), Image.LANCZOS)
+        lum, alp = im.convert('L').tobytes(), im.getchannel('A').tobytes()
+        recs.append(struct.pack('<IiiII', code, int(round(pre * sc)), int(round(adv * sc)), w, h) +
+                    bytes(b for pair in zip(lum, alp) for b in pair))
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, 'wb') as f:
+        f.write(b'BRF1' + struct.pack('<II', len(recs), int(round(cell * sc))) + b''.join(recs))
+    with open(stamp, 'w') as f:
+        f.write(str(UI_FONT_VERSION))
+    return len(recs)
+
+
 def text_img(s, track=0):
     """The string in the game font: white RGBA on transparent, at the font's own 24 px."""
     parts = [glyph(c) for c in s]
@@ -616,4 +664,10 @@ if __name__ == '__main__':
         if not ('--if-stale' in sys.argv and xbox_up_to_date(xo)):
             m = make(usr, xo, '--preview' in sys.argv, xbox=True)
             print(f'  {m} Xbox controller button atlases in {xo}')
+    try:   # the trophy popup's letters (fix 227), whichever folders were asked for
+        m = ui_font(usr)
+        if m:
+            print(f'  trophy popup font: {m} letters in ' + os.path.join(ROOT, 'textures', 'ui_font.bin'))
+    except Exception as e:   # noqa: BLE001 -- optional: the popup then shows the icon only
+        print(f'  trophy popup font not made ({e})')
     sys.exit(0 if n != 0 else 1)

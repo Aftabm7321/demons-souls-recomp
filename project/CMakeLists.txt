@@ -243,6 +243,7 @@ set(DS_SOURCES
     stubs.cpp
     ds_guest_setjmp.cpp   # fix 101: guest setjmp/longjmp through host setjmp/longjmp
     ds_boss_rush.cpp   # boss rush mode: timer, splits, starting souls (DES_BOSS_RUSH)
+    ds_trophies.cpp    # the trophy popup and the Platinum award (fix 227)
     ds_coop.cpp   # co-op step 1: summon between two copies through a key file (DES_COOP)
     ds_coop_server.cpp   # co-op Host / Join: the host's built-in server, the guest's line to it
     ds_upnp.cpp   # co-op Host / Join: ask the host's router to forward the co-op ports (UPnP IGD / NAT-PMP)

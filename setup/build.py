@@ -861,6 +861,9 @@ def kbm_icons():
         if not k.xbox_up_to_date(xo):
             n = k.make(usr, xo, xbox=True)
             say(f'  Xbox controller button icons: {n} of 3 made in {xo}')
+        n = k.ui_font(usr)   # the trophy popup's letters (fix 227)
+        if n:
+            say(f'  trophy popup font: {n} letters')
     except Exception as e:   # noqa: BLE001 -- an optional extra
         say(f'  keyboard / mouse button icons not made ({e}); the game shows the PS3 buttons')
 

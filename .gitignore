@@ -24,6 +24,8 @@
 /textures/replace/
 /textures/kbm/
 /textures/xbox/
+/textures/ui_font.bin
+/textures/ui_font.bin.version
 /models/*
 !/models/README.txt
 /.venv/

@@ -4716,6 +4716,35 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     (tkinter on Windows) on screen, the Mac page type-checked and bundled (tsc, vite) and its Rust compiled
     (cargo check); the Mac page itself not yet seen on a Mac.
 
+227. **Trophies: an in-game popup when one unlocks, a Trophies page in the Windows and Linux launchers, and the
+    Platinum award (2026-12-14).** The game always unlocked its own PS3 trophies (sceNpTrophyUnlockTrophy; the
+    runtime saves <gamedata>/trophies/NPWR00881.json), but only the Mac launcher showed them. Now:
+    - **Popup** (project/ds_trophies.cpp): the runtime calls g_ps3_trophy_unlocked_hook after a NEW unlock is saved
+      (a plain function pointer: a weak symbol is a duplicate definition under COFF, fix 225). The popup reads the
+      trophy from the player's own disc (PS3_GAME/TROPDIR/<commId>_00/TROPHY.TRP: TROP.SFM or TROP_<lang>.SFM by
+      PS3_LANG, TROPnnn.PNG decoded with the runtime's stb_image) and draws a dark plate with a gold rim at the top
+      centre: the icon, the grade in its colour, the name in the game's own font. Fades in, ~5 s, fades out; several
+      queue up. The font is textures/ui_font.bin (tools/kbm_icons.py ui_font(): every ASCII and Latin-1 letter the
+      game's dsfont24 has, 105 on the US disc), made by BUILD.bat / build.sh / rebuild.sh with the button icons;
+      bossrush/timer_font.bin is the fallback. cellGame keeps the PARAM.SFO path (ps3_game_sfo_path) to find the
+      archive. DES_TROPHY_POPUP=0 turns the popup off.
+    - **One overlay, two users**: the renderer has a single image overlay (ps3_overlay_image), which the boss rush
+      timer uses. Both now go through ds_overlay_image(owner, ...) (project/ds_overlay.h): the popup takes the
+      overlay while it is up and the timer gets its picture back after.
+    - **Platinum**: a PS3 awards it itself once every other trophy is unlocked; the runtime does not know the
+      grades, the archive does. After each unlock the popup code checks and calls ps3_trophy_unlock_host
+      (sceNpTrophy.c, with ps3_trophy_is_unlocked) for the Platinum, which saves it and shows its popup.
+    - **Launchers**: Windows: a Trophies link in the footer ("Check for Updates" is "Updates" now, for room) opens a
+      window with every trophy: icon (greyed while locked), name, description, grade, unlock date, unlocked first,
+      "n of 38 unlocked" and a gold bar; hidden trophies stay hidden until unlocked. Linux: a Trophies button beside
+      Credits (tk.Text with the icons). The Mac launcher already had its Game page list.
+    - Test: DES_TROPHY_TEST=<s>:<id>,... shows popups without unlocking; <s>:u<id> unlocks one for real through the
+      runtime (test copies only). Checked on Windows (7950X3D + RTX 4090, a test copy): popups for #24 (Bronze, in
+      the inventory menu) and #0 (Platinum, in the Nexus); a real unlock of #17 with every other non-Platinum trophy
+      already in the file saved it, showed its popup and then awarded and showed the Platinum (38 in the file); the
+      Windows Trophies window on the player's file (2 of 38). The Linux window was checked with tkinter on Windows;
+      the popup on Linux and macOS is built on the same overlay but not yet seen there; with boss rush not tried.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

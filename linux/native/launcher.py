@@ -600,6 +600,111 @@ def show_credits(root):
     return win
 
 
+def trophy_list(root=ROOT):
+    """The game's trophies (NOTES fix 227) from this copy's disc files and save folder: (title, [dict(id, grade,
+    name, detail, hidden, at, png)], note). at = unlock time (0 locked); png = the icon's PNG bytes."""
+    tdir = os.path.join(root, 'game', 'PS3_GAME', 'TROPDIR')
+    comm = next((d for d in sorted(os.listdir(tdir)) if os.path.isfile(os.path.join(tdir, d, 'TROPHY.TRP'))), None) \
+        if os.path.isdir(tdir) else None
+    if not comm:
+        return 'Trophies', [], 'The trophy list comes from your copy of the game (game/PS3_GAME/TROPDIR): run the setup first.'
+    with open(os.path.join(tdir, comm, 'TROPHY.TRP'), 'rb') as f:
+        d = f.read()
+    ents = {}
+    if d[:4] == b'\xdc\xa2\x4d\x00':
+        count, esz = struct.unpack_from('>II', d, 16)
+        for i in range(min(count, 4096)):
+            o = 0x40 + i * esz
+            name = d[o:o + 32].split(b'\0')[0].decode('ascii', 'replace').upper()
+            off, size = struct.unpack_from('>QQ', d, o + 32)
+            if off + size <= len(d):
+                ents[name] = d[off:off + size]
+    xml = ents.get('TROP.SFM', b'').decode('utf-8', 'replace')
+    un = lambda t: t.replace('&quot;', '"').replace('&apos;', "'").replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&')
+    tag = lambda body, n: un((re.search('<%s>(.*?)</%s>' % (n, n), body, re.S) or [None, ''])[1])
+    title = tag(xml, 'title-name') or 'Trophies'
+    out = []
+    for m in re.finditer(r'<trophy ([^>]*)>(.*?)</trophy>', xml, re.S):
+        head, body = m.group(1), m.group(2)
+        a = lambda k: (re.search(k + r'="([^"]*)"', head) or [None, ''])[1]
+        tid = int(a('id') or -1)
+        out.append(dict(id=tid, grade=(a('ttype') or 'B')[:1], name=tag(body, 'name'), detail=tag(body, 'detail'),
+                        hidden=a('hidden') == 'yes', at=0, png=ents.get('TROP%03d.PNG' % tid)))
+    c2 = comm[:-3] if comm.endswith('_00') else comm
+    try:
+        with open(os.path.join(root, 'gamedata', 'trophies', c2 + '.json'), encoding='utf-8') as f:
+            js = f.read()
+        for mid, ts in re.findall(r'"id"\s*:\s*(\d+)\s*,\s*"timestamp"\s*:\s*(\d+)', js):
+            for t in out:
+                if t['id'] == int(mid) and not t['at']:
+                    t['at'] = int(ts) or 1
+    except OSError:
+        pass
+    out.sort(key=lambda t: (t['at'] == 0, -t['at']))
+    return title + ' trophies', out, ''
+
+
+def show_trophies(root_win):
+    """The Trophies window: every trophy, unlocked first, with its icon, grade and date."""
+    import base64
+    import tkinter as tk
+    from tkinter import font as tkfont, ttk
+    title, rows, note = trophy_list()
+    win = tk.Toplevel(root_win)
+    win.title("Trophies - Demon's Souls")
+    win.geometry('680x640')
+    got = sum(1 for t in rows if t['at'])
+    head = ttk.Frame(win, padding=(14, 10, 14, 4))
+    head.pack(side='top', fill='x')
+    base = tkfont.nametofont('TkDefaultFont')
+    size = abs(base.cget('size') or 10)
+    ttk.Label(head, text=title, font=(base.cget('family'), size + 4, 'bold')).pack(side='left')
+    if rows:
+        ttk.Label(head, text='%d of %d unlocked (%d%%)' % (got, len(rows), round(got * 100 / len(rows)))).pack(side='right')
+        bar = ttk.Progressbar(win, maximum=len(rows), value=got)
+        bar.pack(side='top', fill='x', padx=14, pady=(0, 8))
+    btns = ttk.Frame(win, padding=(12, 8))
+    btns.pack(side='bottom', fill='x')
+    ttk.Button(btns, text='Close', command=win.destroy).pack(side='right')
+    if note:
+        ttk.Label(win, text=note, wraplength=620, padding=14).pack(side='top', fill='x')
+        return win
+    box = tk.Text(win, wrap='word', padx=10, pady=6, relief='flat', cursor='arrow', font=base)
+    bar2 = ttk.Scrollbar(win, orient='vertical', command=box.yview)
+    box.configure(yscrollcommand=bar2.set)
+    bar2.pack(side='right', fill='y')
+    box.pack(side='left', fill='both', expand=True)
+    box.tag_configure('name', font=(base.cget('family'), size + 2, 'bold'))
+    box.tag_configure('muted', foreground='#777')
+    box.tag_configure('row', spacing1=6, spacing3=6, lmargin2=70)
+    box.tag_configure('desc', lmargin1=70, lmargin2=70, spacing3=10)
+    colours = {'P': '#4a8cc0', 'G': '#b8860b', 'S': '#808890', 'B': '#a0522d'}
+    grades = {'P': 'Platinum', 'G': 'Gold', 'S': 'Silver', 'B': 'Bronze'}
+    for g, c in colours.items():
+        box.tag_configure('g' + g, foreground=c)
+    win._icons = []   # Tk forgets images nothing refers to
+    for t in rows:
+        secret = t['hidden'] and not t['at']
+        img = None
+        if t['png'] and not secret:
+            try:
+                img = tk.PhotoImage(data=base64.b64encode(t['png']).decode()).subsample(4)
+                win._icons.append(img)
+            except tk.TclError:
+                img = None
+        if img:
+            box.image_create('end', image=img, padx=4)
+        box.insert('end', '  ')
+        box.insert('end', 'Hidden trophy' if secret else t['name'], ('name', 'row') if t['at'] else ('name', 'row', 'muted'))
+        box.insert('end', '   ' + grades.get(t['grade'], 'Bronze'), ('g' + t['grade'],) if t['at'] else ('muted',))
+        when = time.strftime('%d %b %Y', time.localtime(t['at'])) if t['at'] > 1 else ('Unlocked' if t['at'] else 'Locked')
+        box.insert('end', '   ' + when + '\n', () if t['at'] else ('muted',))
+        box.insert('end', ('Keep playing to find out.' if secret else t['detail']) + '\n', ('muted', 'desc'))
+    box.configure(state='disabled')
+    win.bind('<Escape>', lambda e: win.destroy())
+    return win
+
+
 class Gamepads:
     """The kernel's joystick devices (/dev/input/js*), read without blocking: poll() returns the actions
     since the last call -- 'up' 'down' 'left' 'right' (D-pad or left stick, repeating while held), 'a', 'b',
@@ -1040,6 +1145,7 @@ def main_window(steam=False):
     more = ttk.Menubutton(btns, text='More')
     more.pack(side='right', padx=6)
     ttk.Button(btns, text='Credits', command=lambda: show_credits(root)).pack(side='right')
+    ttk.Button(btns, text='Trophies', command=lambda: show_trophies(root)).pack(side='right', padx=(0, 6))
     menu = tk.Menu(more, tearoff=0)
     more['menu'] = menu
 

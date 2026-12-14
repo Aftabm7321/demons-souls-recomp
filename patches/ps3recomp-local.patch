@@ -10300,6 +10300,65 @@ index 6118ab16..797a54e3 100644
      np_psnr_punch(m->user, m->ip, m->port);   /* open our router toward them */
      *owner = p[28];
      u16 dl = psnr_get16(p + 29);
+diff --git a/libs/network/sceNpTrophy.c b/libs/network/sceNpTrophy.c
+index d956e6d..55752e0 100644
+--- a/libs/network/sceNpTrophy.c
++++ b/libs/network/sceNpTrophy.c
+@@ -54,6 +54,11 @@ static void trophy_adopt_gamedata_root(void)
+         snprintf(s_storage_path, sizeof(s_storage_path), "%s/trophies", env);
+ }
+ 
++/* The port's own trophy extras (Demon's Souls NOTES fix 227): the game's code sets g_ps3_trophy_unlocked_hook to show
++ * an "unlocked" popup; it is called on the unlocking thread right after a NEW unlock is saved (also for one made by
++ * ps3_trophy_unlock_host). A plain pointer, not a weak function: a weak symbol is a second definition under COFF. */
++void (*volatile g_ps3_trophy_unlocked_hook)(const char* comm_id, int trophy_id);
++
+ /* Per-context data */
+ typedef struct {
+     int                      in_use;
+@@ -515,6 +520,7 @@ s32 sceNpTrophyUnlockTrophy(SceNpTrophyContext context,
+ 
+     /* Save immediately */
+     trophy_save(&s_contexts[context]);
++    if (g_ps3_trophy_unlocked_hook) g_ps3_trophy_unlocked_hook(s_contexts[context].commId.data, trophyId);
+ 
+     /* Check if all non-platinum trophies are unlocked -> platinum */
+     if (platinumId) {
+@@ -590,3 +596,34 @@ s32 sceNpTrophyGetGameProgress(SceNpTrophyContext context,
+            context, pct);
+     return CELL_OK;
+ }
++
++/* Host-side unlocks and queries for the port (fix 227): the Platinum trophy, which the PS3 system awards itself once
++ * every other trophy is unlocked (this HLE does not know the grades; the game's code that reads them does). comm_id is
++ * the registered context's communication id. -> 1 unlocked now, 0 already unlocked, -1 no such context / trophy. */
++int ps3_trophy_unlock_host(const char* comm_id, int trophy_id)
++{
++    for (int c = 1; c <= SCE_NP_TROPHY_MAX_CONTEXTS; c++) {
++        TrophyContext* t = &s_contexts[c];
++        if (!t->in_use || !t->registered || !comm_id || strcmp(t->commId.data, comm_id)) continue;
++        if (trophy_id < 0 || (u32)trophy_id >= t->total_trophies) return -1;
++        if (t->unlocked[trophy_id]) return 0;
++        t->unlocked[trophy_id] = 1;
++        t->unlock_time[trophy_id] = (u64)time(NULL);
++        printf("[sceNpTrophy] trophy #%d unlocked by the port (%s)\n", trophy_id, comm_id);
++        trophy_save(t);
++        if (g_ps3_trophy_unlocked_hook) g_ps3_trophy_unlocked_hook(t->commId.data, trophy_id);
++        return 1;
++    }
++    return -1;
++}
++/* -> 1 unlocked, 0 locked, -1 no such context / trophy. */
++int ps3_trophy_is_unlocked(const char* comm_id, int trophy_id)
++{
++    for (int c = 1; c <= SCE_NP_TROPHY_MAX_CONTEXTS; c++) {
++        const TrophyContext* t = &s_contexts[c];
++        if (!t->in_use || !t->registered || !comm_id || strcmp(t->commId.data, comm_id)) continue;
++        if (trophy_id < 0 || (u32)trophy_id >= t->total_trophies) return -1;
++        return t->unlocked[trophy_id] ? 1 : 0;
++    }
++    return -1;
++}
 diff --git a/libs/network/sysNet.c b/libs/network/sysNet.c
 index 87595f37..2012d43a 100644
 --- a/libs/network/sysNet.c
@@ -11230,6 +11289,26 @@ index 89d54bf..d626d4a 100644
      spu_lockline_unlock();
      return slot;
  }
+diff --git a/libs/system/cellGame.c b/libs/system/cellGame.c
+index 5a1d37f..e90953a 100644
+--- a/libs/system/cellGame.c
++++ b/libs/system/cellGame.c
+@@ -284,9 +284,15 @@ static int sfo_read_string(const char* sfo_path, const char* key,
+ /* Read title/version fields from the game's PARAM.SFO at boot. Call once
+  * from main.cpp before the guest runs. Falls back to the defaults if the SFO
+  * can't be read (keeps the game working without it). */
++/* The PARAM.SFO the game was started with: the port finds the disc's other files next to it (the trophy archive
++ * PS3_GAME/TROPDIR/<commId>/TROPHY.TRP for Demon's Souls' trophy popup, NOTES fix 227). "" before boot. */
++static char s_sfo_path[1024];
++const char* ps3_game_sfo_path(void) { return s_sfo_path; }
++
+ void cellGame_init_from_paramsfo(const char* sfo_path)
+ {
+     char tmp[256];
++    if (sfo_path) { strncpy(s_sfo_path, sfo_path, sizeof(s_sfo_path) - 1); s_sfo_path[sizeof(s_sfo_path) - 1] = '\0'; }
+     if (sfo_read_string(sfo_path, "TITLE_ID", tmp, sizeof(tmp)) == 0 && tmp[0]) {
+         strncpy(s_title_id, tmp, sizeof(s_title_id) - 1);
+         s_title_id[sizeof(s_title_id) - 1] = '\0';
 diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
 index 1fb1b12..49b37b9 100644
 --- a/libs/system/cellSaveData.c

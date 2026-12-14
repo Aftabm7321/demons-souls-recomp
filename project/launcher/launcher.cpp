@@ -16,6 +16,9 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <shlwapi.h>   // SHCreateMemStream: the trophy icons out of TROPHY.TRP
+#pragma comment(lib, "shlwapi.lib")
+#include <ctime>
 #include <richedit.h>
 #include <objidl.h>
 #include <winsock2.h>   // after windows.h is fine: WIN32_LEAN_AND_MEAN keeps the old winsock.h out
@@ -575,7 +578,7 @@ enum {
     ID_PLAY = IDOK, ID_FPS = 100, ID_CUSTOM, ID_FPS_HINT, ID_RES, ID_SHADOW, ID_GAME0, ID_GAME1, ID_GAME2, ID_GAME3,
     ID_FULLSCREEN, ID_MOVIES, ID_GOD, ID_RECORD, ID_DUMP, ID_LETTER, ID_PIN, ID_NOREBUILD, ID_SKIPINTRO, ID_VRR, ID_EXTRA,
     ID_UPDATE, ID_REPORT, ID_CONTROLS, ID_FOLDERS, ID_STATUS, ID_BRSOULS, ID_GPUWARM, ID_LANG, ID_EASY, ID_OMNIROLL, ID_QOL, ID_MANA, ID_ADV, ID_WMIN, ID_WCLOSE, ID_BRSOULS_LBL,
-    ID_POWERSAVE, ID_CREDITS,
+    ID_POWERSAVE, ID_CREDITS, ID_TROPHIES,
     ID_COOP, ID_COOP_LBL, ID_COOP_JOIN, ID_COOP_ADDR, ID_COOP_HINT, ID_COOP_NETLBL, ID_COOP_NET, ID_COOP_NETNOTE,
     ID_COOP_LANLBL, ID_COOP_COPY,
     ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): 8 dropdowns, 8 labels
@@ -2244,6 +2247,330 @@ static void on_credits() {
     SetFocus(GetDlgItem(g_cw, ID_CR_CLOSE));
 }
 
+// Trophies (NOTES fix 227): the game's own PS3 trophies -- the list, icons and text from this copy's disc files
+// (game\PS3_GAME\TROPDIR\<commId>_00\TROPHY.TRP; nothing ships with the port), unlocked or not from the save folder
+// (gamedata\trophies\<commId>.json, written by the game's runtime). The game shows a popup when one unlocks.
+enum { ID_TR_LIST = 520, ID_TR_FOLDER, ID_TR_CLOSE };
+static HWND g_tw;   // the Trophies window
+struct TrophyRow {
+    int id = -1;
+    wchar_t grade = L'B';
+    wstring name, detail;
+    bool hidden = false;
+    unsigned long long at = 0;   // unlock time (seconds since 1970), 0 = locked
+    Gdiplus::Bitmap* icon = nullptr;
+};
+static std::vector<TrophyRow> g_trophies;
+static wstring g_tr_title, g_tr_note;
+static int g_tr_got;
+
+static unsigned tr_be32(const unsigned char* p) { return (unsigned)p[0] << 24 | (unsigned)p[1] << 16 | (unsigned)p[2] << 8 | p[3]; }
+static bool tr_entry(const std::string& d, const char* name, size_t& off, size_t& size) {
+    const unsigned char* b = (const unsigned char*)d.data();
+    if (d.size() < 0x40 || tr_be32(b) != 0xDCA24D00u) return false;
+    const unsigned count = tr_be32(b + 16), esz = tr_be32(b + 20);
+    if (esz < 48) return false;
+    for (unsigned i = 0; i < count && i < 4096; i++) {
+        const size_t o = 0x40 + (size_t)i * esz;
+        if (o + 48 > d.size()) break;
+        char n[33] = {0};
+        memcpy(n, b + o, 32);
+        if (_stricmp(n, name)) continue;
+        const unsigned long long a = (unsigned long long)tr_be32(b + o + 32) << 32 | tr_be32(b + o + 36);
+        const unsigned long long s = (unsigned long long)tr_be32(b + o + 40) << 32 | tr_be32(b + o + 44);
+        if (a + s > d.size()) return false;
+        off = (size_t)a;
+        size = (size_t)s;
+        return true;
+    }
+    return false;
+}
+static std::string tr_read(const wstring& p) {
+    std::string s;
+    HANDLE f = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return s;
+    char buf[65536];
+    DWORD n;
+    while (ReadFile(f, buf, sizeof buf, &n, nullptr) && n) s.append(buf, n);
+    CloseHandle(f);
+    return s;
+}
+static std::string tr_tag(const std::string& s, const char* name) {
+    const std::string o = std::string("<") + name + ">", c = std::string("</") + name + ">";
+    const size_t a = s.find(o);
+    if (a == std::string::npos) return "";
+    const size_t b = s.find(c, a + o.size());
+    return b == std::string::npos ? "" : s.substr(a + o.size(), b - a - o.size());
+}
+static std::string tr_attr(const std::string& s, const char* name) {
+    const std::string k = std::string(name) + "=\"";
+    const size_t a = s.find(k);
+    if (a == std::string::npos) return "";
+    const size_t b = s.find('"', a + k.size());
+    return b == std::string::npos ? "" : s.substr(a + k.size(), b - a - k.size());
+}
+static wstring tr_text(std::string s) {   // XML text: entities, then UTF-8
+    static const char* const from[] = {"&quot;", "&apos;", "&lt;", "&gt;", "&amp;"};
+    static const char* const to[] = {"\"", "'", "<", ">", "&"};
+    for (int k = 0; k < 5; k++)
+        for (size_t i; (i = s.find(from[k])) != std::string::npos;) s.replace(i, strlen(from[k]), to[k]);
+    return widen(s);
+}
+static void trophies_free() {
+    for (TrophyRow& t : g_trophies) delete t.icon;
+    g_trophies.clear();
+}
+static void trophies_load() {
+    trophies_free();
+    g_tr_got = 0;
+    g_tr_title = L"Trophies";
+    g_tr_note.clear();
+    // the archive: the one folder under TROPDIR (NPWR00881_00 on the US / European disc)
+    wstring dir = at(L"game\\PS3_GAME\\TROPDIR"), comm;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.' &&
+                exists(dir + L"\\" + fd.cFileName + L"\\TROPHY.TRP")) { comm = fd.cFileName; break; }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    const std::string trp = comm.empty() ? std::string() : tr_read(dir + L"\\" + comm + L"\\TROPHY.TRP");
+    size_t off = 0, size = 0;
+    if (trp.empty() || !tr_entry(trp, "TROP.SFM", off, size)) {
+        g_tr_note = L"The trophy list comes from your copy of the game (game\\PS3_GAME\\TROPDIR), which this folder "
+                    L"does not have yet. Run SETUP.bat first.";
+        return;
+    }
+    const std::string xml = trp.substr(off, size);
+    g_tr_title = tr_text(tr_tag(xml, "title-name")) + L" trophies";
+    for (size_t p = xml.find("<trophy "); p != std::string::npos; p = xml.find("<trophy ", p + 8)) {
+        const size_t gt = xml.find('>', p), end = xml.find("</trophy>", p);
+        if (gt == std::string::npos || end == std::string::npos) break;
+        const std::string head = xml.substr(p, gt - p), body = xml.substr(gt, end - gt);
+        TrophyRow t;
+        t.id = atoi(tr_attr(head, "id").c_str());
+        const std::string g = tr_attr(head, "ttype");
+        t.grade = g.empty() ? L'B' : (wchar_t)g[0];
+        t.hidden = tr_attr(head, "hidden") == "yes";
+        t.name = tr_text(tr_tag(body, "name"));
+        t.detail = tr_text(tr_tag(body, "detail"));
+        char n[32];
+        snprintf(n, sizeof n, "TROP%03d.PNG", t.id);
+        size_t io = 0, is = 0;
+        if (tr_entry(trp, n, io, is))
+            if (IStream* st = SHCreateMemStream((const BYTE*)trp.data() + io, (UINT)is)) {
+                t.icon = Gdiplus::Bitmap::FromStream(st);
+                st->Release();
+                if (t.icon && t.icon->GetLastStatus() != Gdiplus::Ok) { delete t.icon; t.icon = nullptr; }
+            }
+        g_trophies.push_back(std::move(t));
+    }
+    // unlocked: gamedata\trophies\NPWR00881.json  { "trophies": [ { "id": N, "timestamp": T }, ... ] }
+    wstring c2 = comm;
+    if (c2.size() > 3 && c2.compare(c2.size() - 3, 3, L"_00") == 0) c2.resize(c2.size() - 3);
+    const std::string js = tr_read(at(L"gamedata\\trophies\\") + c2 + L".json");
+    for (size_t p = js.find("\"id\""); p != std::string::npos; p = js.find("\"id\"", p + 4)) {
+        const size_t q = js.find(':', p), ts = js.find("\"timestamp\"", p), tq = ts == std::string::npos ? ts : js.find(':', ts);
+        if (q == std::string::npos || tq == std::string::npos) break;
+        const int id = atoi(js.c_str() + q + 1);
+        const unsigned long long at_ = _strtoui64(js.c_str() + tq + 1, nullptr, 10);
+        for (TrophyRow& t : g_trophies)
+            if (t.id == id && !t.at) { t.at = at_ ? at_ : 1; g_tr_got++; }
+    }
+    // unlocked first (newest first), then the locked ones in the archive's order
+    std::stable_sort(g_trophies.begin(), g_trophies.end(), [](const TrophyRow& a, const TrophyRow& b) {
+        if (!!a.at != !!b.at) return a.at != 0;
+        return a.at > b.at;
+    });
+}
+static COLORREF tr_grade_colour(wchar_t g) {
+    return g == L'P' ? RGB(178, 219, 250) : g == L'G' ? RGB(250, 204, 77) : g == L'S' ? RGB(204, 209, 219)
+                                                                              : RGB(214, 140, 82);
+}
+static const wchar_t* tr_grade_name(wchar_t g) {
+    return g == L'P' ? L"Platinum" : g == L'G' ? L"Gold" : g == L'S' ? L"Silver" : L"Bronze";
+}
+static void tr_draw_row(const DRAWITEMSTRUCT* d) {
+    using namespace nx;
+    if (d->itemID == (UINT)-1 || d->itemID >= g_trophies.size()) return;
+    const TrophyRow& t = g_trophies[d->itemID];
+    HDC dc = d->hDC;
+    RECT r = d->rcItem;
+    fill(dc, r, PANEL);
+    fill(dc, RECT{r.left + S(8), r.bottom - 1, r.right - S(8), r.bottom}, RULE);
+    const bool got = t.at != 0, secret = t.hidden && !got;
+    const int isz = S(52), ix = r.left + S(10), iy = r.top + (r.bottom - r.top - isz) / 2;
+    if (t.icon) {
+        Gdiplus::Graphics gfx(dc);
+        gfx.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        Gdiplus::ImageAttributes ia;
+        if (!got) {   // a locked trophy: grey and dim
+            Gdiplus::ColorMatrix m = {{{0.3f * 0.45f, 0.3f * 0.45f, 0.3f * 0.45f, 0, 0},
+                                       {0.59f * 0.45f, 0.59f * 0.45f, 0.59f * 0.45f, 0, 0},
+                                       {0.11f * 0.45f, 0.11f * 0.45f, 0.11f * 0.45f, 0, 0},
+                                       {0, 0, 0, 1, 0},
+                                       {0, 0, 0, 0, 1}}};
+            ia.SetColorMatrix(&m);
+        }
+        if (!secret)
+            gfx.DrawImage(t.icon, Gdiplus::Rect(ix, iy, isz, isz), 0, 0, t.icon->GetWidth(), t.icon->GetHeight(),
+                          Gdiplus::UnitPixel, &ia);
+    }
+    if (secret || !t.icon) frame(dc, RECT{ix, iy, ix + isz, iy + isz}, RULE);
+    SetBkMode(dc, TRANSPARENT);
+    const int tx = ix + isz + S(14), right = r.right - S(12);
+    // the right column: grade, and the date it was unlocked
+    HGDIOBJ old = SelectObject(dc, g_font);
+    SetTextColor(dc, got ? tr_grade_colour(t.grade) : MUTED);
+    RECT gr{right - S(130), r.top + S(10), right, r.top + S(30)};
+    DrawTextW(dc, tr_grade_name(t.grade), -1, &gr, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
+    wstring when = L"Locked";
+    if (got && t.at > 1) {
+        const time_t tt = (time_t)t.at;
+        struct tm lt;
+        if (!localtime_s(&lt, &tt)) {
+            wchar_t b[64];
+            wcsftime(b, 64, L"%d %b %Y", &lt);
+            when = b;
+        } else when = L"Unlocked";
+    } else if (got) when = L"Unlocked";
+    SetTextColor(dc, got ? TEXT : MUTED);
+    RECT wr{right - S(130), r.top + S(30), right, r.top + S(50)};
+    DrawTextW(dc, when.c_str(), -1, &wr, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
+    // the name over its description
+    SelectObject(dc, g_font_serif);
+    SetTextColor(dc, got ? BRIGHT : PLATE_TEXT);
+    RECT nr{tx, r.top + S(8), right - S(136), r.top + S(32)};
+    DrawTextW(dc, secret ? L"Hidden trophy" : t.name.c_str(), -1, &nr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(dc, g_font);
+    SetTextColor(dc, got ? TEXT : MUTED);
+    RECT dr{tx, r.top + S(32), right - S(136), r.bottom - S(6)};
+    DrawTextW(dc, secret ? L"Keep playing to find out." : t.detail.c_str(), -1, &dr,
+              DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(dc, old);
+}
+static void tr_paint(HWND w, HDC dc) {   // the header: title, "n of N", the gold progress bar
+    using namespace nx;
+    RECT rc;
+    GetClientRect(w, &rc);
+    fill(dc, rc, BG);
+    SetBkMode(dc, TRANSPARENT);
+    HGDIOBJ old = SelectObject(dc, g_font_serif);
+    SetTextColor(dc, GOLD);
+    RECT t{S(16), S(12), rc.right - S(16), S(38)};
+    DrawTextW(dc, g_tr_title.c_str(), -1, &t, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, g_font);
+    SetTextColor(dc, TEXT);
+    const int n = (int)g_trophies.size();
+    wchar_t b[96];
+    if (n) swprintf(b, 96, L"%d of %d unlocked (%d%%)", g_tr_got, n, (g_tr_got * 100 + n / 2) / n);
+    else b[0] = 0;
+    RECT c{S(16), S(12), rc.right - S(16), S(38)};
+    DrawTextW(dc, b, -1, &c, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
+    const RECT bar{S(16), S(44), rc.right - S(16), S(50)};
+    fill(dc, bar, PANEL);
+    frame(dc, bar, RULE);
+    if (n && g_tr_got) fill(dc, RECT{bar.left + 1, bar.top + 1, bar.left + 1 + (bar.right - bar.left - 2) * g_tr_got / n, bar.bottom - 1}, GOLD);
+    if (!g_tr_note.empty()) {
+        RECT nr{S(16), S(70), rc.right - S(16), S(160)};
+        SetTextColor(dc, MUTED);
+        DrawTextW(dc, g_tr_note.c_str(), -1, &nr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+    }
+    SelectObject(dc, old);
+}
+
+static LRESULT CALLBACK trophies_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_COMMAND:
+        if (LOWORD(wp) == ID_TR_CLOSE) { DestroyWindow(w); return 0; }
+        if (LOWORD(wp) == ID_TR_FOLDER) { open_folder(at(L"gamedata\\trophies"), false); return 0; }
+        if (LOWORD(wp) == ID_TR_LIST && HIWORD(wp) == LBN_SELCHANGE) {   // rows are not selectable: no highlight
+            SendMessageW((HWND)lp, LB_SETCURSEL, (WPARAM)-1, 0);
+            return 0;
+        }
+        break;
+    case WM_MEASUREITEM: ((MEASUREITEMSTRUCT*)lp)->itemHeight = S(66); return TRUE;
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT* d = (const DRAWITEMSTRUCT*)lp;
+        if (d->CtlType == ODT_LISTBOX) tr_draw_row(d);
+        else if (d->CtlType == ODT_BUTTON) draw_button(d);
+        return TRUE;
+    }
+    case WM_CTLCOLORLISTBOX: return (LRESULT)g_br_panel;
+    case WM_CTLCOLORBTN: return (LRESULT)g_br_bg;
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(w, &ps);
+        tr_paint(w, dc);
+        EndPaint(w, &ps);
+        return 0;
+    }
+    case WM_CLOSE: DestroyWindow(w); return 0;
+    case WM_DESTROY: g_tw = nullptr; trophies_free(); return 0;
+    }
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+static void on_trophies() {
+    if (g_tw) { SetForegroundWindow(g_tw); return; }
+    static bool reg = false;
+    if (!reg) {
+        WNDCLASSEXW wc{sizeof wc};
+        wc.lpfnWndProc = trophies_proc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = g_br_bg;
+        wc.hIcon = (HICON)SendMessageW(g_wnd, WM_GETICON, ICON_BIG, 0);
+        wc.lpszClassName = L"DemonsSoulsTrophies";
+        RegisterClassExW(&wc);
+        reg = true;
+    }
+    trophies_load();
+    const int cw = 660, ch = 640, BH = 28, BY = ch - 14 - BH, LY = 60;
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT r{0, 0, S(cw), S(ch)};
+    AdjustWindowRect(&r, style, FALSE);
+    RECT pr;
+    GetWindowRect(g_wnd, &pr);
+    g_tw = CreateWindowExW(0, L"DemonsSoulsTrophies", L"Trophies - Demon's Souls PC port", style, pr.left + 30,
+                           pr.top + 30, r.right - r.left, r.bottom - r.top, nullptr, nullptr,
+                           GetModuleHandleW(nullptr), nullptr);
+    if (!g_tw) return;
+    if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) {   // the dark title bar of the main window
+        typedef HRESULT(WINAPI * SetAttr)(HWND, DWORD, LPCVOID, DWORD);
+        if (SetAttr set = (SetAttr)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute")) {
+            const BOOL dark = TRUE;
+            const COLORREF caption = nx::BG, text = nx::TEXT, edge = nx::PANEL_EDGE;
+            set(g_tw, 20, &dark, sizeof dark);
+            set(g_tw, 35, &caption, sizeof caption);
+            set(g_tw, 36, &text, sizeof text);
+            set(g_tw, 34, &edge, sizeof edge);
+        }
+    }
+    auto make = [&](const wchar_t* cls, const wchar_t* text, DWORD st, int id, int x, int y, int w, int h) {
+        HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | st, S(x), S(y), S(w), S(h), g_tw,
+                                 (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(c, WM_SETFONT, (WPARAM)g_font, FALSE);
+        return c;
+    };
+    if (!g_trophies.empty()) {
+        HWND l = make(WC_LISTBOXW, L"", LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP,
+                      ID_TR_LIST, 14, LY, cw - 28, BY - LY - 12);
+        if (HMODULE ux = LoadLibraryW(L"uxtheme.dll")) {   // a dark scroll bar
+            typedef HRESULT(WINAPI * SetTheme)(HWND, LPCWSTR, LPCWSTR);
+            if (SetTheme set = (SetTheme)(void*)GetProcAddress(ux, "SetWindowTheme")) set(l, L"DarkMode_Explorer", nullptr);
+        }
+        for (size_t i = 0; i < g_trophies.size(); i++) SendMessageW(l, LB_ADDSTRING, 0, (LPARAM)L"");
+    }
+    make(WC_BUTTONW, L"Open the trophy folder", BS_OWNERDRAW | WS_TABSTOP, ID_TR_FOLDER, 14, BY, 170, BH);
+    make(WC_BUTTONW, L"Close", BS_OWNERDRAW | WS_TABSTOP, ID_TR_CLOSE, cw - 14 - 88, BY, 88, BH);
+    ShowWindow(g_tw, SW_SHOW);
+    SetFocus(GetDlgItem(g_tw, ID_TR_CLOSE));
+}
+
 static void on_folders() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_F_SAVES, L"Saves");
@@ -2448,7 +2775,7 @@ static void create_controls() {
     g_page_main.clear();
     g_page_adv.clear();
     g_ring_ids = {ID_EASY, ID_OMNIROLL, ID_MANA};
-    g_links = {ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_CREDITS};
+    g_links = {ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_TROPHIES, ID_CREDITS};
     auto main_ = [](HWND h) { g_page_main.push_back(GetDlgCtrlID(h)); return h; };
     auto adv_ = [](HWND h) { g_page_adv.push_back(GetDlgCtrlID(h)); return h; };
 
@@ -2644,16 +2971,17 @@ static void create_controls() {
     y += 54;
     struct Link { int id; const wchar_t* text; int w; const wchar_t* tip; };
     const Link links[] = {
-        {ID_ADV, L"Advanced", 84, L"Shadows, picture options (anti-aliasing, sharpening, colour), recording, CPU "
+        {ID_ADV, L"Advanced", 80, L"Shadows, picture options (anti-aliasing, sharpening, colour), recording, CPU "
                                   L"pinning, texture dumps, keys and Extra settings."},
-        {ID_CONTROLS, L"Controls", 82, L"Change the keyboard and mouse keys. The game's button prompts follow them."},
-        {ID_FOLDERS, L"Folders \u25b4", 86, L"Saves, logs, recordings, texture and model folders."},
-        {ID_UPDATE, L"Check for Updates", 136,
+        {ID_CONTROLS, L"Controls", 76, L"Change the keyboard and mouse keys. The game's button prompts follow them."},
+        {ID_FOLDERS, L"Folders \u25b4", 78, L"Saves, logs, recordings, texture and model folders."},
+        {ID_UPDATE, L"Updates", 72,
          L"Asks GitHub whether there is a newer version, shows what changed and installs it if you want, then rebuilds "
          L"(BUILD.bat). No git needed: a copy from a release ZIP gets the newest release."},
-        {ID_REPORT, L"Report a problem", 124,
+        {ID_REPORT, L"Report a problem", 122,
          L"Packs your last session (recording, F8 marks, log, PC specs) into a zip and opens a GitHub issue (REPORT.bat)."},
-        {ID_CREDITS, L"Credits", 72, L"Who made and tested the port, what it is built on, the plans, and the guides."},
+        {ID_TROPHIES, L"Trophies", 78, L"The game's trophies: which you have, with their icons and when you got them."},
+        {ID_CREDITS, L"Credits", 70, L"Who made and tested the port, what it is built on, the plans, and the guides."},
     };
     int lw = 0;
     for (const Link& k : links) lw += k.w;
@@ -2707,6 +3035,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         else if (id == ID_CONTROLS) on_controls();
         else if (id == ID_FOLDERS) on_folders();
         else if (id == ID_CREDITS) on_credits();
+        else if (id == ID_TROPHIES) on_trophies();
         else if (id == ID_FPS && code == CBN_SELCHANGE) {
             update_fps_hint();
             if (SendMessageW(item(ID_FPS), CB_GETCURSEL, 0, 0) == FPS_CUSTOM && !g_adv) {
