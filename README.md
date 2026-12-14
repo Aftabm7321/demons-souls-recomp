@@ -20,6 +20,8 @@ Discord, and a special thanks to zackcage6, who has been an immense help in test
 - **Four discs:** USA, Europe, Asia and Japan ([supported discs](#supported-discs)).
 - **Extras:** boss rush, Easy mode, god mode, OmniRoll, mana regen, texture packs, model import, and an Arabic
   translation.
+- **HDR10 output (Windows):** on an HDR screen with Windows HDR on, the launcher's **HDR output** setting
+  (Advanced, Picture filters) sends the game in HDR10; dark places stay readable the way Windows HDR shows them.
 - **Trophies:** the game's own PS3 trophies pop up in the game when you earn one (icon, grade and name, with
   the Platinum awarded once you have the rest), and the launcher's **Trophies** page lists them all.
 - **Seamless co-op (experimental):** two players in one world, hosted from the launcher,

@@ -93,7 +93,7 @@ struct Settings {
     wstring coop_join;        // DES_COOP_JOIN: the host's join code or address, kept for the next session
     wstring lang = L"en";     // language: a translations\translations.py choice id (NOTES fix 162)
     wstring extra;            // NAME=value NAME=value ...
-    int pic[8] = {0, 0, 2, 1, 0, 0, 0, 0};   // PICS: each picture option's choice (its def)
+    int pic[9] = {0, 0, 2, 1, 0, 0, 0, 0, 0};   // PICS: each picture option's choice (its def)
 };
 static Settings g_set;
 
@@ -105,7 +105,8 @@ struct PicOpt {
     const wchar_t* ini; const wchar_t* label; const wchar_t* env;
     const wchar_t* names[6]; const wchar_t* vals[6]; int n, def; const wchar_t* tip;
 };
-static const PicOpt PICS[8] = {
+enum { N_PICS = 9 };
+static const PicOpt PICS[N_PICS] = {
     {L"pic_aa", L"Anti-aliasing", L"PS3_AA", {L"Off", L"FXAA", L"SMAA"}, {nullptr, L"fxaa", L"smaa"}, 3, 0,
      L"Smooths jagged edges after the frame is drawn. FXAA: cheapest, a little softer (Sharpen goes well with it). "
      L"SMAA: sharper on text and fine detail, a little more GPU work."},
@@ -129,6 +130,11 @@ static const PicOpt PICS[8] = {
      {nullptr, L"2", L"4", L"8", L"16"}, 5, 0,
      L"Anisotropic filtering: sharper textures on floors and walls seen at a slant. The game's = what it asks for "
      L"(up to 16x on some textures). Higher costs a little GPU time."},
+    {L"pic_hdr", L"HDR output", L"DES_HDR", {L"Off", L"On", L"On (brighter)", L"On (dimmer)"},
+     {nullptr, L"200", L"300", L"120"}, 4, 0,
+     L"HDR10 on an HDR screen (turn on Use HDR in Windows' display settings first; without it the game stays SDR). "
+     L"Dark places stay readable the way Windows HDR shows them. Brighter / dimmer: how bright the game's white is "
+     L"(200, 300 or 120 nits)."},
 };
 static const int BR_SOULS_CHOICES[] = {1, 2, 3, 5, 10};
 enum { BR_SOULS_N = (int)(sizeof BR_SOULS_CHOICES / sizeof *BR_SOULS_CHOICES) };
@@ -253,7 +259,7 @@ static void load_settings() {
     else s.gpu_warm = warm != 0;
     GetPrivateProfileStringW(L"launcher", L"language", L"en", buf, 2048, g_ini.c_str());
     s.lang = buf[0] ? buf : L"en";
-    for (int i = 0; i < 8; i++) {   // the picture options: their value, back to the dropdown's choice
+    for (int i = 0; i < N_PICS; i++) {   // the picture options: their value, back to the dropdown's choice
         const PicOpt& p = PICS[i];
         GetPrivateProfileStringW(L"launcher", p.ini, L"", buf, 64, g_ini.c_str());
         s.pic[i] = p.def;
@@ -280,7 +286,7 @@ static void save_settings() {
     ini_put(L"dump_textures", s.dump);
     ini_put(L"keys_by_letter", s.by_letter);
     ini_put(L"pin_cores", s.pin);
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < N_PICS; i++) {
         const PicOpt& p = PICS[i];
         const int k = std::clamp(s.pic[i], 0, p.n - 1);
         WritePrivateProfileStringW(L"launcher", p.ini, p.vals[k] ? p.vals[k] : L"off", g_ini.c_str());
@@ -417,7 +423,7 @@ static wstring game_env(const Settings& s, const LangEnv* lang) {
     wstring keys = pad_keys_env();
     env(L"PAD_KEYS", keys.empty() ? nullptr : keys.c_str());
     envif(L"DES_AFFINITY", !s.pin, L"0");
-    for (int i = 0; i < 8; i++) env(PICS[i].env, PICS[i].vals[std::clamp(s.pic[i], 0, PICS[i].n - 1)]);
+    for (int i = 0; i < N_PICS; i++) env(PICS[i].env, PICS[i].vals[std::clamp(s.pic[i], 0, PICS[i].n - 1)]);
     envif(L"DES_NO_REBUILD", s.no_rebuild, L"1");
     envif(L"DES_SKIP_INTRO", s.skip_intro, L"1");
     envif(L"DES_OMNIROLL", s.omniroll, L"1");
@@ -581,7 +587,7 @@ enum {
     ID_POWERSAVE, ID_CREDITS, ID_TROPHIES,
     ID_COOP, ID_COOP_LBL, ID_COOP_JOIN, ID_COOP_ADDR, ID_COOP_HINT, ID_COOP_NETLBL, ID_COOP_NET, ID_COOP_NETNOTE,
     ID_COOP_LANLBL, ID_COOP_COPY,
-    ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): 8 dropdowns, 8 labels
+    ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): N_PICS dropdowns and labels
     ID_F_SAVES = 200, ID_F_LOGS, ID_F_PERF, ID_F_REPLACE, ID_F_DUMP, ID_F_CAPTURES, ID_F_MODELS, ID_F_ROOT,
 };
 static const UINT WM_GAME_DONE = WM_APP + 1, WM_UPDATE_CHECKED = WM_APP + 2;
@@ -1029,7 +1035,7 @@ static void read_controls() {
     s.dump = checked(ID_DUMP);
     s.by_letter = checked(ID_LETTER);
     s.pin = checked(ID_PIN);
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < N_PICS; i++) {
         const int k = (int)SendMessageW(item(ID_PIC0 + i), CB_GETCURSEL, 0, 0);
         if (k >= 0 && k < PICS[i].n) s.pic[i] = k;
     }
@@ -1071,7 +1077,7 @@ static void write_controls() {
     check(ID_DUMP, s.dump);
     check(ID_LETTER, s.by_letter);
     check(ID_PIN, s.pin);
-    for (int i = 0; i < 8; i++) SendMessageW(item(ID_PIC0 + i), CB_SETCURSEL, std::clamp(s.pic[i], 0, PICS[i].n - 1), 0);
+    for (int i = 0; i < N_PICS; i++) SendMessageW(item(ID_PIC0 + i), CB_SETCURSEL, std::clamp(s.pic[i], 0, PICS[i].n - 1), 0);
     check(ID_NOREBUILD, s.no_rebuild);
     check(ID_SKIPINTRO, s.skip_intro);
     check(ID_OMNIROLL, s.omniroll);
@@ -2948,7 +2954,7 @@ static void create_controls() {
     // The picture options: two columns of label + dropdown
     g_sections.push_back({L"Picture filters", L, y, FW, true});
     y += 28;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < N_PICS; i++) {
         const PicOpt& p = PICS[i];
         const int x = (i & 1) ? A2 : L, yy = y + (i / 2) * 30;
         adv_(label(p.label, x, yy + 3, 110, 20, ID_PIC_LBL0 + i));
@@ -2956,7 +2962,7 @@ static void create_controls() {
                            200, p.tip));
         for (int k = 0; k < p.n; k++) SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)p.names[k]);
     }
-    y += 4 * 30 + 8;
+    y += (N_PICS + 1) / 2 * 30 + 8;
     adv_(label(L"Extra settings", L, y + 3, 92, 20, 904));
     adv_(add(WC_EDITW, nullptr, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, ID_EXTRA, X, y, FW - (X - L), 22,
              L"For testing, or when asked in an issue: NAME=value pairs separated by spaces, e.g. LD_PSO_ASYNC=0 "

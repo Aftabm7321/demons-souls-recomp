@@ -4745,6 +4745,26 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       Windows Trophies window on the player's file (2 of 38). The Linux window was checked with tkinter on Windows;
       the popup on Linux and macOS is built on the same overlay but not yet seen there; with boss rush not tried.
 
+228. **HDR10 output on Windows (GitHub #69; 2026-12-14).** The #69 reporter found the dark places (tunnels, dungeons)
+    readable only with Windows HDR on: Windows shows SDR games through the piecewise sRGB curve, which lifts the
+    darkest tones compared with a monitor's gamma 2.2. Now the game can output HDR10 itself (D3D12, rsx_live_draw.c):
+    - DES_HDR=1 or DES_HDR=<nits> (the launcher's Advanced page, Picture filters, "HDR output": Off / On 200 /
+      On (brighter) 300 / On (dimmer) 120 nits). Only when the window's display has Windows HDR on (IDXGIOutput6
+      GetDesc1 of the window's monitor); otherwise one log line and the usual SDR output. DES_HDR=force does it on an
+      SDR display too (tests); DES_HDR_NITS (80-600) and DES_HDR_CURVE=srgb (default) / 2.2 / 2.4 are the knobs.
+    - The swap chain is R10G10B10A2 in DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 (CheckColorSpaceSupport +
+      SetColorSpace1). The game still renders SDR: SDR R8G8B8A8 stand-ins take the swap chain buffers' place in
+      g.backbuf[] (same format, size and PRESENT state), so every pass, overlay (trophy popup, boss rush timer),
+      capture and dump is unchanged; ld_hdr_convert at both presents (the game's, and the movie one) draws the
+      finished picture into the real buffer: SDR curve decoded, x paper white / 10000, BT.709 -> BT.2020, ST 2084
+      (PQ). Resizes release and re-wrap both sets. The stand-ins' SRVs need the cached heap starts (fix 116):
+      wrapping before them crashed in the driver (a descriptor written to a null handle).
+    - Checked on the 7950X3D + RTX 4090 (an SDR monitor, 295 nits, Windows HDR off), forced: 1280x720 and a
+      1600x900 resize run at 50 fps; at 80 nits paper white Windows maps the HDR10 picture back to the SDR screen
+      with the same mean colour as the SDR output to 0.1 (40.6 / 38.8 / 30.0 both), so the decode, gamut and PQ maths
+      are exact; at 200 / 300 nits the same picture, brighter. NOT yet seen on a real HDR screen (the #69 reporter has
+      one). Not on native Linux (Vulkan) or macOS (Metal EDR would be its own path).
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:
