@@ -4872,6 +4872,75 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       new code in `ppu_recomp.h`, `ppu_vmx.h` or the per-chunk macros, nor change directory-wide compile flags,
       without saying the release recompiles everything. Not run on Windows (the timings above are Linux).
 
+242. **Nothing installed, portable tools only, and a cleanup that keeps the compiler (2026-12-15, the user: "for
+    dependencies, we shouldnt install them and instead use portable versions for the setup process and then
+    delete them after in the cleanup" + "keep the compiler, delete everything else").** Audit first (every install
+    or offer of one, every download, what incremental updates read: fix 241's state), then:
+    - **Windows, no installs left:** SETUP.bat's winget offers for Python / Git, build.py's winget for the VS 2022
+      Build Tools and LLVM, setup.py's winget VCRedist and its elevated `vc_redist.x64.exe` (UAC) are gone. A
+      failed portable download now says so and stops; a "no" to the portable compiler says what to install
+      yourself. `.venv` is always made from the portable Python in deps\python (fix 98: a system Python as its base
+      breaks when it is uninstalled); an installed Git is still used, and BUILD.bat fetches the pinned MinGit again
+      when that Git has gone since (every update re-applies patches with git apply). pip never caches
+      (`PIP_NO_CACHE_DIR=1`, `--no-cache-dir`): nothing lands in %LOCALAPPDATA%\pip.
+    - **The Visual C++ runtime without installing it:** xwin.exe (Rust/MSVC) needs only VCRUNTIME140.dll; the
+      python.org build ships Microsoft's redistributable vcruntime140.dll + vcruntime140_1.dll, and
+      `build.xwin_vcruntime()` copies them next to *our* deps\xwin-bin\xwin.exe (Windows loads a program's own
+      folder first). RPCS3 (also MSVCP140 14.40+) is offered only on a PC that already has the runtime; fix 97's
+      key route is the normal one, and decrypting by hand stays.
+    - **setup/cleanup.py**, run at the end of setup.py, after every whole build (build.py main: BUILD.bat, so every
+      launcher update), after linux/native/build.sh's and mac/rebuild.sh's build step, and at every normal end of
+      android/setup.sh (`--android`). Deletes, each only once its step is done: deps\rpcs3 + 7zr.exe (EBOOT.elf
+      there), deps\xwin-bin (deps\xwin\.ds_done; download_xwin fetches it again if deps\xwin is ever lost),
+      xwin-cache, *.part / *.download / *.7z, update.zip, vc_redist, pip-cache, updates\*.pkg (1.04 installed per
+      game\.update), port\.stage + port\game (the lift's copy of EBOOT.ELF: nothing reads it) once port\.lifted
+      exists, `*.old` next to a kit file (update.py's put()), and the PS3 key file at fetch_keys' default place
+      (fetched again when an update needs it; a DES_SELF_KEYS file is never touched). Keeps the compiler (deps\llvm,
+      deps\xwin, deps\.portable_compiler, the NDK), deps\python + .venv (cmake/ninja/cryptography/Pillow; BUILD,
+      PLAY and the launcher run it), git (deps\mingit, deps\portablegit: ~60 MB vs a 40 MB download per update),
+      deps\ps3recomp with .git (sync_runtime needs rev-parse/ls-tree/checkout), game\ and all of port\ (recompiled
+      code + build_opt objects: an update compiles only what changed). Links/junctions are removed, never
+      followed; read-only files are made writable first; a file in use is left and counted. One summary line, e.g.
+      "cleanup: freed 120.3 MB (9 setup-only items); kept LLVM, the Microsoft CRT + SDK (the compiler) and what
+      updates need". Opt-out: `DS_KEEP_SETUP_TOOLS=1` or `"keep_setup_tools": true` in setup\local_config.json;
+      `setup\cleanup.py --dry-run` lists what would go.
+    - **Android:** ANDROID_HOME defaults to deps/android/sdk (JDK, prefix-arm64, src beside it) and
+      GRADLE_USER_HOME to deps/android/gradle; an SDK an earlier setup made in Android Studio's place with the
+      tested NDK, or one named with ANDROID_HOME, is used as it is and never cleaned. The JDK is a pinned Temurin
+      17.0.21.1+2 (adoptium's sha256 per host; was "latest", unchecked), the command-line tools are checked against
+      the sha1 in Google's repository2-3.xml. .venv is appended to PATH, so the SDK's cmake;3.22.1 is no longer
+      fetched. ANDROID.bat: no winget; without Git for Windows, PortableGit 2.56.0.4 (pinned sha256) into
+      deps\portablegit via `fetch.ps1 -Sfx` (the 7-Zip SFX unpacks into <dest>.part; .NET Process.Start, since
+      Start-Process -FilePath is a wildcard pattern). Cleanup --android: sdkmanager (once the NDK, build-tools 34 +
+      35 and android-35 are there), src/ (once the prefix is built), Gradle's zip (its .ok mark stays, so the
+      wrapper never needs it), SDK .temp, android/app/build but the APK, jniLibs, .gradle. Kept: NDK, adb,
+      build-tools, platform, JDK, Gradle + caches (the APK is rebuilt offline after an update), prefix-arm64,
+      port/build_android.
+    - **Native Linux:** linux/native/get_python.sh = python-build-standalone 3.13.18 (20261124, sha256 pinned,
+      x86_64 + aarch64, has Tk) into deps/python, used by install.sh instead of pkexec-installing python3-tk and by
+      build.sh's venv step when there is no Python 3.10+ with venv. CMake + Ninja from .venv. **Still from the
+      distribution (asked, one pkexec):** clang, lld, SDL2, glslang, SPIRV-Tools, the Vulkan headers, FFmpeg and
+      git -- the compiler and the libraries the native exe links and loads at run time. The portable route there
+      (LLVM's release tarball + those libraries built from source into deps/prefix) is the next step; the AppImage
+      kit is already fully portable. SteamOS keeps its distrobox (user-level, the compiler).
+    - **macOS:** CMake + Ninja leave BREW_NEEDS (.venv has them; rebuild.sh appends .venv/bin). Xcode's command-line
+      tools stay (the compiler and the only licensed macOS SDK). **Still Homebrew:** sdl2, glslang, spirv-cross,
+      ffmpeg (linked / loaded at run time) and python@3.12; replacing them (SDL2.framework, glslang + spirv-cross
+      built static into deps/prefix, python-build-standalone) needs a Mac to build and test.
+    - Not changed: the Android build keeps -g (port/build_android ~5.8 GB, mostly debug info; -g0 would be ~1 GB
+      but forces one full rebuild and loses ndk-stack symbols) -- left for the user to decide.
+    - Tests: mac/tests/test_cleanup.py (17, a fake install tree: keep/delete lists, unfinished steps keep their
+      tools, dry run, opt-outs, read-only files, a junction out of the folder not followed, a file in use, the
+      Android rules, an SDK outside the folder untouched, the command line) and mac/tests/test_portable_setup.py
+      (15: no installer in anything a Windows player runs, pip without a cache, .venv from the portable Python,
+      tools() and vc_runtime_ok install nothing, xwin_vcruntime, the cleanup call sites, Linux / Mac lists).
+      fetch.ps1 -Sfx checked with a fake self-extractor from a file:// URL in a folder "kit [BLUS-30443] Demon's"
+      (good one unpacked, wrong checksum refused, nothing left behind); the zip path again. **Not run:** a real
+      SETUP / BUILD / ANDROID.bat end to end (this PC must not run full builds; Windows Sandbox is the place: a
+      clean Windows without the VC++ runtime checks xwin.exe with the app-local DLL, and the real PortableGit SFX),
+      native Linux's get_python.sh and install.sh, the Mac changes (the Rust test brew_formulas was edited, not
+      compiled).
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

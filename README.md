@@ -67,7 +67,7 @@ keeps its own saves.
 |---|---|---|---|
 | **computer** | Windows 10/11 x64, a Direct3D 12 GPU | x86-64 with a Vulkan driver, or a Steam Deck | Apple silicon |
 | **free space** | about 14 GB | about 14 GB (25 GB for the Proton build) | about 14 GB |
-| **tools** | none: SETUP fetches portable ones | none: the installer adds what is missing | Xcode tools + Homebrew packages |
+| **tools** | none: SETUP fetches portable ones | the compiler + libraries from your package manager | Xcode tools + Homebrew libraries |
 
 - **Your disc image** (any of the [four discs](#supported-discs)): a `.iso`, a Redump `.zip`, or a dumped folder
   with `PS3_GAME` in it. An encrypted image also needs its **disc key**: the `.dkey` file from the dump, or the
@@ -75,9 +75,15 @@ keeps its own saves.
 - **An internet connection** the first time, and a plain folder path (no `[ ]` or `&`).
 - **What gets downloaded:** everywhere, ps3recomp and the PS3 keys for `EBOOT.BIN` (from
   [RPCS3](https://rpcs3.net)'s public source). On Windows also portable Python, Git and LLVM with Microsoft's SDK
-  via [xwin](https://github.com/Jake-Shadle/xwin), checksum-verified and with no admin rights (an installed
-  Python 3.10+, Git, or Visual Studio 2022 + LLVM 17+ is used instead). On Linux the build tools come from your
-  package manager; on a Mac from Homebrew.
+  via [xwin](https://github.com/Jake-Shadle/xwin), checksum-verified, into the game folder's `deps\`. **Nothing is
+  installed on your PC** and no admin rights are asked for (an installed Git, or Visual Studio 2022 + LLVM 17+,
+  is used when there is one). On Linux the compiler and the libraries the game links come from your package
+  manager (CMake, Ninja and Python come portable); on a Mac Xcode's tools and Homebrew's libraries.
+- **After the setup and after every update** the setup deletes what only it needed (RPCS3, xwin.exe, downloaded
+  archives, the PS3 key file, the lift's staging files) and keeps the compiler and what updates need, so an update
+  compiles only what changed and needs no other download. `set DS_KEEP_SETUP_TOOLS=1` (or
+  `"keep_setup_tools": true` in `setup\local_config.json`) keeps everything; `setup\cleanup.py --dry-run` lists
+  what would go.
 
 Each release has one download per system: `-Windows.zip`, `-Linux.zip` (plus the setup AppImage) and
 `-macOS.zip`.
@@ -123,8 +129,9 @@ The game as a Linux program drawn with Vulkan, no Proton. On the Steam Deck five
 1. `git clone https://github.com/timboat/demons-souls-recomp` (the release's Linux ZIP works too, but the
    launcher's Update button needs the clone). On a Steam Deck, do the setup in desktop mode.
 2. Run `demons-souls-recomp/linux/native/install.sh` as your regular user. Its window asks for your disc image and disc key, then
-   **Install** does the rest: missing build tools come from your package manager after one password prompt
-   (Arch, Debian / Ubuntu, Fedora; on SteamOS a build container), then the build. Run it again after a failure.
+   **Install** does the rest: a missing compiler or library comes from your package manager after one password
+   prompt (Arch, Debian / Ubuntu, Fedora; on SteamOS a build container); Python with Tk, CMake and Ninja come
+   portable into the folder. Then the build. Run it again after a failure.
 3. Play from the applications menu or `python3 linux/native/launcher.py`. The launcher keeps your settings,
    updates and rebuilds, and **Add to Steam** makes a game-mode shortcut. `linux/native/play.sh` starts the game
    directly.
@@ -149,7 +156,8 @@ Steam game mode and troubleshooting: [docs/LINUX.md](docs/LINUX.md).
 A native arm64 build on Metal, by erikomis. It plays smoothly but is behind on some features.
 
 1. `xcode-select --install`, then with [Homebrew](https://brew.sh):
-   `brew install cmake ninja sdl2 glslang spirv-cross ffmpeg python@3.12`.
+   `brew install sdl2 glslang spirv-cross ffmpeg python@3.12` (CMake and Ninja come with the setup's Python
+   environment).
 2. Get this repo (`git clone`, or the release's macOS ZIP) and in its folder run
    `DES_ISO="/path/to/image.iso" mac/install.sh` (a Redump image also needs `DES_KEY=<32 hex digits or the .dkey>`).
    After a failure, run it again: it continues where it stopped.
@@ -300,11 +308,12 @@ Windows user name is removed. Recording costs nothing visible (`DES_RECORD=0` tu
 
 - **"EBOOT.BIN is not the tested one":** only the four [supported discs](#supported-discs), version 1.00 as on
   the disc (Asia and Japan: or with update 1.04, which SETUP installs itself), work.
-- **"could not get the keys … using RPCS3 instead":** the key download failed, so SETUP uses RPCS3. If that fails
-  too, close any RPCS3 window and retry, or decrypt `game\PS3_GAME\USRDIR\EBOOT.BIN` with RPCS3's *Utilities →
+- **"could not get the keys … using RPCS3 instead":** the key download failed, so SETUP uses RPCS3 (only on a PC
+  that has Microsoft's Visual C++ runtime; SETUP does not install it). If that fails too, retry, close any RPCS3
+  window, or decrypt `game\PS3_GAME\USRDIR\EBOOT.BIN` with RPCS3's *Utilities →
   Decrypt PS3 Binaries* and rerun SETUP. In Windows Sandbox or a VM, decrypt on another PC.
-- **Build tools not found:** rerun SETUP and allow the portable compiler download, or install VS 2022 Build Tools
-  (C++) and LLVM (`winget install LLVM.LLVM`).
+- **Build tools not found:** rerun SETUP and allow the portable compiler download (SETUP installs nothing; with
+  your own VS 2022 Build Tools (C++) and LLVM 17+ installed it uses those instead).
 - **Setup seems stuck:** one file can take a minute; see `logs\build_last.txt`. After many minutes, press Enter.
 - **Black window or crash on start:** see the end of `logs\last_run_err.txt`.
 - **The game closes with no message:** run `REPORT.bat` right away; it includes Windows' crash record.

@@ -156,8 +156,8 @@ python3 linux/native/launcher.py     # the launcher window
 linux/native/play.sh                 # or straight into the game, with the settings below
 ```
 
-The launcher (Python + Tk: Debian / Ubuntu `python3-tk`, Fedora `python3-tkinter`, Arch `tk`; SteamOS has
-it) keeps your settings, rebuilds (for example with ThinLTO), updates the checkout (git pull + rebuild), and **More → Add to the applications menu** adds two entries: the launcher and
+The launcher (Python + Tk: the system's when it has Tk, else the portable Python install.sh fetched into
+`deps/python`, `deps/python/bin/python3 linux/native/launcher.py`) keeps your settings, rebuilds (for example with ThinLTO), updates the checkout (git pull + rebuild), and **More → Add to the applications menu** adds two entries: the launcher and
 "... - play" (straight into the game with the saved settings, `launcher.py --play`). For Steam's game mode,
 add one of them with *Games → Add a Non-Steam Game to My Library*.
 

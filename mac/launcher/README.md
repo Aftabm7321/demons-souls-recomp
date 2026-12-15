@@ -50,7 +50,8 @@ an encrypted Redump image, its disc key (32 hex digits, or the `.dkey`; one next
 found on its own). Then:
 
 1. **Prerequisites** (before anything runs): Apple's Command Line Tools (their installer, waited for)
-   and Homebrew's `cmake ninja sdl2 glslang spirv-cross ffmpeg python@3.12`, installed only after the
+   and Homebrew's `sdl2 glslang spirv-cross ffmpeg python@3.12` (CMake and Ninja come with the setup's
+   `.venv`), installed only after the
    player says yes to the `brew install` line shown. The free space (14 GB) is checked.
 2. **sources** (`src-tauri/src/install.zsh`): when the launcher found no checkout of the port, it
    clones `SOURCES_URL` at `SOURCES_BRANCH` (lib.rs: `github.com/timboat/demons-souls-recomp`,
