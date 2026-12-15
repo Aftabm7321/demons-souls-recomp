@@ -27,7 +27,26 @@ Passes (all on by default; --passes a,b,c picks):
          returns; trampoline tails, switches and the few functions that read a volatile field before
          writing it see all fields).
 
-usage: lift_opt.py <src_dir> <dst_dir> [--passes drain,mem,so,cs,cr,noalias] [-j N]
+  vscr   (NOTES fix 240) the VMX float ops take VSCR by value only to test NJ, and no function in the tree
+         writes VSCR (no mtvscr; the saturating ops only OR in SAT, through a pointer; contexts start at 0), so
+         the value is the constant 0 and the denormal-flush selects fold away. Dropped for the whole tree when
+         any chunk has a `ctx->vscr =`.
+  vbyte  (NOTES fix 240) the lifter's byte loops for vperm, lvlx, lvrx, lvsl, vadduwm and vadduhm become helpers:
+         a NEON table lookup / vector add on arm64, the same loops elsewhere. Bit-identical (tbl gives 0 for an
+         index >= 16, as the loops' zero fill; lvrx at a 16-byte-aligned address still loads nothing).
+  nan    (NOTES fix 240) fadd/fsub/fmul/fdiv and the fused multiply-adds test the result for NaN first and look
+         at the operands only when it is one: a NaN operand always gives a NaN result, so what is returned (NaN
+         priority, quieting, the default QNaN) is unchanged.
+  tail   a tail transfer to another fragment (`{ g_trampoline_fn = func_X; return; }`, plain, conditional or a
+         switch arm) becomes PPU_TAIL(func_X), and a switch's `default: ps3_indirect_call(ctx); return;`
+         PPU_TAIL(ps3_indirect_call): with clang (and no DS_TOC_CHECK) a [[clang::musttail]] call, so the target
+         runs on this function's frame instead of returning to the caller's DRAIN_TRAMPOLINE first; elsewhere the
+         lifter's original code. When every chunk lost all of its trampoline writes (lift_opt_tail.h,
+         LIFT_OPT_TAIL_NODRAIN) nothing in the tree sets g_trampoline_fn any more -- the runtime and project/ only
+         ever clear it -- so DRAIN_TRAMPOLINE becomes nothing in those builds. The runtime's own drain loops (thread
+         entry, ps3_indirect_call, ppu_drain_slow) stay. Needs the drain pass.
+
+usage: lift_opt.py <src_dir> <dst_dir> [--passes drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail] [-j N]
 """
 import argparse
 import glob
@@ -36,7 +55,7 @@ import re
 import sys
 from multiprocessing import Pool
 
-ALL_PASSES = ('drain', 'mem', 'so', 'cs', 'cr', 'noalias')
+ALL_PASSES = ('drain', 'mem', 'so', 'cs', 'cr', 'noalias', 'vscr', 'vbyte', 'nan', 'tail')
 
 # ---------------------------------------------------------------------------------------------
 # ppu_recomp.h: the memory model
@@ -50,7 +69,14 @@ MEM_V2 = r'''/* lift_opt.py memory model v2. One byte per 4 KB guest page (ppu_p
  * vm_write*: the null page, the raw SPU windows, past the end of the mapping, the gcm ref-poll word's
  * page, every page while a diagnostic is armed, and each page holding a line an SPU reserved.
  * An access is then one shift, one byte test and the load or store itself. */
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32) && !defined(__CYGWIN__) && !defined(PS3_NO_HIDDEN)
+/* Same shared object / executable as the runtime (PS3_HIDDEN in runtime/ppu/ppu_tls.h): hidden, so
+ * -fPIC code reads them directly instead of through a GOT load. */
+extern "C" __attribute__((visibility("hidden"))) uint8_t* vm_base;
+extern "C" __attribute__((visibility("hidden"))) uint8_t ppu_pgcls[1u << 20];
+#else
 extern "C" uint8_t ppu_pgcls[1u << 20];
+#endif
 typedef struct ppu_mm { uint8_t* vb; } ppu_mm;
 static inline ppu_mm ppu_mm_take(void)
 {
@@ -162,6 +188,10 @@ DRAIN_RE = re.compile(
     r'(?P<toc>    \{ const uint32_t _toc_r2 = .*?\} \\\n)?'
     r'\} while\(0\)\n')
 
+DRAIN_NEW_TAIL_ANCHOR = '''    if (__builtin_expect(g_trampoline_fn != 0, 0)) ppu_drain_slow((void*)(ctx)); \\
+} while(0)
+#endif
+'''
 DRAIN_NEW = '''extern "C" void ppu_drain_slow(void*);
 #ifdef DS_TOC_CHECK
 #define DRAIN_TRAMPOLINE(ctx) do { \\
@@ -173,6 +203,52 @@ DRAIN_NEW = '''extern "C" void ppu_drain_slow(void*);
 } while(0)
 #endif
 '''
+
+# tail: musttail fragment transfers. Goes right after DRAIN_NEW (needs g_trampoline_fn and the drain macro).
+TAIL_HDR = 'lift_opt_tail.h'
+TAIL_DEFS = '''/* lift_opt.py tail pass. PPU_TAIL(f): continue in fragment f on this frame. LIFT_OPT_TAIL_NODRAIN (lift_opt_tail.h)
+ * is 1 when no chunk kept a write of g_trampoline_fn; the runtime and project/ only clear it. */
+#include "lift_opt_tail.h"
+#if defined(__cplusplus) && defined(__clang__) && defined(__has_cpp_attribute) && !defined(DS_TOC_CHECK)
+#if __has_cpp_attribute(clang::musttail)
+#define PPU_TAIL_MUST 1
+#endif
+#endif
+#ifdef PPU_TAIL_MUST
+#define PPU_TAIL(f) [[clang::musttail]] return f(ctx)
+#define PPU_TAIL_ICALL(f) [[clang::musttail]] return f(ctx)
+#if LIFT_OPT_TAIL_NODRAIN
+#undef DRAIN_TRAMPOLINE
+#define DRAIN_TRAMPOLINE(ctx) do { } while (0)
+#endif
+#else
+#define PPU_TAIL(f) do { g_trampoline_fn = (void(*)(void*))f; return; } while (0)
+#define PPU_TAIL_ICALL(f) do { f(ctx); return; } while (0)
+#endif
+'''
+TAIL_TRAMP_RE = re.compile(r'\{ g_trampoline_fn = \(void\(\*\)\(void\*\)\)(func_[0-9A-Fa-f]+); return; \}')
+TAIL_ICALL_RE = re.compile(r'(default: )ps3_indirect_call\(ctx\); return;')
+# any write of g_trampoline_fn other than clearing it
+TRAMP_WRITE_RE = re.compile(r'g_trampoline_fn\s*=(?!=)(?!\s*(?:0|nullptr|NULL)\s*[;)])')
+SETJMP_MARK = 'DS_SETJMP('
+
+
+def opt_tail(lines):
+    """lines: one lifted function's body."""
+    out = []
+    for l in lines:
+        if 'g_trampoline_fn' in l:
+            l = TAIL_TRAMP_RE.sub(r'{ PPU_TAIL(\1); }', l)
+        if 'default: ps3_indirect_call(ctx); return;' in l:
+            l = TAIL_ICALL_RE.sub(r'\1PPU_TAIL_ICALL(ps3_indirect_call);', l)
+        out.append(l)
+    return out
+
+
+def tail_left(text):
+    """Writes of g_trampoline_fn a chunk still has (outside the PPU_TAIL fallback, which is not in the text yet)."""
+    return len(TRAMP_WRITE_RE.findall(text))
+
 
 # ---------------------------------------------------------------------------------------------
 # per-function passes
@@ -707,6 +783,8 @@ def opt_function_lines(lines, passes, exposed):
         lines = opt_cs(lines)
     if 'cr' in passes:
         lines = opt_cr(lines, exposed)
+    if 'tail' in passes:
+        lines = opt_tail(lines)
     return lines
 
 
@@ -788,6 +866,155 @@ RAW_MACROS = '#define vm_raw_ld16(d, e) vm_raw_ld16_mm(&_mm, d, e)\n#define vm_r
 SO_TERM = ' | ((ctx->xer >> 31) & 1u)'
 
 
+# ---------------------------------------------------------------------------------------------
+# vscr / vbyte / nan (NOTES fix 240)
+# ---------------------------------------------------------------------------------------------
+
+VSCR_ARG = ', ctx->vscr)'
+VSCR_WRITE_RE = re.compile(r'ctx->vscr\s*=[^=]')
+VMX_ANCHOR = '#include "ppu_vmx.h"'
+
+VBYTE_HELPERS = r"""
+/* tools/lift_opt.py vbyte: the lifter's VMX byte loops as helpers (NOTES fix 240). */
+#ifndef LIFT_OPT_VBYTE
+#define LIFT_OPT_VBYTE 1
+#if defined(__aarch64__) && !defined(PPU_NO_NEON_VBYTE)
+#include <arm_neon.h>
+#define LO_VB static inline __attribute__((always_inline))
+LO_VB uint8x16_t lo_iota16(void) { const uint8x16_t i = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}; return i; }
+LO_VB void ppu_vperm_x(void* d, const void* a, const void* b, const void* c) {
+    uint8x16x2_t t; t.val[0] = vld1q_u8((const uint8_t*)a); t.val[1] = vld1q_u8((const uint8_t*)b);
+    vst1q_u8((uint8_t*)d, vqtbl2q_u8(t, vandq_u8(vld1q_u8((const uint8_t*)c), vdupq_n_u8(0x1F)))); }
+LO_VB void ppu_lvlx_x(void* d, uint64_t ea) {
+    const uint8x16_t v = vld1q_u8(vm_base + (uint32_t)(ea & ~0xFULL));
+    vst1q_u8((uint8_t*)d, vqtbl1q_u8(v, vaddq_u8(lo_iota16(), vdupq_n_u8((uint8_t)(ea & 0xF))))); }
+LO_VB void ppu_lvrx_x(void* d, uint64_t ea) {
+    if (!(ea & 0xF)) { vst1q_u8((uint8_t*)d, vdupq_n_u8(0)); return; }   /* loads nothing, as the loop */
+    const uint8x16_t v = vld1q_u8(vm_base + (uint32_t)(ea & ~0xFULL));
+    vst1q_u8((uint8_t*)d, vqtbl1q_u8(v, vaddq_u8(lo_iota16(), vdupq_n_u8((uint8_t)((ea & 0xF) - 16))))); }
+LO_VB void ppu_lvsl_x(void* d, uint8_t b) { vst1q_u8((uint8_t*)d, vaddq_u8(lo_iota16(), vdupq_n_u8(b))); }
+LO_VB void ppu_vadduwm_x(void* d, const void* a, const void* b) {
+    const uint32x4_t x = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8((const uint8_t*)a)));
+    const uint32x4_t y = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8((const uint8_t*)b)));
+    vst1q_u8((uint8_t*)d, vrev32q_u8(vreinterpretq_u8_u32(vaddq_u32(x, y)))); }
+LO_VB void ppu_vadduhm_x(void* d, const void* a, const void* b) {
+    const uint16x8_t x = vreinterpretq_u16_u8(vrev16q_u8(vld1q_u8((const uint8_t*)a)));
+    const uint16x8_t y = vreinterpretq_u16_u8(vrev16q_u8(vld1q_u8((const uint8_t*)b)));
+    vst1q_u8((uint8_t*)d, vrev16q_u8(vreinterpretq_u8_u16(vaddq_u16(x, y)))); }
+#else
+#define LO_VB static inline
+LO_VB void ppu_vperm_x(void* d_, const void* a_, const void* b_, const void* c_) {
+    const uint8_t* a = (const uint8_t*)a_; const uint8_t* b = (const uint8_t*)b_; const uint8_t* c = (const uint8_t*)c_;
+    uint8_t tmp[16]; for (int i = 0; i < 16; i++) { uint8_t sel = c[i] & 0x1F; tmp[i] = (sel < 16) ? a[sel] : b[sel - 16]; }
+    memcpy(d_, tmp, 16); }
+LO_VB void ppu_lvlx_x(void* d_, uint64_t ea) {
+    uint32_t sh = (uint32_t)(ea & 0xF); uint8_t* m = vm_base + (uint32_t)(ea & ~0xFULL); uint8_t* d = (uint8_t*)d_;
+    for (int i = 0; i < 16; i++) d[i] = (sh + (uint32_t)i < 16) ? m[sh + i] : 0; }
+LO_VB void ppu_lvrx_x(void* d_, uint64_t ea) {
+    uint32_t sh = (uint32_t)(ea & 0xF); uint8_t* m = vm_base + (uint32_t)(ea & ~0xFULL); uint8_t* d = (uint8_t*)d_;
+    for (int i = 0; i < 16; i++) d[i] = ((uint32_t)i >= 16u - sh) ? m[i - (int)(16u - sh)] : 0; }
+LO_VB void ppu_lvsl_x(void* d, uint8_t b) { for (int i = 0; i < 16; i++) ((uint8_t*)d)[i] = (uint8_t)(b + i); }
+LO_VB void ppu_vadduwm_x(void* d_, const void* a_, const void* b_) {
+    const uint8_t* a = (const uint8_t*)a_; const uint8_t* b = (const uint8_t*)b_; uint8_t d[16];
+    for (int i = 0; i < 4; i++) { uint32_t x = 0, y = 0; for (int k = 0; k < 4; k++) { x = (x << 8) | a[i*4+k]; y = (y << 8) | b[i*4+k]; }
+        uint32_t r = x + y; for (int k = 0; k < 4; k++) d[i*4+k] = (uint8_t)(r >> (8 * (3 - k))); }
+    memcpy(d_, d, 16); }
+LO_VB void ppu_vadduhm_x(void* d_, const void* a_, const void* b_) {
+    const uint8_t* a = (const uint8_t*)a_; const uint8_t* b = (const uint8_t*)b_; uint8_t d[16];
+    for (int i = 0; i < 8; i++) { uint16_t x = (uint16_t)(a[i*2] << 8 | a[i*2+1]), y = (uint16_t)(b[i*2] << 8 | b[i*2+1]);
+        uint16_t r = (uint16_t)(x + y); d[i*2] = (uint8_t)(r >> 8); d[i*2+1] = (uint8_t)r; }
+    memcpy(d_, d, 16); }
+#endif
+#undef LO_VB
+#endif
+"""
+
+_VR = r'&ctx->vr\[(\d+)\]'
+VBYTE_RES = [
+    (re.compile(r'\{ uint8_t\* a = \(uint8_t\*\)' + _VR + r'; uint8_t\* b = \(uint8_t\*\)' + _VR + r'; uint8_t\* c = \(uint8_t\*\)' + _VR
+                + r'; uint8_t\* d = \(uint8_t\*\)' + _VR + r'; uint8_t tmp\[16\]; for \(int i = 0; i < 16; i\+\+\) \{ uint8_t sel = c\[i\] & 0x1F; '
+                r'tmp\[i\] = \(sel < 16\) \? a\[sel\] : b\[sel - 16\]; \} memcpy\(d, tmp, 16\); \}'),
+     r'ppu_vperm_x(&ctx->vr[\4], &ctx->vr[\1], &ctx->vr[\2], &ctx->vr[\3]);'),
+    (re.compile(r'\{ uint64_t ea = ([^;]+); uint32_t sh = \(uint32_t\)\(ea & 0xF\); uint8_t\* m = vm_base \+ \(uint32_t\)\(ea & ~0xFULL\); '
+                r'uint8_t\* d = \(uint8_t\*\)' + _VR + r'; for \(int i = 0; i < 16; i\+\+\) d\[i\] = \(sh \+ \(uint32_t\)i < 16\) \? m\[sh \+ i\] : 0; \}'),
+     r'ppu_lvlx_x(&ctx->vr[\2], \1);'),
+    (re.compile(r'\{ uint64_t ea = ([^;]+); uint32_t sh = \(uint32_t\)\(ea & 0xF\); uint8_t\* m = vm_base \+ \(uint32_t\)\(ea & ~0xFULL\); '
+                r'uint8_t\* d = \(uint8_t\*\)' + _VR + r'; for \(int i = 0; i < 16; i\+\+\) d\[i\] = \(\(uint32_t\)i >= 16u - sh\) \? '
+                r'm\[i - \(int\)\(16u - sh\)\] : 0; \}'),
+     r'ppu_lvrx_x(&ctx->vr[\2], \1);'),
+    (re.compile(r'\{ uint8_t b = \(uint8_t\)(\(\(ctx->gpr\[\d+\]\) & 0xF\)); for \(int i = 0; i < 16; i\+\+\) \(\(uint8_t\*\)' + _VR + r'\)\[i\] = b \+ i; \}'),
+     r'ppu_lvsl_x(&ctx->vr[\2], (uint8_t)\1);'),
+    (re.compile(r'\{ const uint8_t\* a=\(const uint8_t\*\)' + _VR + r'; const uint8_t\* b=\(const uint8_t\*\)' + _VR + r'; uint8_t d\[16\]; '
+                r'for\(int i=0;i<4;i\+\+\)\{ uint32_t x=0,y=0; for\(int k=0;k<4;k\+\+\)\{ x=\(uint32_t\)\(\(x<<8\)\|a\[i\*4\+k\]\); '
+                r'y=\(uint32_t\)\(\(y<<8\)\|b\[i\*4\+k\]\); \} uint32_t r=\(uint32_t\)\(x\+y\); for\(int k=0;k<4;k\+\+\) '
+                r'd\[i\*4\+k\]=\(uint8_t\)\(r>>\(8\*\(4-1-k\)\)\); \} memcpy\(' + _VR + r', d, 16\); \}'),
+     r'ppu_vadduwm_x(&ctx->vr[\3], &ctx->vr[\1], &ctx->vr[\2]);'),
+    (re.compile(r'\{ const uint8_t\* a=\(const uint8_t\*\)' + _VR + r'; const uint8_t\* b=\(const uint8_t\*\)' + _VR + r'; uint8_t d\[16\]; '
+                r'for\(int i=0;i<8;i\+\+\)\{ uint16_t x=0,y=0; for\(int k=0;k<2;k\+\+\)\{ x=\(uint16_t\)\(\(x<<8\)\|a\[i\*2\+k\]\); '
+                r'y=\(uint16_t\)\(\(y<<8\)\|b\[i\*2\+k\]\); \} uint16_t r=\(uint16_t\)\(x\+y\); for\(int k=0;k<2;k\+\+\) '
+                r'd\[i\*2\+k\]=\(uint8_t\)\(r>>\(8\*\(2-1-k\)\)\); \} memcpy\(' + _VR + r', d, 16\); \}'),
+     r'ppu_vadduhm_x(&ctx->vr[\3], &ctx->vr[\1], &ctx->vr[\2]);'),
+]
+
+NAN_BIN_OLD = '''static inline double ppu_fp_bin(double a, double b, double r)
+{
+    if (a != a) return ppu_fp_quiet(a);
+    if (b != b) return ppu_fp_quiet(b);
+    if (r != r) return ppu_fp_default_qnan();
+    return r;
+}'''
+NAN_BIN_NEW = '''static inline double ppu_fp_bin(double a, double b, double r)
+{
+    if (__builtin_expect(r == r, 1)) return r;   /* lift_opt nan: a NaN operand always gives a NaN result */
+    if (a != a) return ppu_fp_quiet(a);
+    if (b != b) return ppu_fp_quiet(b);
+    return ppu_fp_default_qnan();
+}'''
+NAN_FMA_OLD = '''    if (a != a) return ppu_fp_quiet(a);
+    if (b != b) return ppu_fp_quiet(b);
+    if (c != c) return ppu_fp_quiet(c);
+    double r = fma(a, c, neg_b ? -b : b);
+    if (r != r) return ppu_fp_default_qnan();
+#else'''
+NAN_FMA_NEW = '''    double r = fma(a, c, neg_b ? -b : b);
+    if (__builtin_expect(r != r, 0)) {   /* lift_opt nan: only then do the operands matter */
+        if (a != a) return ppu_fp_quiet(a);
+        if (b != b) return ppu_fp_quiet(b);
+        if (c != c) return ppu_fp_quiet(c);
+        return ppu_fp_default_qnan();
+    }
+#else'''
+
+
+def vscr_written(text):
+    return VSCR_WRITE_RE.search(text) is not None
+
+
+def opt_vscr(text):
+    return text.replace(VSCR_ARG, ', 0u)') if VSCR_ARG in text else text
+
+
+def opt_vbyte(text):
+    n = 0
+    for rx, rep in VBYTE_RES:
+        text, k = rx.subn(rep, text)
+        n += k
+    if n:
+        if VMX_ANCHOR not in text:
+            raise SystemExit('lift_opt: vbyte: no %s line to put the helpers after' % VMX_ANCHOR)
+        i = text.index('\n', text.index(VMX_ANCHOR)) + 1
+        text = text[:i] + VBYTE_HELPERS + text[i:]
+    return text
+
+
+def opt_nan(text):
+    if NAN_BIN_OLD in text:
+        text = text.replace(NAN_BIN_OLD, NAN_BIN_NEW, 1)
+    if NAN_FMA_OLD in text:
+        text = text.replace(NAN_FMA_OLD, NAN_FMA_NEW, 1)
+    return text
+
+
 def opt_chunk(text, passes, exposed=frozenset()):
     if 'drain' in passes:
         m = DRAIN_RE.search(text)
@@ -801,9 +1028,28 @@ def opt_chunk(text, passes, exposed=frozenset()):
         text = text.replace(RAW_ANCHOR, RAW_ANCHOR + RAW_MACROS, 1)
     if 'so' in passes and SO_TERM in text:
         text = text.replace(SO_TERM, '')
-    if 'cs' in passes or 'cr' in passes or 'noalias' in passes:
+    if 'cs' in passes or 'cr' in passes or 'noalias' in passes or 'tail' in passes:
         text = opt_body(text, passes, exposed)
+    if 'vscr' in passes:
+        text = opt_vscr(text)
+    if 'vbyte' in passes:
+        text = opt_vbyte(text)
+    if 'nan' in passes:
+        text = opt_nan(text)
+    if 'tail' in passes and 'PPU_TAIL' in text:
+        # after DRAIN_NEW's #endif (the drain pass has run: main() makes tail need it)
+        k = text.find(DRAIN_NEW_TAIL_ANCHOR)
+        if k < 0:
+            raise SystemExit('lift_opt: tail: no DRAIN_TRAMPOLINE block to put PPU_TAIL after')
+        k += len(DRAIN_NEW_TAIL_ANCHOR)
+        text = text[:k] + TAIL_DEFS + text[k:]
     return text
+
+
+def tail_writes(text):
+    """(writes of g_trampoline_fn left, minus the PPU_TAIL fallback's own) for a chunk opt_chunk produced."""
+    n = tail_left(text)
+    return n - (1 if TAIL_DEFS in text else 0)
 
 
 DRAIN_RT = '''/* Out-of-line half of DRAIN_TRAMPOLINE (tools/lift_opt.py). */
@@ -834,24 +1080,30 @@ def is_chunk(name):
     return name.endswith(('.cpp', '.c')) and name.startswith('ppu_recomp_') and name != 'ppu_recomp_table.cpp'
 
 
-def exposed_of(src):
+def read_lifted(src):
+    """The file as text with LF line ends: a tree lifted on Windows has CRLF (NOTES fix 240), which the
+    passes' patterns do not expect. The copy is written with LF; the compiler does not mind."""
     with open(src, 'rb') as f:
-        text = f.read().decode('utf-8', errors='surrogateescape')
-    return find_exposed(text)
+        return f.read().decode('utf-8', errors='surrogateescape').replace('\r\n', '\n')
+
+
+def exposed_of(src):
+    return find_exposed(read_lifted(src))
 
 
 def do_file(args):
     src, dst, passes, exposed = args
-    with open(src, 'rb') as f:
-        raw = f.read()
-    text = raw.decode('utf-8', errors='surrogateescape')
+    left = 0
+    text = read_lifted(src)
     name = os.path.basename(src)
     if name == 'ppu_recomp.h':
         if 'mem' in passes:
             text = opt_header(text)
     elif is_chunk(name):
         text = opt_chunk(text, passes, exposed)
-    return name, write_if_changed(os.path.join(dst, name), text.encode('utf-8', errors='surrogateescape'))
+        if 'tail' in passes:
+            left = tail_writes(text)
+    return name, write_if_changed(os.path.join(dst, name), text.encode('utf-8', errors='surrogateescape')), left
 
 
 def main():
@@ -865,22 +1117,51 @@ def main():
     bad = passes - set(ALL_PASSES)
     if bad:
         sys.exit('lift_opt: unknown pass %s' % ','.join(sorted(bad)))
+    if 'tail' in passes and 'drain' not in passes:
+        sys.exit('lift_opt: the tail pass needs the drain pass')
     os.makedirs(a.dst, exist_ok=True)
     files = sorted(glob.glob(os.path.join(a.src, '*')))
     files = [f for f in files if os.path.isfile(f)]
     exposed = frozenset()
-    with Pool(a.j) as p:
+    if 'vscr' in passes:
+        w = [f for f in files if is_chunk(os.path.basename(f)) and vscr_written(read_lifted(f))]
+        if w:
+            passes.discard('vscr')
+            print('lift_opt: vscr pass off, VSCR is written in %s' % ' '.join(os.path.basename(f) for f in w))
+    # -j 1 runs in this process. On a Windows host CMake passes it: there the pool's spawned workers died at
+    # start-up (OSError WinError 87 opening the parent, seen with Python 3.14) and the pool waited for them
+    # for ever (NOTES fix 240).
+    p = Pool(a.j) if a.j > 1 else None
+    imap = p.imap_unordered if p else map
+    try:
         if 'cr' in passes:
             ex = set()
-            for r in p.imap_unordered(exposed_of, [f for f in files if is_chunk(os.path.basename(f))]):
+            for r in imap(exposed_of, [f for f in files if is_chunk(os.path.basename(f))]):
                 ex |= r
             exposed = frozenset(ex)
             print('lift_opt: %d functions read a volatile CR field first: %s'
                   % (len(exposed), ' '.join(sorted(exposed))))
-        changed = sum(1 for _, c in p.imap_unordered(do_file, [(f, a.dst, passes, exposed) for f in files]) if c)
+        changed = 0
+        left = {}
+        for n, c, k in imap(do_file, [(f, a.dst, passes, exposed) for f in files]):
+            changed += bool(c)
+            if k:
+                left[n] = k
+    finally:
+        if p:
+            p.close()
+            p.join()
     if 'drain' in passes:
         write_if_changed(os.path.join(a.dst, 'ppu_opt_rt.cpp'), DRAIN_RT.encode())
-    keep = {os.path.basename(f) for f in files} | ({'ppu_opt_rt.cpp'} if 'drain' in passes else set())
+    if 'tail' in passes:
+        if left:
+            print('lift_opt: tail: DRAIN_TRAMPOLINE kept, g_trampoline_fn is still written in %s'
+                  % ' '.join('%s (%d)' % kv for kv in sorted(left.items())))
+        write_if_changed(os.path.join(a.dst, TAIL_HDR),
+                         ('/* tools/lift_opt.py tail pass: 1 = no lifted chunk writes g_trampoline_fn. */\n'
+                          '#define LIFT_OPT_TAIL_NODRAIN %d\n' % (0 if left else 1)).encode())
+    keep = ({os.path.basename(f) for f in files} | ({'ppu_opt_rt.cpp'} if 'drain' in passes else set())
+            | ({TAIL_HDR} if 'tail' in passes else set()))
     for n in os.listdir(a.dst):
         if n not in keep and n.endswith(('.c', '.cpp', '.h')):
             os.remove(os.path.join(a.dst, n))

@@ -35,7 +35,7 @@ sys.path.insert(0, TOOLS)
 
 import lift_opt as L  # noqa: E402
 
-RECOMP = os.path.join(ROOT, 'port', 'recompiled')
+RECOMP = os.environ.get('LIFT_OPT_RECOMP') or os.path.join(ROOT, 'port', 'recompiled')
 I = '        '
 
 # ---------------------------------------------------------------------------------------------------
@@ -1139,8 +1139,7 @@ def real_drain_macro():
     p = os.path.join(RECOMP, 'ppu_recomp_015.cpp')
     if not os.path.exists(p):
         return None
-    with open(p, 'rb') as f:
-        head = f.read(64 * 1024).decode('utf-8', 'surrogateescape')
+    head = L.read_lifted(p)[:64 * 1024]
     m = L.DRAIN_RE.search(head)
     return m.group(0) if m else None
 
@@ -1200,8 +1199,7 @@ class TextTransformTests(unittest.TestCase):
         p = os.path.join(RECOMP, 'ppu_recomp.h')
         if not os.path.exists(p):
             self.skipTest('port/recompiled/ppu_recomp.h not present')
-        with open(p, 'rb') as f:
-            text = f.read().decode('utf-8', 'surrogateescape')
+        text = L.read_lifted(p)
         self.assertIn(L.MEM_START, text)
         self.assertIn(L.MEM_END, text)
         out = L.opt_header(text)
@@ -1276,8 +1274,7 @@ class NoaliasAndRawTests(unittest.TestCase):
         p = os.path.join(RECOMP, 'ppu_recomp_015.cpp')
         if not os.path.exists(p):
             self.skipTest('port/recompiled/ppu_recomp_015.cpp not present')
-        with open(p, 'rb') as f:
-            head = f.read(64 * 1024).decode('utf-8', 'surrogateescape')
+        head = L.read_lifted(p)[:64 * 1024]
         self.assertIn(L.RAW_ANCHOR, head)
         out = L.opt_chunk(head, {'mem'})
         self.assertEqual(out.count('#define vm_raw_ld16('), 1)
@@ -1360,6 +1357,86 @@ class CommandLineTests(unittest.TestCase):
                 self.assertIn('cr_val', f.read())
             r = subprocess.run(cmd + ['--passes', 'nope'], capture_output=True, text=True, timeout=60)
             self.assertNotEqual(r.returncode, 0)
+
+
+# ---------------------------------------------------------------------------------------------------
+# tail: musttail fragment transfers
+
+TAIL_FUNC = [FNHDR,
+             I + 'if (((ctx->cr >> 29) & 1)) { g_trampoline_fn = (void(*)(void*))func_00002000; return; }',
+             I + 'switch ((uint32_t)ctx->ctr) { case 0x00001010u: goto loc_00001010;'
+                 'case 0x00003000u: { g_trampoline_fn = (void(*)(void*))func_00003000; return; } '
+                 'default: ps3_indirect_call(ctx); return; } return;',
+             I + 'loc_00001010:',
+             I + 'func_00004000(ctx); DRAIN_TRAMPOLINE(ctx);',
+             I + '{ g_trampoline_fn = (void(*)(void*))func_00005000; return; }',
+             '}', '']
+
+
+class TailTests(unittest.TestCase):
+
+    def chunk(self, extra=''):
+        return '#include "ppu_recomp.h"\n' + DRAIN_TOC + extra + '\n'.join(TAIL_FUNC)
+
+    def test_forms_rewritten(self):
+        got = L.opt_chunk(self.chunk(), {'drain', 'tail'})
+        self.assertIn('if (((ctx->cr >> 29) & 1)) { PPU_TAIL(func_00002000); }', got)
+        self.assertIn('case 0x00003000u: { PPU_TAIL(func_00003000); } default: PPU_TAIL_ICALL(ps3_indirect_call); }', got)
+        self.assertIn(I + '{ PPU_TAIL(func_00005000); }', got)
+        self.assertIn('func_00004000(ctx); DRAIN_TRAMPOLINE(ctx);', got)   # the macro decides, not the call site
+        # definitions right after the drain block, once
+        self.assertEqual(got.count(L.TAIL_DEFS), 1)
+        self.assertLess(got.index('ppu_drain_slow((void*)(ctx))'), got.index(L.TAIL_DEFS))
+        self.assertLess(got.index(L.TAIL_DEFS), got.index(FNHDR))
+        self.assertEqual(L.tail_writes(got), 0)
+
+    def test_fallback_is_the_lifter_text(self):
+        got = L.opt_chunk(self.chunk(), {'drain', 'tail'})
+        self.assertIn('#define PPU_TAIL(f) do { g_trampoline_fn = (void(*)(void*))f; return; } while (0)', got)
+        self.assertIn('#define PPU_TAIL_ICALL(f) do { f(ctx); return; } while (0)', got)
+        self.assertIn('!defined(DS_TOC_CHECK)', got)
+
+    def test_writer_outside_a_lifted_function_is_counted(self):
+        extra = 'static void helper(void) { g_trampoline_fn = (void(*)(void*))func_00006000; }\n'
+        got = L.opt_chunk(self.chunk(extra), {'drain', 'tail'})
+        self.assertEqual(L.tail_writes(got), 1)
+
+    def test_no_tail_sites_no_defs(self):
+        body = '#include "ppu_recomp.h"\n' + DRAIN_TOC + FNHDR + '\n' + I + 'return;\n}\n'
+        got = L.opt_chunk(body, {'drain', 'tail'})
+        self.assertNotIn('PPU_TAIL', got)
+        self.assertEqual(L.tail_writes(got), 0)
+
+    def run_cli(self, chunk, passes=None):
+        with tempfile.TemporaryDirectory() as td:
+            src, dst = os.path.join(td, 'src'), os.path.join(td, 'dst')
+            os.makedirs(src)
+            with open(os.path.join(src, 'ppu_recomp_000.cpp'), 'w') as f:
+                f.write(chunk)
+            cmd = [sys.executable, os.path.join(TOOLS, 'lift_opt.py'), src, dst, '-j', '1']
+            if passes:
+                cmd += ['--passes', passes]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            hdr = None
+            p = os.path.join(dst, L.TAIL_HDR)
+            if os.path.exists(p):
+                with open(p) as f:
+                    hdr = f.read()
+            return r, hdr
+
+    def test_cli_header(self):
+        r, hdr = self.run_cli(self.chunk())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('#define LIFT_OPT_TAIL_NODRAIN 1', hdr)
+        r, hdr = self.run_cli(self.chunk('static void helper(void) { g_trampoline_fn = (void(*)(void*))func_00006000; }\n'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('#define LIFT_OPT_TAIL_NODRAIN 0', hdr)
+        self.assertIn('DRAIN_TRAMPOLINE kept', r.stdout)
+
+    def test_cli_tail_needs_drain(self):
+        r, _ = self.run_cli(self.chunk(), 'tail')
+        self.assertNotEqual(r.returncode, 0)
+
 
 
 if __name__ == '__main__':

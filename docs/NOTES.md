@@ -4823,6 +4823,60 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     - Not done: a resolution choice ("480p" was asked about): the Vulkan backend has no internal scale. Not
       re-checked: the Pixel, the Mac game and native Linux with the shared changes; the draw on battery.
 
+240. **Android: Boletaria at 60 went from ~42 to ~52 fps on the AYN Thor: tools/lift_opt.py on Android, four new
+    lift_opt passes, and render-thread / SPU-dispatcher / dispatcher-TLS trims (2026-12-15, Thor Max; the user: "find
+    out EXACTLY what is holding us back from a smooth 60 fps in boletaria", "you have my permission to do ANYTHING
+    you need to do to get it to 60").** Number 240 so as not to collide with the Linux session's renumbered 229-233.
+    Measured standing in 1-1 (des.ini DES_FPS=60, DES_GOD=1, a test copy of the app beside the user's, A/B runs
+    alternated; each run loses 2-5 fps to heat over its 2 minutes, so only neighbouring runs are compared):
+    | build | fps (mean of 22 x 5 s) | main+ChrInsMan+ChrProxy CPU a frame |
+    |---|---|---|
+    | main 0f51f41 (no profile) | 42.7 / 41.6 | 21.4 / 21.9 ms |
+    | + lift_opt (6 passes) | 51.4 / 46.7 | 12.8 / 16.4 ms |
+    | + PGO | 50.5 / 47.7 vs lift_opt 45.9 / 45.1 | |
+    | + dispatcher fast path, hidden data, no stack cookies (v3) | 49.2 / 48.5 | 14.4 / 14.7 ms |
+    | + passes vscr / vbyte / nan / tail (v4) | 53.0 / 50.7 vs v3 49.2 / 48.5 | 12.4 / 13.0 ms |
+    | + render, SPU-dispatcher and coherency trims (v5) | 52.7 / 52.3 vs v4 50.5 / 50.2 | |
+    - *What holds 60 back, measured.* Per-thread CPU counters (simpleperf stat): the game threads run at 1.3-1.9
+      instructions a clock at ~2.2 GHz, so instruction count, not memory. An atrace sched trace (switches + wake-ups,
+      no slowdown) walked back from the render thread gives the frame's critical path: SPU dispatcher ("spu job")
+      23% running + 5% runnable, main 17%, ChrInsMan 13%, Havok 10%, HighGraphics 9%, ChrProxy 4%, the render
+      thread only 1%; ~12% runnable-not-running, ~5% timer sleeps. The render thread's 13-15 ms a frame overlaps.
+    - *lift_opt on Android* (android/build_so.sh -DDS_LIFT_OPT=ON, DES_LIFT_OPT=0 off; native Linux had it since
+      3328b98): the hot unit's arm64 code -31%. It had never run on Windows: multiprocessing's spawned workers died
+      at start-up there (OSError WinError 87 opening the parent) and the pool waited for ever, so CMake passes -j 1
+      on a Windows host; and a tree lifted on Windows has CRLF lines its patterns did not match (read_lifted()
+      makes them LF; the tests read the tree the same way).
+    - *New passes* (Android's default; native Linux keeps drain,mem,so,cs,cr,noalias until they are checked there):
+      vscr (VSCR is never written in this game -- no mtvscr, SAT only ORed through a pointer -- so the NJ tests of
+      every VMX float op fold away; off for the tree when a chunk writes ctx->vscr), vbyte (the lifter's byte loops
+      for vperm / lvlx / lvrx / lvsl / vadduwm / vadduhm become NEON tbl / adds on arm64, the same loops
+      elsewhere), nan (the result is tested for NaN before the operands), tail (trampoline exits become
+      [[clang::musttail]] calls and DRAIN_TRAMPOLINE goes when no writer of g_trampoline_fn is left outside lifted
+      tails; GCC / MSVC keep the trampoline). Checked on the Thor with standalone programs: vbyte against the loops
+      5 M random cases x 7 forms incl. lvrx at an aligned address before a PROT_NONE page, nan 20 M cases x 2 with
+      NaNs / infinities / zeros / denormals: 0 mismatches. 135 unit tests pass.
+    - *GOTCHA:* CMake caches DS_LIFT_OPT_PASSES, so a build folder configured before a pass existed silently kept
+      the old list (v2 and v3 above were built that way). build_so.sh now passes the list every time
+      (DES_LIFT_OPT_PASSES overrides). Also: the NDK's clang.exe cannot open a /c/... path, so DES_PGO goes
+      through cygpath -m on Git Bash.
+    - *Runtime (patches/ps3recomp-local.patch), each prototyped and then adversarially reviewed by a second agent:*
+      ps3_indirect_call: per-thread dispatcher state in one TLS block, a small hot path and a noinline cold one
+      (6 TLSDESC calls a call -> 1; libmain.so is dlopen'd, so every __thread access is a dynamic resolver call);
+      PS3_HIDDEN (runtime/ppu/ppu_tls.h) on vm_base / ppu_pgcls / ppu_vmx_fma for ELF and Mach-O; the SPU MFC
+      channel path's six thread-locals in one block (spu_hot()); render thread: a content-addressed descriptor-set
+      cache with dynamic uniform offsets (VK_EB_SET_CACHE=0 = write every draw), constants copied straight from the
+      engine and only the changed slots (PS3RECOMP_ENG_VPCB_DIRTY=0 = full copy), a method-kind table in
+      rsx_dispatch_method_run -- render thread 15.5 -> 13.6 ms a frame; SPU dispatcher context memo and cheaper
+      waits; the PPU-store coherence notifier's lean path. -fno-stack-protector for the lifted units on Android.
+    - *Tried, no gain:* a Rust rewrite of ps3_indirect_call (relay CPU -1.5 ms in one run, fps same); 30 more units
+      at -O2; pinning the relay threads to the prime core (10 fps: they spin on one another) or to cores 3-7;
+      DES_PIN=...=F8 for every heavy thread (threads cheaper, fps the same); DES_HOTCORES=1 (fix 224) 51.7 / 51.0 vs
+      51.4 / 51.9; PS3_USLEEP_SPIN_US=100 (HighGraphics +3 ms CPU, fps the same).
+    - Not done / next: 60 does not hold yet (~52 standing at a 74 C device). Windows, Linux and the Mac were not built
+      with the shared runtime changes (descriptor layouts, rsx_dispatch, SPU channels, coherency, ppu_loader): build
+      and play-test them before this goes to main. PGO profile: make a new one after these changes (docs/ANDROID.md).
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

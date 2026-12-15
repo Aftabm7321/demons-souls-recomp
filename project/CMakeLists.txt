@@ -55,7 +55,14 @@ endif()
 # folder, so port/recompiled stays what the lifter plus patches/lifted-code*.patch made, for
 # patch_sync). The passes are listed in that script; DS_LIFT_OPT_PASSES picks a subset.
 option(DS_LIFT_OPT "Optimise the lifted PPU code with tools/lift_opt.py" OFF)
-set(DS_LIFT_OPT_PASSES "drain,mem,so,cs,cr,noalias" CACHE STRING "tools/lift_opt.py --passes")
+# The passes added for Android (NOTES fix 240: vscr, vbyte, nan, tail) are its default only; native Linux keeps the
+# set it was tested with until they have been checked there.
+if(ANDROID)
+    set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail")
+else()
+    set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias")
+endif()
+set(DS_LIFT_OPT_PASSES "${DS_LIFT_OPT_PASSES_DEFAULT}" CACHE STRING "tools/lift_opt.py --passes")
 set(DS_LIFT_OPT_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../tools/lift_opt.py")
 if(DS_LIFT_OPT)
     if(NOT EXISTS "${DS_LIFT_OPT_SCRIPT}")
@@ -65,8 +72,13 @@ if(DS_LIFT_OPT)
     file(GLOB DS_LIFT_OPT_IN CONFIGURE_DEPENDS "${RECOMP_DIR}/*")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DS_LIFT_OPT_IN} "${DS_LIFT_OPT_SCRIPT}")
     set(DS_LIFT_OPT_DIR "${CMAKE_BINARY_DIR}/lift_opt")
+    # A Windows host runs it in one process: multiprocessing's workers died there at start-up (NOTES fix 240).
+    set(DS_LIFT_OPT_JOBS)
+    if(CMAKE_HOST_WIN32)
+        set(DS_LIFT_OPT_JOBS -j 1)
+    endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${DS_LIFT_OPT_SCRIPT}" "${RECOMP_DIR}" "${DS_LIFT_OPT_DIR}"
-                            --passes "${DS_LIFT_OPT_PASSES}"
+                            --passes "${DS_LIFT_OPT_PASSES}" ${DS_LIFT_OPT_JOBS}
                     RESULT_VARIABLE DS_LIFT_OPT_RC OUTPUT_VARIABLE DS_LIFT_OPT_OUT ERROR_VARIABLE DS_LIFT_OPT_ERR)
     if(NOT DS_LIFT_OPT_RC EQUAL 0)
         message(FATAL_ERROR "tools/lift_opt.py failed:\n${DS_LIFT_OPT_OUT}${DS_LIFT_OPT_ERR}")
@@ -420,6 +432,12 @@ if(NOT MSVC AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MA
     if(DS_AVX2)
         set(DS_PPU_SIMD "${DS_PPU_SIMD};-mavx2;-mfma")
     endif()
+endif()
+# Android arm64 (NOTES fix 240): no stack cookies in the lifted code, as the x86 builds above (-fno-stack-protector
+# there; the NDK turns -fstack-protector-strong on). The lifted functions' char arrays are register images and
+# byte-loop temporaries, never a host buffer sized by guest data.
+if(ANDROID)
+    set(DS_PPU_SIMD ";-fno-stack-protector")
 endif()
 # Lifted code reads a few globals of the executable (vm_base, ppu_pgcls) on every function entry: direct
 # RIP-relative accesses instead of a GOT load per access, and no 256-bit moves (their vzeroupper ahead of

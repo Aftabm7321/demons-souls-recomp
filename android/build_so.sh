@@ -16,6 +16,10 @@
 #                     Default: port/pgo/android.profdata when it exists (DES_PGO=0: none)
 #   DES_PGO_GEN=1     an instrumented build that records a profile on the device (docs/ANDROID.md); use it
 #                     with its own DES_BUILD. Not for playing: it is slower
+#   DES_LIFT_OPT=0    build from the lifter's output as it is, not tools/lift_opt.py's rewrite of it (default: the
+#                     rewrite, as linux/native/build.sh; NOTES fix 240). A PGO profile made without it does not match
+#   DES_LIFT_OPT_PASSES=a,b,...  the rewrite's passes (default: all of them). Passed every time, so a build folder
+#                     configured before a pass was added still gets it (a cached CMake value would not)
 set -eo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 DES_ROOT=$(cd "$here/.." && pwd)
@@ -36,6 +40,8 @@ if [ -n "${DES_PGO_GEN:-}" ]; then
   flags="$flags -fprofile-instr-generate -DDES_PGO_GEN=1"; lflags="-fprofile-instr-generate"
 elif [ -n "${DES_PGO:-}" ]; then
   [ -f "$DES_PGO" ] || fail "DES_PGO=$DES_PGO: no such profile"
+  # Git Bash: the NDK's clang is a Windows program and cannot open a /c/... path in a flag (NOTES fix 240).
+  command -v cygpath >/dev/null 2>&1 && DES_PGO=$(cygpath -m "$DES_PGO")
   flags="$flags -fprofile-use=$DES_PGO -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"
 fi
 o2=; [ -n "${DES_PPU_O2_UNITS:-}" ] && o2="-DDS_PPU_O2_UNITS=$DES_PPU_O2_UNITS"
@@ -45,6 +51,8 @@ cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
       -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_FIND_ROOT_PATH="$PREFIX" \
       -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" \
       -DCMAKE_SHARED_LINKER_FLAGS="$lflags" ${o2:+"$o2"} \
+      -DDS_LIFT_OPT=$([ "${DES_LIFT_OPT:-1}" = 0 ] && echo OFF || echo ON) \
+      -DDS_LIFT_OPT_PASSES="${DES_LIFT_OPT_PASSES:-drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail}" \
       -DDS_AVX2=OFF -DDS_BOOT_HARNESS=ON -DPS3RECOMP_BUILD_TESTS=OFF \
       -DPS3RECOMP_FFMPEG_RUNTIME=OFF -DPS3RECOMP_RSX_VULKAN=ON \
       -DPS3RECOMP_DIR="$DES_ROOT/deps/ps3recomp" -DRECOMP_DIR="$DES_ROOT/port/recompiled" \

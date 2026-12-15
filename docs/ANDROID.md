@@ -191,6 +191,22 @@ tried and did nothing here: the descriptor-set reuse (`VK_EB_SET_REUSE`, default
 Battery 28 C at most and thermal status 0 in all of these, plugged in. Not measured: the draw on battery, the
 Pixel on these builds.
 
+## Performance on the Thor: 60 fps, round two (2026-12-15, NOTES fix 240)
+
+Standing in Boletaria 1-1 at `DES_FPS=60`: ~42 fps on main before, ~52 after. What changed:
+
+- **`tools/lift_opt.py` on Android** (on by default in `android/build_so.sh`; `DES_LIFT_OPT=0` off): the lifted
+  PPU code rewritten before it is compiled, about a third less arm64 code in the hot units. Four more passes are
+  Android's default (`vscr`, `vbyte`, `nan`, `tail`; `DES_LIFT_OPT_PASSES=` picks). A profile made before this
+  does not match the new code: make a new one (above).
+- **Runtime:** the indirect-call dispatcher and the SPU channel path take one thread-local lookup instead of
+  several (a dlopen'd library pays a resolver call for each), the render thread caches descriptor sets and copies
+  only changed shader constants, and the lifted units are built without stack cookies.
+
+What the frame waits on now (scheduler trace, `atrace sched`): the SPU command dispatcher and the game's own main /
+character / Havok threads in turn; the render thread is mostly off that chain. Pinning threads to cores and
+spinning short sleeps did not help.
+
 ## Build
 
 ### The short way: one step
