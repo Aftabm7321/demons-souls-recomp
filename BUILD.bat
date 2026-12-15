@@ -25,7 +25,12 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-rem Git from SETUP.bat's portable copy when it fetched one (updates re-apply patches with git apply).
+rem Nothing is installed on this PC (NOTES fix 242); pip keeps no cache.
+set "PIP_NO_CACHE_DIR=1"
+rem Git from SETUP.bat's portable copy when it fetched one (updates re-apply patches with git apply). The Git
+rem SETUP found installed may have been uninstalled since: then the same portable MinGit, fetched now.
+if exist "deps\mingit\cmd\git.exe" set "PATH=%CD%\deps\mingit\cmd;%PATH%"
+where git >nul 2>nul || call :get_git
 if exist "deps\mingit\cmd\git.exe" set "PATH=%CD%\deps\mingit\cmd;%PATH%"
 rem The Python that made .venv may have been removed or upgraded since ("No Python at ..."): then make
 rem .venv again with the Python installed now.
@@ -42,25 +47,31 @@ exit /b %errorlevel%
 exit /b %errorlevel%
 
 :remake_venv
-echo The Python that SETUP.bat used is no longer installed: making the Python environment again ...
+echo The Python that made .venv is no longer there: making the Python environment again ...
+rem Always the portable one SETUP.bat downloads (python.org's own build in deps\python): nothing installed.
 set "PY="
-where py >nul 2>nul && py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=py -3"
-if not defined PY (
-  where python >nul 2>nul && python -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=python"
-)
-rem Neither (Python was uninstalled after SETUP): the same portable one SETUP.bat downloads.
-if not defined PY if not exist "deps\python\tools\python.exe" call "%CD%\setup\get_python.bat"
-if not defined PY if exist "deps\python\tools\python.exe" set "PY=deps\python\tools\python.exe"
+if not exist "deps\python\tools\python.exe" call "%CD%\setup\get_python.bat"
+if exist "deps\python\tools\python.exe" set "PY=deps\python\tools\python.exe"
 if not defined PY goto :no_python
 rmdir /s /q ".venv"
 %PY% -m venv .venv || goto :venv_failed
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r setup\requirements.txt || goto :venv_failed
+".venv\Scripts\python.exe" -m pip install --no-cache-dir --disable-pip-version-check -q -r setup\requirements.txt || goto :venv_failed
 exit /b 0
 :no_python
-echo Python 3.10 or newer is needed and the portable one could not be downloaded
-echo (https://www.python.org/downloads/ - tick "Add python.exe to PATH"), then run this again.
+echo The portable Python (python.org's own build, 15 MB, into deps\python) could not be downloaded:
+echo check the internet connection and run this again. Nothing is installed on this PC.
 pause
 exit /b 1
+:get_git
+rem The same pinned MinGit as SETUP.bat (setup\fetch.ps1 checks its SHA-256); nothing is installed.
+echo Git is not installed any more: downloading the portable one (Git for Windows' MinGit, 40 MB) into deps\mingit.
+set "DS_FETCH=%CD%\setup\fetch.ps1"
+set "DS_DEST=%CD%\deps\mingit"
+if not exist "deps" mkdir "deps"
+pushd "%SystemRoot%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DS_FETCH))) -Url 'https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/MinGit-2.56.0.4-64-bit.zip' -Sha256 e3bf78351fe777fba47ddee5950082f8a98bb0f02604fdc7ba3ee2cb68ffa877 -Dest $env:DS_DEST -Name 'MinGit 2.56.0.4'; exit $LASTEXITCODE"
+popd
+exit /b 0
 :venv_failed
 echo Making the Python environment failed: run SETUP.bat.
 pause

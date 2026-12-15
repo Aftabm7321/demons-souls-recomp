@@ -8,12 +8,14 @@ update of this repo, steps 3 and 5 re-apply the patches that changed (setup/patc
      (Asian / Japanese disc: + its official update 1.04, tools/ps3_update.py; --no-update keeps 1.00 and is
       remembered, game/.no_update; --with-update installs it after all)
   2. decrypt EBOOT.BIN (SELF -> ELF), with the PS3 keys   -> game/PS3_GAME/USRDIR/EBOOT.elf
-     from RPCS3's public source (RPCS3 itself if that fails)
+     from RPCS3's public source (RPCS3 itself if that fails and the PC has its Visual C++ runtime)
   3. fetch ps3recomp at the tested commit + our patches   -> deps/ps3recomp
   4. recompile the game's PPU and SPU code to C/C++       -> port/recompiled, port/spu
   5. apply this port's edits to the recompiled code       (patches/lifted-code.patch; Europe -eu, Asia -asia, Japan -japan,
                                                           update 1.04 -asia104 / -japan104)
   6. build DemonsSoulsRecomp.exe                          -> port/build_opt (setup/build.py)
+  then setup/cleanup.py deletes what only the setup needed (RPCS3, xwin.exe, downloads, the key file); the compiler
+  and what updates need stay (DS_KEEP_SETUP_TOOLS=1: nothing deleted). Nothing is ever installed on the PC.
 
 usage: SETUP.bat [image.iso | image.zip | dumped disc folder] [--key HEX | --key file.dkey]
                  [--rpcs3 path\\to\\rpcs3.exe] [--jobs N] [--update UPDATE.pkg | --no-update | --with-update]
@@ -54,7 +56,6 @@ RPCS3_WIN_RELEASES = 'https://api.github.com/repos/RPCS3/rpcs3-binaries-win/rele
 SEVENZR_URL = 'https://github.com/ip7z/7zip/releases/download/26.05/7zr.exe'
 SEVENZR_SHA256 = '9bf582b894dfa665f852d7e9112b02290a1c303c2d95a21fcdc41ffcb03143b7'
 VCRT_MIN = (14, 40)   # RPCS3's Windows builds are made with Visual C++ 14.5x; its runtime must not be older
-VCREDIST_URL = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'   # Microsoft's own link to the newest x64 runtime
 
 # The release (USA BLUS-30443, Europe BLES-00932, Asia BCAS-20071 or Japan BCJS-30022, setup/region.py) decides the EBOOT hashes, the lift settings,
 # the SPURS job offsets, Redump's page for the disc (its "Disc Key" line is the key an encrypted Redump image
@@ -541,73 +542,17 @@ def vc_current():
     return all(v is not None and v >= VCRT_MIN for v in vc_versions())
 
 
-def ps(cmd, **env):
-    """A PowerShell one-liner with its paths passed through the environment (no quoting, no wildcards)."""
-    return subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd],
-                          env=dict(os.environ, **env)).returncode
-
-
-def install_vcredist(run=True):
-    """Without winget: Microsoft's own installer from Microsoft's own link, used only if Authenticode says it is
-    validly signed by Microsoft; run elevated (Windows asks once). run=False: download and check only (tests)."""
-    exe = os.path.join(ROOT, 'deps', 'vc_redist.x64.exe')
-    os.makedirs(os.path.dirname(exe), exist_ok=True)
-    say(f'  downloading Microsoft\'s Visual C++ runtime installer from {VCREDIST_URL}')
-    try:
-        with urllib.request.urlopen(VCREDIST_URL, timeout=120) as r, open(exe, 'wb') as f:
-            shutil.copyfileobj(r, f, 1 << 20)
-    except OSError as e:
-        say(f'  download failed: {e}')
-        return False
-    try:
-        if ps("$s = Get-AuthenticodeSignature -LiteralPath $env:DS_FILE; "
-              "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -like '*O=Microsoft Corporation*') "
-              "{ exit 0 } else { Write-Host ('  not signed by Microsoft: ' + $s.Status); exit 1 }", DS_FILE=exe):
-            say('  the download is not a Microsoft-signed installer; not running it')
-            return False
-        if not run:
-            return True
-        say('  installing it (Windows asks you to allow Microsoft\'s installer to make changes) ...')
-        # a "No" at the Windows prompt makes Start-Process throw: report it as 1223 (ERROR_CANCELLED), not as 0
-        rc = ps("try { $p = Start-Process -FilePath $env:DS_FILE -ArgumentList '/install','/passive','/norestart' "
-                "-Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1223 }", DS_FILE=exe)
-        if rc == 1223:
-            say('  the Windows prompt was answered with No, so the runtime was not installed')
-            return False
-        if rc not in (0, 3010, 1638):   # 3010: done, restart later; 1638: a newer one is already there
-            say(f'  the installer stopped (code {rc})')
-            return False
-        if rc == 3010:
-            say('  installed; Windows wants a restart before it is used')
-        return True
-    finally:
-        try:
-            os.remove(exe)
-        except OSError:
-            pass
-
-
 def vc_runtime_ok(who='RPCS3'):
-    """RPCS3's Windows build (and xwin.exe, build.py) needs a recent Microsoft Visual C++ runtime (MSVCP140.dll and friends), which
-    most PCs have from games and other programs. Install Microsoft's when it is missing or too old: with winget
-    when there is one, else Microsoft's installer straight from Microsoft (Windows Sandbox has no winget)."""
+    """RPCS3's Windows build needs a recent Microsoft Visual C++ runtime (MSVCP140.dll and friends) in System32, which
+    most PCs have from games and other programs. The setup installs nothing on the PC (NOTES fix 242), so without
+    it RPCS3 is not used: the key route (decrypt_without_rpcs3) is the normal one, and the player can decrypt by
+    hand. (xwin.exe gets its one DLL next to it instead: build.py xwin_vcruntime.)"""
     if vc_current():
         return True
     have = vc_versions()[0]
     say(f'  {who} needs the Microsoft Visual C++ runtime ' +
         (f'{VCRT_MIN[0]}.{VCRT_MIN[1]} or newer (this PC has {have[0]}.{have[1]}).' if have else 'which is not installed on this PC.'))
-    if ask('  Install it now (Microsoft\'s own installer, about 25 MB)? [Y/n] ').lower() != 'n':
-        if shutil.which('winget') and os.environ.get('DS_TEST_NO_WINGET') != '1' and subprocess.run(
-                ['winget', 'install', '-e', '--id', 'Microsoft.VCRedist.2015+.x64',
-                 '--accept-package-agreements', '--accept-source-agreements']).returncode == 0 and vc_current():
-            return True
-        if install_vcredist():
-            if vc_current():
-                say('  Visual C++ runtime installed')
-                return True
-            say('  Restart Windows, then press Play (or run the setup) again: finished steps are skipped.')
-            return False
-    say(f'  Install it from {VCREDIST_URL} and run the setup again.')
+    say('  The setup installs nothing on your PC, so it is not used here.')
     return False
 
 
@@ -695,13 +640,15 @@ def step_decrypt(args, cfg):
         elf = find_eboot_elf()
     if not elf:
         rpcs3 = find_rpcs3(args, cfg)
-        if not rpcs3 and os.name == 'nt':
+        # RPCS3 needs Microsoft's Visual C++ runtime, which the setup does not install: download it only when the
+        # PC has the runtime already (then it is deleted again after the decrypt, setup/cleanup.py)
+        if not rpcs3 and os.name == 'nt' and vc_runtime_ok():
             say('  The game\'s EBOOT.BIN is a signed+encrypted PS3 executable (SELF); RPCS3 (the PS3')
             say('  emulator, open source) decrypts it, once. It is not part of this kit.')
-            if ask('  Download RPCS3 from its GitHub releases now (~40 MB, into deps\\rpcs3)? [Y/n] ').lower() != 'n':
+            if ask('  Download RPCS3 from its GitHub releases now (~40 MB, into deps\\rpcs3; deleted after)? [Y/n] ').lower() != 'n':
                 rpcs3 = download_rpcs3_windows()
-        if rpcs3 and os.name == 'nt' and not vc_runtime_ok():
-            sys.exit(1)
+        elif not rpcs3 and os.name == 'nt':
+            say(f'  Run {SETUP_NAME} again to retry the key download (check the internet connection), or decrypt by hand:')
         if not rpcs3 and os.name != 'nt':
             say('  The game\'s EBOOT.BIN is a signed+encrypted PS3 executable (SELF); RPCS3 (the PS3')
             say('  emulator, open source) decrypts it. It is not part of this kit.')
@@ -1039,6 +986,9 @@ def main():
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
     if build.build(jobs=args.get('jobs')):
         fail('the build failed -- see the messages above')
+    say('\nCleaning up what only the setup needed (the compiler and what updates need stay):')
+    import cleanup
+    cleanup.safe_run(root=ROOT)
     say('\nAll done. ' + PLAY_HINT)
 
 

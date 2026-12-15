@@ -3,7 +3,8 @@
 Finds the tools by itself: Visual Studio 2022 (or its Build Tools) with the C++ workload for the
 Windows SDK and libraries, and clang-cl + lld-link from an LLVM install (LLVM_DIR, deps/llvm,
 C:\\Program Files\\LLVM, Visual Studio's own Clang component, or PATH). CMake and Ninja come from
-the Python environment SETUP.bat makes. Offers to install what is missing with winget.
+the Python environment SETUP.bat makes. Installs nothing on the PC: without Visual Studio's C++ tools or
+LLVM it offers the portable compiler (LLVM + xwin's Microsoft CRT/SDK, all in deps/, NOTES fixes 82 and 242).
 
 The configuration is the tested one: build type "Fast" (no CMake flag preset, so the project's own
 -O1 / -O2 apply) and the boot harness runner (DS_BOOT_HARNESS=ON).
@@ -222,15 +223,6 @@ def find_llvm(vs_path):
     return best
 
 
-def winget(pkg, extra=()):
-    if not shutil.which('winget'):
-        say('  winget is not available; install it by hand (see README.md).')
-        return False
-    say(f'  > winget install {pkg}')
-    return subprocess.run(['winget', 'install', '-e', '--id', pkg, '--accept-package-agreements',
-                           '--accept-source-agreements', *extra]).returncode == 0
-
-
 def offer_portable(why):
     """Windows without Visual Studio's C++ tools or LLVM: build with the portable compiler instead
     (nothing installed, no administrator rights). True = chosen, remembered in deps/.portable_compiler."""
@@ -249,19 +241,16 @@ def offer_portable(why):
 
 
 def tools():
+    """Visual Studio's C++ tools + LLVM when this PC has both; else the portable compiler (asked once). Nothing is
+    ever installed: a "no" to the portable compiler says what to install yourself."""
     vs_path, vcvars = find_vs()
     if not vcvars and offer_portable('Visual Studio 2022\'s C++ tools are not installed.'):
         return 'portable'
     if not vcvars:
-        say('  Visual Studio 2022 with "Desktop development with C++" (or the free Build Tools) is needed')
-        say('  for the Windows SDK and C++ libraries.')
-        if ask('  Install the Visual Studio 2022 Build Tools now with winget (about 3 GB)? [Y/n] ') != 'n':
-            winget('Microsoft.VisualStudio.2022.BuildTools',
-                   ['--override', '--wait --passive --add Microsoft.VisualStudio.Workload.VCTools '
-                                  '--includeRecommended'])
-            vs_path, vcvars = find_vs()
-        if not vcvars:
-            return None
+        say('  Then Visual Studio 2022 with "Desktop development with C++" (or its free Build Tools) and LLVM')
+        say(f'  {MIN_CLANG} or newer are needed: install them yourself and run this again, or run it again and')
+        say('  choose the portable compiler (this setup installs nothing on your PC).')
+        return None
     llvm = find_llvm(vs_path)
     if not llvm or llvm[0] < MIN_CLANG:
         if llvm:
@@ -270,11 +259,9 @@ def tools():
             say('  clang-cl (LLVM) is needed -- the recompiled code is built with it, not with MSVC.')
         if offer_portable('No suitable LLVM is installed.'):
             return 'portable'
-        if ask('  Install LLVM now with winget? [Y/n] ') != 'n':
-            winget('LLVM.LLVM')
-            llvm = find_llvm(vs_path)
-        if not llvm or llvm[0] < MIN_CLANG:
-            return None
+        say(f'  Then LLVM {MIN_CLANG} or newer is needed: install it yourself (https://github.com/llvm/llvm-project/'
+            'releases) or set LLVM_DIR, and run this again (this setup installs nothing on your PC).')
+        return None
     scripts = os.path.dirname(sys.executable)
     cmake = shutil.which('cmake', path=scripts) or shutil.which('cmake')
     ninja = shutil.which('ninja', path=scripts) or shutil.which('ninja')
@@ -462,6 +449,38 @@ def download_xwin():
     return exe
 
 
+VCRUNTIME_DLLS = ('vcruntime140.dll', 'vcruntime140_1.dll')
+
+
+def xwin_vcruntime(xwin):
+    """xwin.exe (Rust, built with Visual C++) needs VCRUNTIME140.dll, which a clean Windows lacks (Windows Sandbox:
+    "VCRUNTIME140.dll was not found"). Nothing is installed for it (NOTES fix 242): the copy that comes with the
+    setup's own Python (python.org ships Microsoft's redistributable DLLs next to python.exe) is put next to our
+    xwin.exe, where Windows looks first. False (and says why) when xwin cannot start for want of it."""
+    if os.name != 'nt':
+        return True
+    here = os.path.dirname(os.path.abspath(xwin))
+    ours = os.path.normcase(here) == os.path.normcase(os.path.join(ROOT, 'deps', 'xwin-bin'))
+    srcs = [sys.base_prefix, os.path.dirname(sys.executable), os.path.join(ROOT, 'deps', 'python', 'tools')]
+    for n in VCRUNTIME_DLLS:
+        if os.path.isfile(os.path.join(here, n)) or not ours:
+            continue
+        src = next((os.path.join(d, n) for d in srcs if os.path.isfile(os.path.join(d, n))), None)
+        if src:
+            try:
+                shutil.copyfile(src, os.path.join(here, n))
+            except OSError as e:
+                say(f'  could not copy {n} next to xwin.exe: {e}')
+    sysdir = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32')
+    if os.environ.get('DS_TEST_NO_VCRT') != '1' and os.path.isfile(os.path.join(sysdir, VCRUNTIME_DLLS[0])):
+        return True
+    if os.path.isfile(os.path.join(here, VCRUNTIME_DLLS[0])):
+        return True
+    say('  xwin.exe needs VCRUNTIME140.dll, which this PC does not have and which was not found next to the')
+    say(f'  setup\'s Python either. Put Microsoft\'s vcruntime140.dll next to {xwin} and run this again.')
+    return False
+
+
 def xwin_paths(sdk):
     """Include and library folders of an "xwin splat --use-winsysroot-style --preserve-ms-arch-notation"
     folder (the Visual Studio layout: VC/Tools/MSVC/<ver>, Windows Kits/10/{Include,Lib}/<ver>), and the
@@ -507,12 +526,8 @@ def xwin_sdk():
            'splat', '--output', XWIN_DIR, '--use-winsysroot-style', '--preserve-ms-arch-notation']
     if os.name == 'nt':
         cmd.append('--disable-symlinks')
-    if os.name == 'nt':
-        # xwin.exe needs the Visual C++ runtime (VCRUNTIME140.dll); setup.py installs it for RPCS3 in step 2, but a
-        # setup whose EBOOT.elf was already there skips that (Windows Sandbox test: "VCRUNTIME140.dll was not found")
-        import setup as _setup   # setup.py imports this module too; by now both are loaded
-        if not _setup.vc_runtime_ok('xwin (it downloads the C runtime + Windows SDK)'):
-            return None
+    if not xwin_vcruntime(xwin):
+        return None
     shutil.rmtree(XWIN_DIR, ignore_errors=True)
     say('  > xwin splat (downloading the Microsoft CRT + SDK, a few minutes)')
     try:
@@ -595,8 +610,8 @@ def build_xwin(jobs=None, targets=(), runtime_only=False):
     if not llvm or llvm[0] < MIN_CLANG:
         if os.name == 'nt':
             say(f'  clang-cl + lld-link (LLVM {MIN_CLANG} or newer) are needed. Run SETUP.bat again to retry the')
-            say('  portable compiler download (check the internet connection), or install Visual Studio 2022 with')
-            say('  "Desktop development with C++" + LLVM (winget install LLVM.LLVM), or set DS_LLVM_DIR.')
+            say('  portable compiler download (check the internet connection), or set DS_LLVM_DIR to an LLVM you')
+            say('  have (or DS_XWIN=0 with Visual Studio 2022\'s C++ tools + LLVM).')
             return 1
         say(f'  clang-cl + lld-link (LLVM {MIN_CLANG} or newer) are needed. The Linux AppImage brings them;')
         say('  from a git checkout install your distribution\'s clang and lld packages (Debian/Ubuntu:')
@@ -904,7 +919,8 @@ def kbm_icons():
             import PIL  # noqa: F401
         except ImportError:   # a setup from before fix 91 (setup/requirements.txt has it now)
             say('  installing Pillow (draws the keyboard / mouse button icons) ...')
-            subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '-q', 'Pillow>=10'],
+            subprocess.run([sys.executable, '-m', 'pip', 'install', '--no-cache-dir', '--disable-pip-version-check',
+                            '-q', 'Pillow>=10'],
                            check=True, stdin=subprocess.DEVNULL)
         sys.path.insert(0, os.path.join(ROOT, 'tools'))
         import kbm_icons as k
@@ -959,4 +975,8 @@ if __name__ == '__main__':
         sys.exit(build_xwin(jobs, a, runtime_only=True))
     if not sync_patches():
         sys.exit(1)
-    sys.exit(build(jobs, a))
+    rc = build(jobs, a)
+    if rc == 0 and not a:   # a whole build (BUILD.bat, and so every update): what only the setup needed goes
+        import cleanup
+        cleanup.safe_run(root=ROOT)
+    sys.exit(rc)
