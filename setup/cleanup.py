@@ -9,7 +9,8 @@ Deleted (each only once the step that needed it is done):
                                      build.py downloads it again if deps/xwin is ever lost)
   deps/xwin-cache, deps/*.part, deps/*.download, deps/*.7z, deps/update.zip, deps/vc_redist.x64.exe,
   deps/pip-cache                     downloads and half-finished unpacks
-  updates/*.pkg                      the Asian / Japanese update 1.04 once it is installed in game/
+  updates/*<title ID>*.pkg           the Asian / Japanese update 1.04 once it is installed in game/ (only
+                                     that title's .pkg: another one in updates/ is the player's)
   port/.stage, port/game, port/.lifted.old.patch
                                      the lift's staging folder and its copy of EBOOT.ELF (nothing reads them)
   *.old next to a kit file           what setup/update.py set aside while a file was in use
@@ -41,6 +42,8 @@ SDK_NEEDS = (os.path.join('ndk', NDK_V, 'build', 'cmake', 'android.toolchain.cma
 SKIP_TOP = {'game', 'game_remaster', 'game_mod', 'game_bossrush', 'game_coop', 'updates', 'bossrush', 'port', 'deps',
             '.venv', '.git', 'hdd0', 'hdd1', 'gamedata', 'logs', 'perf', 'captures', 'mods', 'game_mods',
             'dev_flash', 'no_flash', 'textures'}
+# files update.py never writes (setup/update.py's KEEP): a "<name>.old" next to one is the player's, not an update's
+KEEP_FILES = {'launcher.ini', 'update_pending.txt'}
 SKIP_ANY = {'.git', '.gradle', 'build', 'node_modules', 'target', '__pycache__'}   # build output, at any depth
 
 
@@ -82,11 +85,15 @@ def _has_elf(root):
 
 
 def _update_installed(root):
+    """The title ID (BCAS20071, BCJS30022) whose update 1.04 is installed in game/, else None."""
     try:
         with open(os.path.join(root, 'game', '.update'), encoding='utf-8') as f:
-            return json.load(f).get('version') == '01.04'
+            u = json.load(f)
+        if u.get('version') == '01.04' and str(u.get('title_id') or '').strip():
+            return str(u['title_id']).strip().upper().replace('-', '')
     except (OSError, ValueError, AttributeError):
-        return False
+        pass
+    return None
 
 
 def _ls(d):
@@ -116,9 +123,10 @@ def plan(root, android=False, keys_file=None, env=None):
     for n in _ls(deps):
         if n.endswith(('.part', '.download', '.download.exe', '.7z')):
             add(os.path.join(deps, n), 'an unfinished download')
-    if _update_installed(root):
+    tid = _update_installed(root)
+    if tid:   # only that update's own .pkg (tools/ps3_update.py find's rule: the title ID in its name)
         for n in _ls(os.path.join(root, 'updates')):
-            if n.lower().endswith('.pkg'):
+            if n.lower().endswith('.pkg') and tid in n.upper() and os.path.isfile(os.path.join(root, 'updates', n)):
                 add(os.path.join(root, 'updates', n), 'update 1.04 (installed)')
     port = os.path.join(root, 'port')
     if os.path.isfile(os.path.join(port, '.lifted')):   # a finished lift; an unfinished one keeps its stage
@@ -126,10 +134,13 @@ def plan(root, android=False, keys_file=None, env=None):
         add(os.path.join(port, 'game'), 'the lift\'s copy of EBOOT.ELF')
         add(os.path.join(port, '.lifted.old.patch'), 'a temporary patch')
     for d, dirs, files in os.walk(root):
-        if os.path.normcase(d) == os.path.normcase(root):
-            dirs[:] = [x for x in dirs if x not in SKIP_TOP]
-        dirs[:] = [x for x in dirs if x not in SKIP_ANY and not _is_link(os.path.join(d, x))]
+        top = os.path.normcase(d) == os.path.normcase(root)
+        if top:   # Windows does not tell Mods from mods
+            dirs[:] = [x for x in dirs if x.lower() not in SKIP_TOP]
+        dirs[:] = [x for x in dirs if x.lower() not in SKIP_ANY and not _is_link(os.path.join(d, x))]
         for f in files:
+            if top and f[:-4].lower() in KEEP_FILES:
+                continue
             if f.endswith('.old') and os.path.isfile(os.path.join(d, f[:-4])):
                 add(os.path.join(d, f), 'set aside by an update')
     kf = default_keys_file(env) if keys_file is None else keys_file
@@ -196,10 +207,19 @@ def size(path):
 
 
 def _is_link(p):
+    """A symlink, or a Windows junction / mount point. os.path.isjunction is Python 3.12+ and
+    os.walk descends into junctions before 3.12, but .venv may still be an older Python from before fix 242: the
+    file attribute works on every version."""
     try:
-        return os.path.islink(p) or bool(getattr(os.path, 'isjunction', lambda _: False)(p))
+        if os.path.islink(p):
+            return True
+        st = os.lstat(p)
     except OSError:
         return False
+    # a junction / mount point (IO_REPARSE_TAG_MOUNT_POINT); OneDrive's placeholders are reparse points too, but plain
+    # folders to delete
+    return (bool(getattr(st, 'st_file_attributes', 0) & 0x400) and
+            getattr(st, 'st_reparse_tag', 0) == getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', 0xA0000003))
 
 
 def _remove(path):

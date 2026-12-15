@@ -28,6 +28,9 @@ KEEP = [
     'setup/local_config.json', 'VERSION', 'hdd0/home/save.bin', 'launcher.ini', 'mods/readme.txt',
     'DemonsSoulsLauncher.exe', 'PLAY.bat', 'tools/x.py',
     'updates/notes.txt',
+    'updates/UP0001-BLUS30443_00-SOMETHINGELSE0000-A0100-V0100-PE.pkg',   # not the installed update's
+    'launcher.ini.old',                  # update.py never writes launcher.ini: the player's own backup
+    'Mods/x.txt.old', 'Mods/x.txt',      # a skipped folder in another letter case (Windows)
     'textures/replace/a.old',            # inside a skipped folder: never looked at
     'tools/y.py.old.txt',
 ]
@@ -150,6 +153,28 @@ class Cleanup(unittest.TestCase):
             json.dump({'title_id': 'BCAS20071', 'version': '01.00'}, f)
         self.run_cleanup()
         self.assertTrue(exists(self.root, 'updates/UP0700-BCAS20071_00-DEMONSSOULS00104-A0104-V0100-PE.pkg'))
+
+    def test_update_without_title_keeps_the_pkg(self):
+        with open(os.path.join(self.root, 'game', '.update'), 'w') as f:
+            json.dump({'version': '01.04'}, f)
+        self.run_cleanup()
+        self.assertTrue(exists(self.root, 'updates/UP0700-BCAS20071_00-DEMONSSOULS00104-A0104-V0100-PE.pkg'))
+
+    def test_old_files_behind_a_junction_stay(self):
+        outside = os.path.join(self.tmp.name, 'elsewhere')
+        make(outside, ['precious.txt', 'precious.txt.old'])
+        link = os.path.join(self.root, 'linkdir')
+        try:
+            if os.name == 'nt':
+                import _winapi
+                _winapi.CreateJunction(outside, link)
+            else:
+                os.symlink(outside, link)
+        except (OSError, AttributeError, ImportError) as e:
+            self.skipTest(f'no links here: {e}')
+        self.assertTrue(cleanup._is_link(link))
+        self.run_cleanup()
+        self.assertTrue(os.path.isfile(os.path.join(outside, 'precious.txt.old')))
 
     def test_old_without_its_file_stays(self):
         make(self.root, ['tools/gone.py.old'])

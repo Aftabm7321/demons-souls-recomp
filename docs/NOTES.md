@@ -4940,6 +4940,11 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       clean Windows without the VC++ runtime checks xwin.exe with the app-local DLL, and the real PortableGit SFX),
       native Linux's get_python.sh and install.sh, the Mac changes (the Rust test brew_formulas was edited, not
       compiled).
+    - Review follow-up: updates\*.pkg only when its name has the title ID game\.update names (a player's other
+      .pkg stays); no `launcher.ini.old` (update.py never writes launcher.ini: a backup is the player's); top-level
+      skipped folders matched in any letter case (Mods = mods on Windows); junctions are found by their reparse
+      tag, so the *.old walk never enters one even on a .venv older than Python 3.12 (os.walk follows junctions
+      there and os.path.isjunction does not exist). +2 tests (19).
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
