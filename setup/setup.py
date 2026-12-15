@@ -860,7 +860,7 @@ def long_path_warning():
 
 
 MOVED = os.path.join(ROOT, 'MOVED_TO.txt')   # where choose_folder copied this kit (DemonsSoulsLauncher.exe follows it)
-NEED_GB = 14                                 # README "What you need": the game files, the build, the tools
+NEED_GB = build.DEPS['need_gb']               # README "What you need" (setup/deps.json, the launcher's number too)
 KIT_NAME = 'DemonsSouls'                     # the folder made inside a chosen folder that has other things in it
 
 

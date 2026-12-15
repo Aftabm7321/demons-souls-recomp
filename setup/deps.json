@@ -1,0 +1,60 @@
+{
+  "_comment": "Every portable download of the Windows setup, pinned. Read by setup/fetch.ps1 (SETUP.bat, BUILD.bat, ANDROID.bat, setup/get_python.bat), setup/build.py and the launcher (its Python + Git bootstrap). Nothing here is installed on the PC: each goes into its dest folder. size_mb is approximate (the Ready screen); the download's own length is what progress uses.",
+  "need_gb": 14,
+  "need_gb_after_game": 7,
+  "deps": {
+    "python": {
+      "name": "Python 3.13.17",
+      "version": "3.13.17",
+      "url": "https://api.nuget.org/v3-flatcontainer/python/3.13.17/python.3.13.17.nupkg",
+      "sha256": "dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5",
+      "size_mb": 15,
+      "unpack": "zip",
+      "dest": "deps/python",
+      "exe": "deps/python/tools/python.exe"
+    },
+    "mingit": {
+      "name": "MinGit 2.56.0.4",
+      "version": "2.56.0.4",
+      "url": "https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/MinGit-2.56.0.4-64-bit.zip",
+      "sha256": "e3bf78351fe777fba47ddee5950082f8a98bb0f02604fdc7ba3ee2cb68ffa877",
+      "size_mb": 40,
+      "unpack": "zip",
+      "dest": "deps/mingit",
+      "exe": "deps/mingit/cmd/git.exe"
+    },
+    "portablegit": {
+      "name": "PortableGit 2.56.0.4",
+      "version": "2.56.0.4",
+      "url": "https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/PortableGit-2.56.0.4-64-bit.7z.exe",
+      "sha256": "b1f3e52216e2ed6882d1bebfd4d3fdf319bec40d2edbbf9fd26ec4fd3fce7ed1",
+      "size_mb": 60,
+      "unpack": "sfx",
+      "dest": "deps/portablegit",
+      "exe": "deps/portablegit/bin/bash.exe"
+    },
+    "llvm": {
+      "name": "LLVM 23.1.4",
+      "version": "23.1.4",
+      "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.4/clang+llvm-23.1.4-x86_64-pc-windows-msvc.tar.zst",
+      "sha256": "1a3f2f998e230b5791cc4e2bfe11a1f7c07fe42c96ff44f227c9db0bedfaf091",
+      "size_mb": 280,
+      "unpack": "tar.zst",
+      "dest": "deps/llvm"
+    },
+    "xwin": {
+      "name": "xwin 0.10.0",
+      "version": "0.10.0",
+      "url": "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-pc-windows-msvc.tar.gz",
+      "url_linux": "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": null,
+      "sha256_url": "the url + .sha256 (published with each xwin release; checked at download time)",
+      "size_mb": 3,
+      "unpack": "tar.gz",
+      "dest": "deps/xwin-bin",
+      "licence": "https://go.microsoft.com/fwlink/?LinkId=2086102",
+      "downloads_mb": 1000,
+      "note": "xwin then downloads Microsoft's C runtime + Windows SDK (about 1 GB, 700 MB on disk) into deps/xwin"
+    }
+  }
+}

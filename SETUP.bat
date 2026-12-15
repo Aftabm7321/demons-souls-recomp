@@ -66,8 +66,9 @@ echo Git is not installed: downloading a portable one (Git for Windows' MinGit, 
 echo Nothing is installed.
 pushd "%SystemRoot%"
 set "DS_FETCH=%KIT%\setup\fetch.ps1"
+set "DS_DEPS=%KIT%\setup\deps.json"
 set "DS_DEST=%KIT%\deps\mingit"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DS_FETCH))) -Url 'https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/MinGit-2.56.0.4-64-bit.zip' -Sha256 e3bf78351fe777fba47ddee5950082f8a98bb0f02604fdc7ba3ee2cb68ffa877 -Dest $env:DS_DEST -Name 'MinGit 2.56.0.4'; exit $LASTEXITCODE"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DS_FETCH))) -Dep mingit -DepsFile $env:DS_DEPS -Dest $env:DS_DEST; exit $LASTEXITCODE"
 popd
 exit /b 0
 

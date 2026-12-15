@@ -66,10 +66,11 @@ exit /b 1
 rem The same pinned MinGit as SETUP.bat (setup\fetch.ps1 checks its SHA-256); nothing is installed.
 echo Git is not installed any more: downloading the portable one (Git for Windows' MinGit, 40 MB) into deps\mingit.
 set "DS_FETCH=%CD%\setup\fetch.ps1"
+set "DS_DEPS=%CD%\setup\deps.json"
 set "DS_DEST=%CD%\deps\mingit"
 if not exist "deps" mkdir "deps"
 pushd "%SystemRoot%"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DS_FETCH))) -Url 'https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/MinGit-2.56.0.4-64-bit.zip' -Sha256 e3bf78351fe777fba47ddee5950082f8a98bb0f02604fdc7ba3ee2cb68ffa877 -Dest $env:DS_DEST -Name 'MinGit 2.56.0.4'; exit $LASTEXITCODE"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DS_FETCH))) -Dep mingit -DepsFile $env:DS_DEPS -Dest $env:DS_DEST; exit $LASTEXITCODE"
 popd
 exit /b 0
 :venv_failed

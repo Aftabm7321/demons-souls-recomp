@@ -43,16 +43,22 @@ PATCHES = ('ps3recomp-local.patch', 'lifted-code.patch', 'lifted-code-eu.patch',
 MIN_CLANG = 17
 EXE = '.exe' if os.name == 'nt' else ''
 XWIN_DIR = os.environ.get('DS_XWIN_DIR') or os.path.join(ROOT, 'deps', 'xwin')
-XWIN_VERSION = '0.10.0'
-XWIN_URL = 'https://github.com/Jake-Shadle/xwin/releases/download/{v}/xwin-{v}-{t}.tar.gz'
-XWIN_LICENSE = 'https://go.microsoft.com/fwlink/?LinkId=2086102'
+
+def load_deps():
+    """setup/deps.json: every pinned portable download (the launcher and fetch.ps1 read the same file)."""
+    with open(os.path.join(ROOT, 'setup', 'deps.json'), encoding='utf-8') as f:
+        return json.load(f)
+
+
+DEPS = load_deps()
+XWIN_VERSION = DEPS['deps']['xwin']['version']
+XWIN_LICENSE = DEPS['deps']['xwin']['licence']
 # The portable compiler for a Windows PC without Visual Studio's C++ tools or LLVM: LLVM's own release
 # (only clang-cl, lld-link, llvm-lib, llvm-rc, llvm-mt and clang's headers are unpacked, ~250 MB) with
 # xwin's Microsoft CRT + SDK. Chosen once; deps/.portable_compiler remembers it (DS_XWIN=0 = Visual Studio).
-LLVM_WIN_VERSION = '23.1.4'
-LLVM_WIN_URL = ('https://github.com/llvm/llvm-project/releases/download/llvmorg-{v}/'
-                'clang+llvm-{v}-x86_64-pc-windows-msvc.tar.zst')
-LLVM_WIN_SHA256 = '1a3f2f998e230b5791cc4e2bfe11a1f7c07fe42c96ff44f227c9db0bedfaf091'
+LLVM_WIN_VERSION = DEPS['deps']['llvm']['version']
+LLVM_WIN_URL = DEPS['deps']['llvm']['url']
+LLVM_WIN_SHA256 = DEPS['deps']['llvm']['sha256']
 LLVM_WIN_TOOLS = ('clang-cl', 'lld-link', 'llvm-lib', 'llvm-rc', 'llvm-mt')
 PORTABLE_MARK = os.path.join(ROOT, 'deps', '.portable_compiler')
 
@@ -328,7 +334,7 @@ def download_llvm():
     except ImportError:
         say('  the zstandard package is missing: run SETUP.bat (it installs it into .venv).')
         return False
-    url = LLVM_WIN_URL.format(v=LLVM_WIN_VERSION)
+    url = LLVM_WIN_URL
     say(f'  downloading LLVM {LLVM_WIN_VERSION} (open source, 280 MB): {url}')
     os.makedirs(os.path.join(ROOT, 'deps'), exist_ok=True)
     part = os.path.join(ROOT, 'deps', 'llvm.tar.zst.part')
@@ -420,8 +426,7 @@ def find_xwin():
 
 def download_xwin():
     """The xwin release for this OS from its GitHub page, checked against the release's sha256."""
-    target = 'x86_64-pc-windows-msvc' if os.name == 'nt' else 'x86_64-unknown-linux-musl'
-    url = XWIN_URL.format(v=XWIN_VERSION, t=target)
+    url = DEPS['deps']['xwin']['url' if os.name == 'nt' else 'url_linux']
     say(f'  downloading xwin {XWIN_VERSION} (open source, ~3 MB): {url}')
     try:
         data = urllib.request.urlopen(url, timeout=120).read()

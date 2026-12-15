@@ -41,9 +41,10 @@ echo Git for Windows' bash runs the Android scripts and is not installed: downlo
 echo (PortableGit 2.56.0.4, 60 MB) into deps\portablegit. Nothing is installed.
 if not exist "deps" mkdir "deps"
 set "DS_FETCH=%CD%\setup\fetch.ps1"
+set "DS_DEPS=%CD%\setup\deps.json"
 set "DS_DEST=%CD%\deps\portablegit"
 pushd "%SystemRoot%"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DS_FETCH))) -Url 'https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/PortableGit-2.56.0.4-64-bit.7z.exe' -Sha256 b1f3e52216e2ed6882d1bebfd4d3fdf319bec40d2edbbf9fd26ec4fd3fce7ed1 -Dest $env:DS_DEST -Name 'PortableGit 2.56.0.4' -Sfx; exit $LASTEXITCODE"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DS_FETCH))) -Dep portablegit -DepsFile $env:DS_DEPS -Dest $env:DS_DEST; exit $LASTEXITCODE"
 popd
 exit /b 0
 

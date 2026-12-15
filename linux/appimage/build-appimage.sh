@@ -27,7 +27,7 @@ APPDIR=$WORK/AppDir
 LLVM_VERSION=${LLVM_VERSION:-23.1.3}         # the tested Windows build's clang
 PY_SERIES=python3.12
 APPIMAGETOOL_VERSION=1.9.1
-XWIN_VERSION=$(sed -n "s/^XWIN_VERSION = '\(.*\)'/\1/p" "$REPO/setup/build.py")
+XWIN_VERSION=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["deps"]["xwin"]["version"])' "$REPO/setup/deps.json")   # the pin setup/build.py uses
 SHARE=$APPDIR/usr/share/demons-souls-recomp
 ORIGINS=$WORK/origins.txt   # every system file copied into the AppImage, for collect_sources
 
