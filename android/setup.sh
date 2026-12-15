@@ -2,9 +2,10 @@
 # Demon's Souls on Android -- one-step setup. From a folder that has been through the normal setup (SETUP.bat,
 # the Mac app or mac/install.sh, linux/native/install.sh) to the game on your phone or handheld:
 #
-#   1. the tools: a JDK 17, the Android SDK's command-line tools, NDK, platform and build tools (and CMake +
-#      Ninja when you have none). What is missing is downloaded after you say yes -- about 1.5 GB, into the
-#      Android SDK's folder; nothing is installed system-wide and no password is asked for
+#   1. the tools: a JDK 17, the Android SDK's command-line tools, NDK, platform and build tools (CMake + Ninja
+#      come from the setup's .venv). What is missing is downloaded after you say yes -- about 1.5 GB, into
+#      deps/android in this folder (JDK and command-line tools pinned and checked against their checksums);
+#      nothing is installed system-wide and no password is asked for
 #   2. SDL2 and glslang for arm64                                  (android/build_deps.sh)
 #   3. the game's code as an Android library, from your own disc   (android/build_so.sh: 10 minutes to over
 #      an hour, by the computer)
@@ -14,7 +15,9 @@
 #
 # Safe to run again: finished steps are skipped, an interrupted copy continues. Without a device steps 1-4
 # still run; plug it in and run this again for step 5. Double-click starters: ANDROID.bat (Windows),
-# android/setup.command (macOS).
+# android/setup.command (macOS). At the end setup/cleanup.py --android deletes what only the setup needed
+# (sdkmanager, the SDL2 / glslang sources, Gradle's zip, the APK's build files); the NDK, the JDK, Gradle and
+# the build folder stay, so a rebuild after an update needs no downloads (DS_KEEP_SETUP_TOOLS=1 keeps it all).
 #
 #   android/setup.sh [--yes] [--no-device] [--no-bossrush]
 #
@@ -32,8 +35,20 @@ here=$(cd "$(dirname "$0")" && pwd)
 DES_ROOT=$(cd "$here/.." && pwd)
 . "$here/env.sh"
 
-NDK_V=28.2.13676358
+NDK_V=$DES_NDK_V                # android/env.sh
 CLT_V=13114758                 # Google's command-line tools archive (it then updates itself to "latest")
+# sha1 per host, from Google's own repository2-3.xml (what sdkmanager checks its packages with)
+CLT_SHA1_win=54a582f3bf73e04253602f2d1c80bd5868aac115
+CLT_SHA1_mac=c3e06a1959762e89167d1cbaa988605f6f7c1d24
+CLT_SHA1_linux=5fdcc763663eefb86a5b8879697aa6088b041e70
+# Eclipse Temurin 17, one pinned release (adoptium.net's own sha256 for each download), not "latest"
+JDK_REL=jdk-17.0.21.1+2
+JDK_FILE=17.0.21.1_2
+JDK_SHA_windows_x64=eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87
+JDK_SHA_linux_x64=0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4
+JDK_SHA_linux_aarch64=1d808f4b558e9de63d8ba3ead21ffc8b9de204894eff3c19d52c1480aa17cc58
+JDK_SHA_mac_x64=63a1469b52a8063a9f70e539f815093f3a33ef71e6f901b5f43545dbe4e72858
+JDK_SHA_mac_aarch64=2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109
 CMAKE_PKG_V=3.22.1             # the SDK's CMake package: cmake and ninja in one folder
 PKG=io.github.timboat.desrecomp
 YES=${DES_YES:-}; DEVICE=1; BOSSRUSH=1
@@ -64,6 +79,20 @@ else
 fi
 BAT=; [ "$DES_HOST_OS" = windows ] && BAT=.bat
 base=$(dirname "$ANDROID_HOME")
+# file algorithm hex: the file's checksum is that one
+sum_ok() {
+  "$PY" -c "import hashlib, sys
+h = hashlib.new(sys.argv[2])
+with open(sys.argv[1], 'rb') as f:
+    for b in iter(lambda: f.read(1 << 20), b''):
+        h.update(b)
+sys.exit(h.hexdigest() != sys.argv[3].lower())" "$(winp "$1")" "$2" "$3"
+}
+# What only the setup needed goes (setup/cleanup.py --android): before every normal end of this script
+tidy() {
+  echo
+  "$PY" "$(winp "$DES_ROOT/setup/cleanup.py")" --android || true
+}
 
 # ---- 0. the normal setup has to be done: the lifted code and the game files come from it -----------------
 step "Checking this folder"
@@ -116,6 +145,7 @@ if ! { command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; }; 
   export PATH="$SDK_CMAKE:$PATH"
 fi
 
+[ -n "$DES_OWN_SDK" ] || echo "Android SDK: $ANDROID_HOME (yours, used as it is; nothing in it is cleaned up)"
 if [ -z "$have_java" ] || [ ${#want[@]} -gt 0 ]; then
   echo "Missing, to be downloaded into $base (nothing is installed system-wide):"
   [ -z "$have_java" ] && echo "  - a JDK 17 (Eclipse Temurin, from adoptium.net): about 190 MB"
@@ -127,10 +157,15 @@ fi
 if [ -z "$have_java" ]; then
   case "$(uname -m)" in arm64|aarch64) arch=aarch64 ;; *) arch=x64 ;; esac
   case $DES_HOST_OS in darwin) os=mac ;; windows) os=windows ;; *) os=linux ;; esac
-  url="https://api.adoptium.net/v3/binary/latest/17/ga/$os/$arch/jdk/hotspot/normal/eclipse"
-  echo "downloading the JDK ..."
+  eval "want_sha=\${JDK_SHA_${os}_${arch}:-}"
+  [ -n "$want_sha" ] || fail "no pinned JDK 17 for $os/$arch: set JAVA_HOME to a JDK 17 and run this again"
+  ext=tar.gz; [ "$os" = windows ] && ext=zip
+  url="https://github.com/adoptium/temurin17-binaries/releases/download/${JDK_REL/+/%2B}/OpenJDK17U-jdk_${arch}_${os}_hotspot_$JDK_FILE.$ext"
+  echo "downloading the JDK ($JDK_REL) ..."
   rm -rf "$JDK_DIR" "$JDK_DIR.part"; mkdir -p "$JDK_DIR.part"
   curl -fL --retry 3 -o "$JDK_DIR.part/jdk.pkg" "$url" || fail "the JDK download failed ($url)"
+  sum_ok "$JDK_DIR.part/jdk.pkg" sha256 "$want_sha" ||
+    { rm -rf "$JDK_DIR.part"; fail "the JDK download does not match its checksum ($url)"; }
   if [ "$os" = windows ]; then
     "$PY" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
       "$(winp "$JDK_DIR.part/jdk.pkg")" "$(winp "$JDK_DIR.part")" || fail "the JDK archive could not be unpacked"
@@ -151,6 +186,9 @@ if [ ${#want[@]} -gt 0 ]; then
     tmp=$ANDROID_HOME/cmdline-tools/.part
     rm -rf "$tmp"; mkdir -p "$tmp"
     curl -fL --retry 3 -o "$tmp/clt.zip" "$url" || fail "the command-line tools download failed ($url)"
+    eval "want_sha=\$CLT_SHA1_$os"
+    sum_ok "$tmp/clt.zip" sha1 "$want_sha" ||
+      { rm -rf "$tmp"; fail "the command-line tools download does not match its checksum ($url)"; }
     "$PY" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
       "$(winp "$tmp/clt.zip")" "$(winp "$tmp")" || fail "the command-line tools archive could not be unpacked"
     [ -d "$tmp/cmdline-tools/bin" ] || fail "unexpected layout in the command-line tools archive"
@@ -203,13 +241,14 @@ APK=$here/app/build/outputs/apk/debug/app-debug.apk
 
 # ---- 5. the device ---------------------------------------------------------------------------------------
 later() {
+  tidy
   echo
   echo "The app is built: $APK"
   echo "$1"
   echo "Then run this again: the build steps are skipped and it goes on from here."
   exit 0
 }
-[ -n "$DEVICE" ] || { echo; echo "The app is built: $APK (--no-device: not installed)"; exit 0; }
+[ -n "$DEVICE" ] || { tidy; echo; echo "The app is built: $APK (--no-device: not installed)"; exit 0; }
 step "Your device"
 "$ADB" start-server >/dev/null 2>&1 || true
 devs=$("$ADB" devices | awk 'NR>1 && NF>=2 {print $1 "=" $2}')
@@ -252,6 +291,7 @@ if [ -n "$BOSSRUSH" ]; then
     echo "warning: boss rush's files were not made or copied (see above). The normal game is ready; \"Boss rush\" stays greyed out." >&2
 fi
 
+tidy
 echo
 echo "Done. Open \"Demon's Souls (ps3recomp)\" on the device: choose the frame rate and the game, then PLAY."
 echo "After an update of this folder (git pull + the normal setup), run this again."
