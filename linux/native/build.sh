@@ -5,16 +5,18 @@
 #
 # Steps, in order (default: all of them): deps venv game decrypt toolkit lift build
 #
-#   deps     checks the build tools: clang, lld, cmake, ninja, SDL2, glslang / SPIRV-Tools, the Vulkan
-#            headers (FFmpeg for the movies: only a warning without it)
-#   venv     .venv from Python 3.10+ with setup/requirements.txt and pycryptodome (kept once complete)
+#   deps     checks the build tools: clang, lld, SDL2, glslang / SPIRV-Tools, the Vulkan headers (FFmpeg for
+#            the movies: only a warning without it). CMake and Ninja come with the venv
+#   venv     .venv from Python 3.10+ with setup/requirements.txt and pycryptodome (kept once complete). A
+#            system Python without venv: the portable one in deps/python (get_python.sh), nothing installed
 #   game     your disc image (DES_ISO; DES_KEY for a Redump image) -> game/ (mac/setup_steps.py game).
 #            Skipped once game/ is extracted, so the image is needed only then
 #   decrypt  EBOOT.BIN -> EBOOT.elf without RPCS3 (tools/fetch_keys.py + tools/decrypt_self.py, as on the
 #            Mac), checked against setup/setup.py's EBOOT_ELF_SHA256 (DES_ANY_EBOOT=1: a warning only)
 #   toolkit  deps/ps3recomp at the tested commit with patches/ps3recomp-local.patch
 #   lift     the recompiled PPU and SPU code (port/recompiled, port/spu) and patches/lifted-code.patch
-#   build    cmake (Ninja, clang, Vulkan) + ninja -> port/build_linux/DemonsSoulsRecomp; incremental
+#   build    cmake (Ninja, clang, Vulkan) + ninja -> port/build_linux/DemonsSoulsRecomp; incremental. Then
+#            setup/cleanup.py deletes what only the setup needed (docs/NOTES.md fix 242; DS_KEEP_SETUP_TOOLS=1: not)
 #
 # Each step prints "==> <step>" first (the launcher's progress reads them) and "==> done" at the end.
 # Everything it writes (game/, port/, deps/, .venv/) is game-derived or fetched, and .gitignore'd.
@@ -34,7 +36,8 @@
 #                     host, and an older glibc than a current toolchain builds for) the default is "des-build"
 #                     when that container exists; the game then also runs inside it (linux/native/play.sh)
 #   JOBS              parallel compile jobs (ninja's -j; default: ninja's own)
-#   PY                the Python 3.10+ the venv is made from (default: the newest python3.1x on PATH)
+#   PY                the Python 3.10+ the venv is made from (default: deps/python when there is one, else the
+#                     newest python3.1x on PATH, else a portable one fetched into deps/python)
 set -eo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 DES_ROOT=$(cd "$here/../.." && pwd)
@@ -47,6 +50,8 @@ DES_KEYS=${DES_KEYS:-${XDG_DATA_HOME:-$HOME/.local/share}/demons-souls-recomp/ke
 DES_USRDIR=$DES_ROOT/game/PS3_GAME/USRDIR
 DES_ELF=$DES_USRDIR/EBOOT.elf
 VPY=$DES_VENV/bin/python
+export PIP_NO_CACHE_DIR=1
+[ -z "${PY:-}" ] && [ -x "$DES_ROOT/deps/python/bin/python3" ] && PY=$DES_ROOT/deps/python/bin/python3
 if [ -z "${PY:-}" ]; then
   for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
     command -v "$c" >/dev/null && { PY=$(command -v "$c"); break; }
@@ -83,26 +88,29 @@ for s in $steps; do
       distrobox enter "$BOX" -- env DES_DISTROBOX= bash "$here/build.sh" deps | grep --line-buffered -v '^==> ' || exit 1
     else
       missing=
-      for t in clang clang++ ld.lld cmake ninja glslangValidator; do command -v "$t" >/dev/null || missing="$missing $t"; done
+      for t in clang clang++ ld.lld glslangValidator; do command -v "$t" >/dev/null || missing="$missing $t"; done
       for h in vulkan/vulkan.h SDL2/SDL.h glslang/Public/ShaderLang.h spirv-tools/libspirv.h; do
         found=
         for inc in /usr/include /usr/local/include; do [ -f "$inc/$h" ] && found=1; done
         [ -n "$found" ] || missing="$missing <$h>"
       done
-      [ -n "$PY" ] || missing="$missing python3"
       if [ -n "$missing" ]; then
-        fail "missing:$missing. Arch: sudo pacman -S clang lld cmake ninja sdl2 glslang spirv-tools vulkan-headers ffmpeg python git
-  Debian / Ubuntu: sudo apt install clang lld cmake ninja-build libsdl2-dev glslang-dev glslang-tools spirv-tools libvulkan-dev libavcodec-dev python3-venv git
-  Fedora: sudo dnf install clang lld cmake ninja-build SDL2-devel glslang-devel spirv-tools-devel vulkan-loader-devel ffmpeg-free-devel python3 git
-  On SteamOS: make the build container once (docs/LINUX_NATIVE.md) and run this again."
+        fail "missing:$missing. Arch: sudo pacman -S clang lld sdl2 glslang spirv-tools vulkan-headers ffmpeg git
+  Debian / Ubuntu: sudo apt install clang lld libsdl2-dev glslang-dev glslang-tools spirv-tools libvulkan-dev libavcodec-dev git
+  Fedora: sudo dnf install clang lld SDL2-devel glslang-devel spirv-tools-devel vulkan-loader-devel ffmpeg-free-devel git
+  (CMake, Ninja and Python come portable into this folder.) On SteamOS: make the build container once
+  (docs/LINUX_NATIVE.md) and run this again."
       fi
       [ -e /usr/include/libavcodec/avcodec.h ] || ls /usr/include/*/libavcodec/avcodec.h >/dev/null 2>&1 ||
         echo "  no FFmpeg headers (libavcodec): the game runs, but its movies are skipped"
-      echo "  $(clang --version | head -n 1), cmake $(cmake --version | head -n 1 | cut -d' ' -f3), ninja $(ninja --version), $($PY --version 2>&1)"
+      echo "  $(clang --version | head -n 1)${PY:+, $($PY --version 2>&1)} (CMake and Ninja: the venv step)"
     fi ;;
   venv)
     say "venv (the Python environment)"
-    [ -n "$PY" ] || fail "no Python 3.10 or newer (python3)"
+    # no Python 3.10+, or one without venv (Debian's python3-venv): the portable one, nothing installed
+    if [ -z "$PY" ] || ! "$PY" -c 'import sys, venv, ensurepip; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; then
+      PY=$("$here/get_python.sh" "$DES_ROOT") || fail "no Python 3.10 or newer with venv, and the portable one could not be downloaded"
+    fi
     req=$(sha256sum setup/requirements.txt | cut -c1-16)
     if [ "$(cat "$DES_VENV/.des-ready" 2>/dev/null)" != "$req" ] ||
        ! "$VPY" -c 'import sys, Crypto, cryptography; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; then
@@ -110,9 +118,9 @@ for s in $steps; do
       if ! "$VPY" -c 'import sys; assert sys.version_info >= (3, 10)' >/dev/null 2>&1 ||
          ! "$VPY" -m pip --version >/dev/null 2>&1; then
         rm -rf "$DES_VENV"
-        "$PY" -m venv "$DES_VENV" || fail "could not make the Python environment in $DES_VENV (Debian / Ubuntu: sudo apt install python3-venv)"
+        "$PY" -m venv "$DES_VENV" || fail "could not make the Python environment in $DES_VENV"
       fi
-      "$VPY" -m pip install --quiet --disable-pip-version-check -r setup/requirements.txt pycryptodome ||
+      "$VPY" -m pip install --quiet --no-cache-dir --disable-pip-version-check -r setup/requirements.txt pycryptodome ||
         fail "could not install the Python packages (pip). Check the internet connection and run this again."
       echo "$req" >"$DES_VENV/.des-ready"
     fi
@@ -154,6 +162,9 @@ for s in $steps; do
       echo "$BOX" >"$DES_BUILD/.distrobox"
     else
       command -v clang >/dev/null || fail "clang is missing: run the deps step for what to install"
+      # CMake and Ninja: the venv's (setup/requirements.txt), after anything on PATH
+      case ":$PATH:" in *":$DES_VENV/bin:"*) ;; *) PATH="$PATH:$DES_VENV/bin" ;; esac
+      command -v cmake >/dev/null && command -v ninja >/dev/null || fail "cmake / ninja missing: run the venv step"
       flags=
       lflags="-fuse-ld=lld"
       if [ "${DES_LTO:-0}" = 1 ]; then
@@ -202,6 +213,8 @@ for s in $steps; do
     if [ -z "${DES_NESTED:-}" ] && [ -x "$VPY" ]; then
       "$VPY" "$DES_ROOT/tools/kbm_icons.py" "$DES_USRDIR" "$DES_ROOT/textures/kbm" --if-stale ||
         echo "  keyboard / mouse button icons not made; the game shows the PS3 buttons"
+      # what only the setup needed goes; the compiler, the venv, deps/ps3recomp and port/ stay for updates
+      "$VPY" "$DES_ROOT/setup/cleanup.py" || true
     fi ;;
   esac
 done

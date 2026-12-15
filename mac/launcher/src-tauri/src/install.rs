@@ -22,10 +22,9 @@ pub const NEED_GB: u64 = 14;
 
 /// Homebrew formulas the build needs (git and the compiler come with Apple's Command Line Tools),
 /// and what shows each one is installed. FFmpeg is for the movies (loaded at run time); without it
-/// the game runs and skips them, so it is optional.
+/// the game runs and skips them, so it is optional. CMake and Ninja are not among them: they come
+/// with the setup's own .venv (setup/requirements.txt; docs/NOTES.md fix 242).
 pub const BREW_NEEDS: &[(&str, &[&str])] = &[
-    ("cmake", &["bin/cmake"]),
-    ("ninja", &["bin/ninja"]),
     ("sdl2", &["lib/libSDL2.dylib", "opt/sdl2", "opt/sdl2-compat"]),
     ("glslang", &["bin/glslangValidator", "opt/glslang"]),
     ("spirv-cross", &["bin/spirv-cross", "opt/spirv-cross"]),
@@ -241,12 +240,12 @@ mod tests {
     #[test]
     fn brew_formulas() {
         let d = tmp("brew");
-        assert_eq!(brew_missing(&d), vec!["cmake", "ninja", "sdl2", "glslang", "spirv-cross", "ffmpeg", "python@3.12"]);
+        assert_eq!(brew_missing(&d), vec!["sdl2", "glslang", "spirv-cross", "ffmpeg", "python@3.12"]);
         fs::create_dir_all(d.join("bin")).unwrap();
         fs::write(d.join("bin/cmake"), "").unwrap();
         fs::write(d.join("bin/python3.14"), "").unwrap();
         fs::create_dir_all(d.join("opt/sdl2-compat")).unwrap();
-        assert_eq!(brew_missing(&d), vec!["ninja", "glslang", "spirv-cross", "ffmpeg"]);
+        assert_eq!(brew_missing(&d), vec!["glslang", "spirv-cross", "ffmpeg"]);
         fs::remove_dir_all(&d).unwrap();
     }
 }

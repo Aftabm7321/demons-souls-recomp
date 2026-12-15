@@ -5,9 +5,10 @@
 #
 # Steps, in order (default: all of them): deps venv game decrypt toolkit lift build
 #
-#   deps     checks the build tools: Xcode's command-line tools, and Homebrew's cmake, ninja, sdl2,
+#   deps     checks the build tools: Xcode's command-line tools (the compiler), and Homebrew's sdl2,
 #            glslang and spirv-cross (ffmpeg for the movies: only a warning without it)
-#   venv     .venv from Python 3.10+ with setup/requirements.txt and pycryptodome (kept once complete)
+#   venv     .venv from Python 3.10+ with setup/requirements.txt and pycryptodome (kept once complete);
+#            CMake and Ninja come from it (pip, no cache), not from Homebrew
 #   game     your disc image (DES_ISO; DES_KEY for a Redump image) -> game/: tools/iso_extract.py
 #            --all, tools/udf_rename.py, game/.extracted. Skipped once game/ is extracted, so the
 #            image is needed only then
@@ -45,7 +46,7 @@ for s in $steps; do
         say "deps (the build tools)"
         xcode-select -p >/dev/null 2>&1 || fail "Apple's command-line tools are missing: run xcode-select --install"
         missing=()
-        for t in cmake ninja glslangValidator spirv-cross; do
+        for t in glslangValidator spirv-cross; do
             command -v $t >/dev/null || missing+=($t)
         done
         [ -e "$DES_BREW/lib/libSDL2.dylib" ] || [ -n "$(brew --prefix sdl2 2>/dev/null)" ] || missing+=(sdl2)
@@ -56,7 +57,7 @@ for s in $steps; do
         fi
         ls "$DES_BREW"/lib/libavcodec.[0-9]*.dylib >/dev/null 2>&1 ||
             print -r -- "  no FFmpeg (brew install ffmpeg): the game runs, but its movies are skipped"
-        print -r -- "  cmake $(cmake --version | head -n 1 | cut -d' ' -f3), ninja $(ninja --version), $($PY --version 2>&1)" ;;
+        print -r -- "  $($PY --version 2>&1) (CMake and Ninja: the venv step)" ;;
     venv)
         say "venv (the Python environment)"
         req=$(cat setup/requirements.txt | shasum -a 256 | cut -c1-16)
@@ -67,7 +68,7 @@ for s in $steps; do
                 rm -rf "$DES_VENV"
                 "$PY" -m venv "$DES_VENV" || fail "could not make the Python environment in $DES_VENV"
             fi
-            "$VPY" -m pip install --quiet --disable-pip-version-check -r setup/requirements.txt pycryptodome ||
+            "$VPY" -m pip install --quiet --no-cache-dir --disable-pip-version-check -r setup/requirements.txt pycryptodome ||
                 fail "could not install the Python packages (pip). Check the internet connection and run this again."
             print -r -- "$req" >"$DES_VENV/.des-ready"
         fi
@@ -107,6 +108,8 @@ for s in $steps; do
         "$VPY" -u "$here/setup_steps.py" sync ||
             fail "the generated sources need updating: run mac/rebuild.sh toolkit lift build"
         mkdir -p "$DES_ROOT/hdd0" "$DES_ROOT/hdd1" "$DES_ROOT/no_flash" "$DES_ROOT/logs"
+        # CMake and Ninja: the venv's (setup/requirements.txt), after anything on PATH
+        path+=("$DES_VENV/bin")
         # DS_AVX2=OFF: on arm64 the SPU and VMX helpers take their exact scalar paths
         cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast -DDS_BOOT_HARNESS=ON -DDS_AVX2=OFF \
               -DPS3RECOMP_FFMPEG_RUNTIME=ON \
@@ -124,7 +127,10 @@ for s in $steps; do
         # The launcher window (DemonsSoulsLauncher.app next to mac/). Never stops the build: mac/play.sh
         # plays without it.
         zsh "$here/launcher_native/build.sh" ||
-            print -r -- "  DemonsSoulsLauncher.app not built; mac/play.sh starts the game" ;;
+            print -r -- "  DemonsSoulsLauncher.app not built; mac/play.sh starts the game"
+        # What only the setup needed (the key file, unfinished downloads, the lift's staging copy) goes; the
+        # compiler, the venv, deps/ps3recomp and port/ stay for the next update (docs/NOTES.md fix 242)
+        "$VPY" "$DES_ROOT/setup/cleanup.py" || true ;;
     esac
 done
 say "done"

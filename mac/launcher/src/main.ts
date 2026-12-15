@@ -1377,7 +1377,7 @@ async function installGame() {
     rebuildRunning = true;
   } catch (e) {
     const err = String(e);
-    msg.textContent = err === "clt" ? t("inst.clt") : err === "brew" ? t("inst.brewNeeded", { cmd: `brew install ${installFacts?.brewMissing.join(" ") || "cmake ninja sdl2 glslang spirv-cross ffmpeg"}` }) : err.startsWith("disk:") ? t("inst.diskLow", { free: err.slice(5), gb: installFacts?.needGb ?? 14 }) : err;
+    msg.textContent = err === "clt" ? t("inst.clt") : err === "brew" ? t("inst.brewNeeded", { cmd: `brew install ${installFacts?.brewMissing.join(" ") || "sdl2 glslang spirv-cross ffmpeg"}` }) : err.startsWith("disk:") ? t("inst.diskLow", { free: err.slice(5), gb: installFacts?.needGb ?? 14 }) : err;
   } finally {
     installBusy = false;
     renderProgress();
