@@ -9,6 +9,9 @@
 //   files/game/PS3_GAME/USRDIR/EBOOT.elf   the game, from your own disc (linux/native/build.sh game decrypt)
 //   files/hdd0 hdd1 gamedata no_flash      the console's drives and the saves (made here when missing)
 //   files/logs/last_run_out.txt, last_run_err.txt   stdout / stderr of the run (the previous run: *_prev.txt)
+//   files/launcher.ini                     the first screen's choices (LauncherActivity), KEY=VALUE lines
+//   files/game_bossrush, files/bossrush    boss rush's changed files and its timer font and saves
+//                                          (android/push_bossrush.sh; DES_BOSS_RUSH=1)
 //   files/des.ini                          optional KEY=VALUE lines that override the settings below
 //                                          (lines starting with # are comments; KEY= with nothing unsets)
 //
@@ -20,9 +23,11 @@
 #include <SDL.h>
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <ftw.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +38,7 @@
 #include <string>
 
 int ds_boot_main(int argc, char** argv);
+extern "C" unsigned ppu_boot_frames_presented(void);   // boot_main.cpp: frames shown at a guest flip
 extern "C" void ps3_pad_touch_set(uint32_t buttons, uint32_t sticks);   // cellPad.c: port 0's touch source
 
 // The on-screen controls (TouchControls.java) hand their state over here on every change: the PS3 button
@@ -127,6 +133,135 @@ void* rss_thread(void*) {
     return nullptr;
 }
 
+#ifdef DES_PGO_GEN
+// An instrumented build (android/build_so.sh DES_PGO_GEN=1): the app is never ended the clean way, so the
+// profile is written to files/pgo/des.profraw every 20 s (the whole profile so far each time).
+extern "C" { void __llvm_profile_set_filename(const char*); int __llvm_profile_write_file(void); }
+void* pgo_thread(void*) {
+    for (unsigned n = 1;; n++) {
+        sleep(20);
+        const int r = __llvm_profile_write_file();
+        if (r || n <= 2 || n % 15 == 0) fprintf(stderr, "[android] pgo: profile written (%u)%s\n", n, r ? " -- FAILED" : "");
+    }
+    return nullptr;
+}
+#endif
+
+// DES_PIN (des.ini; unset = nothing is pinned): "name=mask;name=mask;..." -- every 2 s, each thread whose
+// name contains <name> is kept on the cores of the hex <mask> (bit n = core n). MAIN stands for the game's
+// main thread (the first "Thread-3": the boot harness's guest thread has only its Java-given name).
+// For finding a placement on a phone: the game's main, character and graphics threads hand a frame to
+// one another and each is busy about half the time, which the scheduler spreads over the mid cores at
+// a middling clock. Example for a Pixel 10 Pro XL (core 7 the prime core, 5-6 mid):
+//   DES_PIN=MAIN=80;ChrInsManTh=80;ChrProxyThr=80;HighGraphic=40;Thread-2=20
+void pin_threads(const char* spec) {
+    DIR* d = opendir("/proc/self/task");
+    if (!d) return;
+    bool main_seen = false;
+    static int said = 0;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        const int tid = atoi(e->d_name);
+        char path[64], comm[32] = "";
+        snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        FILE* f = fopen(path, "r");
+        if (!f) continue;
+        if (!fgets(comm, sizeof comm, f)) comm[0] = 0;
+        fclose(f);
+        comm[strcspn(comm, "\n")] = 0;
+        const bool is_main = !main_seen && !strcmp(comm, "Thread-3");
+        if (is_main) main_seen = true;
+        for (const char* q = spec; q && *q;) {
+            const char* eq = strchr(q, '=');
+            if (!eq) break;
+            const std::string name(q, eq - q);
+            const unsigned long mask = strtoul(eq + 1, nullptr, 16);
+            const bool hit = name == "MAIN" ? is_main : (strstr(comm, name.c_str()) != nullptr && !(is_main && name == "Thread-3"));
+            if (hit && mask) {
+                cpu_set_t set;
+                CPU_ZERO(&set);
+                for (int c = 0; c < 32; c++) if (mask & (1ul << c)) CPU_SET(c, &set);
+                const int rc = sched_setaffinity(tid, sizeof set, &set);
+                if (said < 24) { said++; fprintf(stderr, "[android] pin %s (tid %d) -> cores %lx%s\n", comm, tid, mask, rc ? " FAILED" : ""); }
+                break;
+            }
+            q = strchr(eq, ';');
+            if (q) q++;
+        }
+    }
+    closedir(d);
+}
+
+void* pin_thread(void*) {
+    const char* spec = getenv("DES_PIN");
+    if (!spec || !*spec) return nullptr;
+    for (;;) { pin_threads(spec); sleep(2); }
+    return nullptr;
+}
+
+// Performance hints (ADPF, android/performance_hint.h, API 33; looked up at run time because the APK's
+// minimum is 29). The game's work is spread over a dozen threads that are each busy about half of a
+// frame, and for that load the phone's governor keeps the cores well below their top frequency (Pixel 10
+// Pro XL: 1.2-2.6 GHz seen on cores that reach 3.05 and 3.78) while frames come late. A hint session
+// over all of the process's threads says how long a frame took against how long it may take, and the
+// system raises or lowers the clocks from that -- both ways, so a frame rate that is held costs no more
+// than it needs. Every 100 ms: the mean frame time since the last report; every 5 s the thread list is
+// read again (the game makes threads as it goes) and the session made anew when it changed.
+// DES_PERF_HINT=0 (des.ini) turns it off; the target is one frame of DES_FPS.
+void* hint_thread(void*) {
+    const char* off = getenv("DES_PERF_HINT");
+    if (off && *off == '0') return nullptr;
+    void* lib = dlopen("libandroid.so", RTLD_NOW);
+    if (!lib) return nullptr;
+    typedef void* (*get_manager_t)();
+    typedef void* (*create_t)(void*, const int32_t*, size_t, int64_t);
+    typedef int (*report_t)(void*, int64_t);
+    typedef void (*close_t)(void*);
+    const auto get_manager = (get_manager_t)dlsym(lib, "APerformanceHint_getManager");
+    const auto create = (create_t)dlsym(lib, "APerformanceHint_createSession");
+    const auto report = (report_t)dlsym(lib, "APerformanceHint_reportActualWorkDuration");
+    const auto close_session = (close_t)dlsym(lib, "APerformanceHint_closeSession");
+    void* mgr = (get_manager && create && report && close_session) ? get_manager() : nullptr;
+    if (!mgr) { fprintf(stderr, "[android] performance hints: not on this system\n"); return nullptr; }
+    const char* fps = getenv("DES_FPS");
+    int hz = fps ? atoi(fps) : 30;
+    if (fps && !strcmp(fps, "unlimited")) hz = 120;
+    if (hz < 20 || hz > 240) hz = 30;
+    const int64_t target_ns = 1000000000ll / hz;
+    void* session = nullptr;
+    size_t n_threads = 0;
+    unsigned frames0 = ppu_boot_frames_presented(), ticks = 0;
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        if (ticks++ % 50 == 0) {
+            int32_t tids[512];
+            size_t n = 0;
+            if (DIR* d = opendir("/proc/self/task")) {
+                while (dirent* e = readdir(d))
+                    if (e->d_name[0] != '.' && n < 512) tids[n++] = atoi(e->d_name);
+                closedir(d);
+            }
+            if (n && n != n_threads) {
+                if (session) close_session(session);
+                session = create(mgr, tids, n, target_ns);
+                fprintf(stderr, "[android] performance hints: %s, %zu threads, target %.1f ms\n",
+                        session ? "session" : "no session", n, target_ns / 1e6);
+                n_threads = session ? n : 0;
+            }
+        }
+        usleep(100000);
+        const unsigned frames = ppu_boot_frames_presented();
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        const int64_t dt = (t.tv_sec - t0.tv_sec) * 1000000000ll + (t.tv_nsec - t0.tv_nsec);
+        if (session && frames != frames0 && dt > 0) report(session, dt / (int64_t)(frames - frames0));
+        frames0 = frames;
+        t0 = t;
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
@@ -153,7 +288,16 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     chmod((logs + "/last_run_err.txt").c_str(), 0666);
     LOGI("files: %s; game log: %s/last_run_err.txt", F.c_str(), logs.c_str());
 
+    // The launcher screen's choices (LauncherActivity writes launcher.ini), then des.ini, which wins: a
+    // hand-made or test des.ini still decides everything it names.
+    apply_ini(F + "/launcher.ini");
     apply_ini(F + "/des.ini");
+#ifdef DES_PGO_GEN
+    mkdirs((F + "/pgo").c_str());
+    __llvm_profile_set_filename((F + "/pgo/des.profraw").c_str());
+    fprintf(stderr, "[android] pgo: an instrumented build, recording to %s/pgo/des.profraw (slow: not for playing)\n", F.c_str());
+    { pthread_t t; if (pthread_create(&t, nullptr, pgo_thread, nullptr) == 0) pthread_detach(t); }
+#endif
 
     const std::string eboot = F + "/game/PS3_GAME/USRDIR/EBOOT.elf";
     if (!exists(eboot)) {
@@ -167,6 +311,25 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     def("PS3_HDD0_ROOT", (F + "/hdd0").c_str());
     def("PS3_HDD1_ROOT", (F + "/hdd1").c_str());
     def("PS3_DEV_FLASH", (F + "/no_flash").c_str());
+    // DES_BOSS_RUSH=1 (the launcher's "Boss rush"): the 30 files boss rush changes are served from
+    // files/game_bossrush over files/game (PS3_GAME_OVERLAY, sys_fs.c; android/push_game.sh bossrush puts them
+    // there), its own saves in files/bossrush/gamedata -- the normal saves are never used -- and the run
+    // timer's files in files/bossrush, as play.sh does with game_bossrush/ and bossrush/.
+    if (const char* br = getenv("DES_BOSS_RUSH"); br && *br == '1') {
+        if (exists(F + "/game_bossrush/PS3_GAME/USRDIR/PARAM/GAMEPARAM/gameparamna.parambnd.dcx") &&
+            exists(F + "/bossrush/timer_font.bin")) {
+            def("PS3_GAME_OVERLAY", (F + "/game_bossrush").c_str());
+            def("PS3_GAME_OVERLAY_FROM", (F + "/game").c_str());
+            def("DES_BOSS_RUSH_DIR", (F + "/bossrush").c_str());
+            def("PS3_GAMEDATA_ROOT", (F + "/bossrush/gamedata").c_str());
+            setenv("PS3_TITLE", "Demon's Souls (ps3recomp) - Boss rush", 1);
+            fprintf(stderr, "[android] boss rush: files from %s/game_bossrush, saves in %s\n", F.c_str(), getenv("PS3_GAMEDATA_ROOT"));
+        } else {
+            fprintf(stderr, "[android] boss rush asked for, but files/game_bossrush or files/bossrush/timer_font.bin "
+                            "is not there (android/push_game.sh bossrush): the normal game starts\n");
+            unsetenv("DES_BOSS_RUSH");
+        }
+    }
     def("PS3_GAMEDATA_ROOT", (F + "/gamedata").c_str());
     // The HDD1 cache goes before every run, as in play.sh (a killed run leaves truncated files there).
     for (const char* k : {"PS3_HDD0_ROOT", "PS3_HDD1_ROOT", "PS3_DEV_FLASH", "PS3_GAMEDATA_ROOT"}) {
@@ -241,6 +404,8 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     fprintf(stderr, "[android] files %s, DES_FPS=%s\n", F.c_str(), getenv("DES_FPS") ? getenv("DES_FPS") : "30");
     pthread_t th;
     if (pthread_create(&th, nullptr, rss_thread, nullptr) == 0) pthread_detach(th);
+    if (pthread_create(&th, nullptr, hint_thread, nullptr) == 0) pthread_detach(th);
+    if (pthread_create(&th, nullptr, pin_thread, nullptr) == 0) pthread_detach(th);
 
     char arg0[] = "DemonsSoulsRecomp";
     std::string a1 = eboot;

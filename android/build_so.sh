@@ -11,6 +11,11 @@
 #   ANDROID_HOME, ANDROID_NDK, DES_ANDROID_PREFIX   the SDK, the NDK, the SDL2 + glslang prefix: android/env.sh
 #   DES_BUILD     the build folder (default port/build_android)
 #   JOBS          parallel compile jobs (ninja's -j)
+#   DES_PPU_O2_UNITS  the ppu_recomp_NNN.cpp units built at -O2, e.g. "013;014;023" (default: project/CMakeLists.txt's)
+#   DES_PGO=<file>    an llvm-profdata profile to optimize with (-fprofile-use), as linux/native/build.sh.
+#                     Default: port/pgo/android.profdata when it exists (DES_PGO=0: none)
+#   DES_PGO_GEN=1     an instrumented build that records a profile on the device (docs/ANDROID.md); use it
+#                     with its own DES_BUILD. Not for playing: it is slower
 set -eo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 DES_ROOT=$(cd "$here/.." && pwd)
@@ -24,11 +29,22 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 # No -march, no AVX2, no LTO. -ffp-contract=off: arm64 would fuse a multiply and an add the game does
 # separately (the lifted PPU code has it already; this covers the SPU code and the runtime too).
 flags="-ffp-contract=off"
+lflags=
+[ -z "${DES_PGO:-}" ] && [ -f "$DES_ROOT/port/pgo/android.profdata" ] && DES_PGO=$DES_ROOT/port/pgo/android.profdata
+[ "${DES_PGO:-}" = 0 ] && DES_PGO=
+if [ -n "${DES_PGO_GEN:-}" ]; then
+  flags="$flags -fprofile-instr-generate -DDES_PGO_GEN=1"; lflags="-fprofile-instr-generate"
+elif [ -n "${DES_PGO:-}" ]; then
+  [ -f "$DES_PGO" ] || fail "DES_PGO=$DES_PGO: no such profile"
+  flags="$flags -fprofile-use=$DES_PGO -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"
+fi
+o2=; [ -n "${DES_PPU_O2_UNITS:-}" ] && o2="-DDS_PPU_O2_UNITS=$DES_PPU_O2_UNITS"
 cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
       -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
       -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=29 \
       -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_FIND_ROOT_PATH="$PREFIX" \
       -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" \
+      -DCMAKE_SHARED_LINKER_FLAGS="$lflags" ${o2:+"$o2"} \
       -DDS_AVX2=OFF -DDS_BOOT_HARNESS=ON -DPS3RECOMP_BUILD_TESTS=OFF \
       -DPS3RECOMP_FFMPEG_RUNTIME=OFF -DPS3RECOMP_RSX_VULKAN=ON \
       -DPS3RECOMP_DIR="$DES_ROOT/deps/ps3recomp" -DRECOMP_DIR="$DES_ROOT/port/recompiled" \

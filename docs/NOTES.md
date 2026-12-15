@@ -4765,6 +4765,64 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       are exact; at 200 / 300 nits the same picture, brighter. NOT yet seen on a real HDR screen (the #69 reporter has
       one). Not on native Linux (Vulkan) or macOS (Metal EDR would be its own path).
 
+229. **Android: a first screen with the frame rate (30 / 40 / 60), boss rush and a few picture choices; NEON for the
+    lifted AltiVec float ops; a compiler profile (2026-12-10/11, MacBook + AYN Thor; the user: "ideally it should be
+    a smooth 60 fps on the thor", "it should effectively just be like a launcher before you actually launch the
+    game", "add the 40 fps option to the launcher", "dont forget i want boss rush too").** Shared files, not
+    Android-only: runtime/ppu/ppu_vmx.h and ppu_hle.cpp (every arm64 build, the Mac game included),
+    runtime/syscalls/sys_fs.c and libs/video/rsx_vulkan_backend.c (Linux too), android/build_so.sh.
+    - *60 fps, measured first.* Walking 1-1 at DES_FPS=60 the Thor made 34-44 fps at 3.5-4.2 cores. Not the GPU
+      (present 3% of the RSX thread) and not one thread: off-CPU profile (simpleperf --trace-offcpu) = RSX thread
+      waiting 67% (54% for FIFO work), main 71% (51% on the character manager), ChrInsManTh 72%, HighGraphic 59%;
+      schedstat 40-85 us run-queue wait per wake; cores near top clock. The frame is a chain of game threads taking
+      turns, so only less work per thread helps. No effect: descriptor sets reused per ring slot instead of
+      vkResetDescriptorPool + allocate (VK_EB_SET_REUSE, default on, kept: 0 = old), ADPF hint session
+      (DES_PERF_HINT=0 off), DES_PIN, SPU_DISPQ_WAIT=0 (worse: 33-35), dispatcher / usleep spins, 21 more units at
+      -O2 (DES_PPU_O2_UNITS).
+    - *NEON.* vmx_vmaddfp was 5-7% of the three busiest threads' samples: on arm64 the four ops with an x86 FMA
+      fast path (vmaddfp, vnmsubfp, vaddfp, vsubfp) fell to four scalar fmaf calls. ppu_vmx.h has an aarch64 block
+      now (vfmaq_f32, the same NaN / denormal / non-Java checks, slow path unchanged; PPU_VMX_FAST=0 = scalar).
+      Test on the Mac: 20 M random vectors (NaNs, denormals, infinities mixed in) x 4 ops x NJ on / off x in-place
+      against the scalar code: 0 mismatches. Thor at 60: 41.6 / 42.2 -> 45.6 / 44.4 fps mean.
+    - *Profile.* DES_PGO_GEN=1 android/build_so.sh = instrumented build; android_main writes
+      files/pgo/des.profraw every 20 s; llvm-profdata merge -> port/pgo/android.profdata (gitignored: made from
+      the game's code), which build_so.sh uses when it is there (DES_PGO=0 / =<file>). Thor at 60: 49.4 / 48.9;
+      at 30: 29.9 fps on 2.91 cores, 10 frames >= 40 ms in 60 s; **DES_FPS=40: 40.0 locked** (one 5 s window at
+      36.2), 3.36 cores, game time 1.000; 48: 44-48. So 60 still does not hold in 1-1 and 40 does.
+    - *First screen.* LauncherActivity (hand-drawn like TouchControls; D-pad / A / Start and touch) is the app's
+      LAUNCHER activity; it writes files/launcher.ini and starts DeSActivity. android_main applies launcher.ini,
+      then des.ini (which wins; the screen names the rows a des.ini overrides). Rows: Game, Frame rate, Anti-aliasing
+      (PS3_AA), Sharpen, Texture filtering (PS3_ANISO), Screen (DES_DISPLAY_HZ). SDL's native side cannot start
+      twice in a process, so DeSActivity sets a static flag and the screen hands straight over when it is set.
+      Checked on the Thor: 40 + FXAA chosen with the D-pad -> log "DES_FPS=40", "present: AA FXAA", 40.0 fps at
+      the title.
+    - *Boss rush without a second copy of the game.* make_boss_rush.py changes 30 files (8.9 MB) of 8 GB.
+      PS3_GAME_OVERLAY=<dir> + PS3_GAME_OVERLAY_FROM=<game dir> (sys_fs.c, at the end of
+      ps3_vfs_ps3game_fallback, which all the path translators call): a host path under the game dir is served from
+      the overlay dir when that file exists there; unset = one getenv and nothing else. android/push_bossrush.sh
+      makes game_bossrush/ on the computer, copies the differing files to files/game_bossrush and timer_font.bin to
+      files/bossrush. DES_BOSS_RUSH=1 (the screen's "Boss rush") sets the overlay, DES_BOSS_RUSH_DIR and
+      PS3_GAMEDATA_ROOT=files/bossrush/gamedata with def(), so the normal saves are never used; without the files
+      the normal game starts with a log line and the screen greys the choice out. Checked on the Thor: chosen on
+      the screen -> title, saves made in files/bossrush/gamedata; and a save copy loaded in a sandbox folder with
+      DES_BOSS_RUSH=1 DES_FPS=40, warped to 1-1: "[bossrush] in game: timer shown", the 0:00.0 timer and the 7000
+      souls on screen, the log's overlay lines for item / menu msgbnd, gameparamna and script/m01.luabnd, 40.0 fps
+      in the last eight 5 s windows (39.6 mean of twelve), 17 frames >= 40 ms in 60 s. The normal saves' md5 sums
+      are the same before and after. A whole boss rush run was not played.
+    - *One step for players (the user: "make a one click build script just like how we have for the regular
+      setup script").* The APK cannot be handed out: libmain.so is the game's code. android/setup.sh = tools
+      (asks, then downloads a Temurin JDK 17, Google's command-line tools and the SDK packages incl. cmake;3.22.1
+      for cmake + ninja when none is on the PATH), build_deps, build_so (JOBS from memory), build_apk, and with a
+      device install + push_game + push_bossrush; ANDROID.bat (finds Git for Windows' bash, not WSL's) and
+      android/setup.command start it by double-click. env.sh's des_newest() ended every script silently under
+      "set -eo pipefail" when the SDK had no ndk/ folder yet (ls failed in the pipe): fixed. Checked on the Mac
+      with the tools present (all steps, "No device found" exit) and with an empty SDK folder, no Java and a bare
+      PATH (NDK reused): JDK, command-line tools and packages downloaded, SDL2 + glslang built with the SDK's
+      cmake 3.22.1 + ninja, 192 of 328 game steps compiled before it was stopped, the APK built with that JDK and
+      SDK alone. Not run: the NDK download, ANDROID.bat on Windows.
+    - Not done: a resolution choice ("480p" was asked about): the Vulkan backend has no internal scale. Not
+      re-checked: the Pixel, the Mac game and native Linux with the shared changes; the draw on battery.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

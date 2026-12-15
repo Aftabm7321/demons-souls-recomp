@@ -161,10 +161,13 @@ Controls and what is still missing: [docs/MACOS.md](docs/MACOS.md).
 
 ### Android (experimental)
 
-An arm64 APK you build yourself from your disc, on a Linux PC or a Mac. It plays at a steady 30 fps on a Pixel 10
-Pro XL with a controller or touch controls; 40 fps holds there too (`DES_FPS=40` in the phone's `des.ini`), and 60
-runs at 60 in lighter areas and the mid-40s in heavy ones. The AYN Thor is untested (on hold for now). **Never share the APK:** it
-contains the game's code. Guide: [docs/ANDROID.md](docs/ANDROID.md).
+An arm64 APK you build yourself from your disc, in one step after the normal setup: `ANDROID.bat` on Windows,
+`android/setup.command` on a Mac, `android/setup.sh` on Linux, with the phone or handheld connected by USB. It gets
+the Android tools it needs (it asks first), builds the app, installs it and copies your game files over. The app
+opens on a screen with the frame rate (30 / 40 / 60), boss rush and a few picture choices. It plays at a steady
+30 fps on a Pixel 10 Pro XL and an AYN Thor with a controller or touch controls; 40 fps holds on both, and 60 runs
+at 60 in lighter areas and the mid-40s in heavy ones. **Never share the APK:** it contains the game's code.
+Guide: [docs/ANDROID.md](docs/ANDROID.md).
 
 ## Play
 

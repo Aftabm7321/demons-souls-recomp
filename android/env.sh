@@ -1,4 +1,4 @@
-# Shared settings for android/build_deps.sh, build_so.sh, build_apk.sh and push_game.sh. Sourced, not run
+# Shared settings for android/setup.sh, build_deps.sh, build_so.sh, build_apk.sh, push_game.sh and push_bossrush.sh. Sourced, not run
 # (bash 3.2 or newer: macOS's /bin/bash is 3.2). The APK is built on Linux, macOS or Windows (Git Bash /
 # MSYS2); only where the Android SDK lives and the name of the NDK's host tools differ.
 #
@@ -17,7 +17,8 @@ case "$(uname -s)" in
 esac
 export ANDROID_HOME=${ANDROID_HOME:-$_sdk}
 # The newest NDK by version number. Not "sort -V": macOS before 13 has no -V.
-des_newest() { ls "$1" 2>/dev/null | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1; }   # names like 28.2.13676358
+# A folder that is not there yet gives nothing, not an error: the callers run under "set -eo pipefail".
+des_newest() { { ls "$1" 2>/dev/null || true; } | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1; }   # names like 28.2.13676358
 NDK=${ANDROID_NDK:-$ANDROID_HOME/ndk/$(des_newest "$ANDROID_HOME/ndk")}
 _base=$(dirname "$ANDROID_HOME")
 PREFIX=${DES_ANDROID_PREFIX:-$_base/prefix-arm64}

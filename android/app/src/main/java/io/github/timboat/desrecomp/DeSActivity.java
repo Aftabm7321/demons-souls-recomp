@@ -14,6 +14,9 @@ import org.libsdl.app.SDLActivity;
 /** SDL's activity (it loads libSDL2.so and libmain.so and runs SDL_main, android/android_main.cpp, on its
  *  own thread) with the on-screen controls (TouchControls) laid over SDL's surface. */
 public class DeSActivity extends SDLActivity {
+    /** Set once the game has been started in this process: it cannot be started again (LauncherActivity). */
+    static volatile boolean sStarted;
+
     @Override
     protected String[] getLibraries() {
         return new String[] { "SDL2", "main" };
@@ -21,6 +24,7 @@ public class DeSActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        sStarted = true;
         super.onCreate(savedInstanceState);
         // A game: the screen stays on while it is in front (no lock in the middle of a fight or a test run).
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -32,14 +36,16 @@ public class DeSActivity extends SDLActivity {
 
     /** The display mode of 120 Hz (same resolution) for this window only, when the panel has one: a 30 fps game
      *  whose frame runs late is then on screen at the next 1/120 s instead of the next 1/60 s (a 40 ms frame at 41.7
-     *  ms, not 50; NOTES fix 222). DES_DISPLAY_HZ=<n> in files/des.ini (the file android_main.cpp reads) asks for
+     *  ms, not 50; NOTES fix 222). DES_DISPLAY_HZ=<n> in files/des.ini or the launcher screen's launcher.ini asks for
      *  another rate, 0 for the system's own choice. */
     private void applyDisplayRate() {
         float want = 120f;
         try {
             File dir = getExternalFilesDir(null);
-            File ini = dir == null ? null : new File(dir, "des.ini");
-            if (ini != null && ini.isFile()) {
+            // The launcher screen's file first, then des.ini, which wins (as android_main.cpp reads them).
+            for (String name : new String[] { "launcher.ini", "des.ini" }) {
+                File ini = dir == null ? null : new File(dir, name);
+                if (ini == null || !ini.isFile()) continue;
                 try (BufferedReader r = new BufferedReader(new FileReader(ini))) {
                     String line;
                     while ((line = r.readLine()) != null) {

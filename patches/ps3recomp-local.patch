@@ -28602,7 +28602,7 @@ index 8507deb..a6a6edb 100644
  #define RSX_VERTEX_TYPE_SF             3  /* half-float (float16) */
  #define RSX_VERTEX_TYPE_UB             4  /* unsigned byte */
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index db64302e..be7d2308 100644
+index db64302e..0b2a0d02 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -20,10 +20,12 @@
@@ -33404,7 +33404,7 @@ index db64302e..be7d2308 100644
      VkSampler smp;
      if (pvkCreateSampler(s_vk.device, &sci, NULL, &smp) != VK_SUCCESS) return s_vk.sampler;
      s_esamp[s_esamp_count].key = key;
-@@ -3429,28 +7341,39 @@ static VkImageView vk_eng_dummy_cube_view(void)
+@@ -3429,28 +7341,73 @@ static VkImageView vk_eng_dummy_cube_view(void)
   * its time blocked on the GPU, the RSX ring drained one draw at a time and the
   * SPU geometry jobs waited for ring space. Batched, a draw takes slices of
   * three ring buffers and a descriptor set from a pool, records into the open
@@ -33444,6 +33444,10 @@ index db64302e..be7d2308 100644
 +    VkDeviceSize     vb_head, ib_head, ub_head, sb_head;
      VkDescriptorPool pool;
      u32              sets;
++    /* VK_EB_SET_REUSE: the sets this slot has allocated, by layout (0 the shared one, 1 the split
++     * one for cube units, 2 depth_as_color's), handed out again in order after each reset. */
++    VkDescriptorSet  keep[3][VK_EB_MAX_SETS];
++    u32              have[3], used[3];
 +} vk_eb_ring;
 +
 +static struct {
@@ -33454,13 +33458,56 @@ index db64302e..be7d2308 100644
      unsigned long long draws, flushes;
  } s_eb = { .on = -1 };
 +#define EB (s_eb.r[s_cur])              /* the rings the open batch takes slices of */
++
++/* VK_EB_SET_REUSE (default on; 0 = the old way): a slot keeps its descriptor sets instead of
++ * resetting its pool after every submission and allocating a set per draw. Each draw still writes
++ * its set in full. On a Pixel 10 Pro XL (PowerVR D-Series, driver 25.3) vkAllocateDescriptorSets
++ * and vkResetDescriptorPool were 22% of the RSX thread's time in a 900-draw frame: that driver
++ * allocates and frees device memory per set. A slot's sets are only handed out again after its
++ * fence has signalled (vk_eb_reset), as the pool reset was. */
++static int vk_eb_set_reuse_on(void)
++{
++    static int v = -1;
++    if (v < 0) { const char* e = getenv("VK_EB_SET_REUSE"); v = !(e && e[0] == '0'); }
++    return v;
++}
++
++/* A descriptor set of the open batch's slot for `lay` (kind: see vk_eb_ring.keep), or
++ * VK_NULL_HANDLE. Counts in EB.sets. */
++static VkDescriptorSet vk_eb_set(int kind, VkDescriptorSetLayout lay)
++{
++    vk_eb_ring* R = &s_eb.r[s_cur];
++    const int reuse = vk_eb_set_reuse_on();
++    VkDescriptorSet set = VK_NULL_HANDLE;
++    if (reuse && R->used[kind] < R->have[kind]) { R->sets++; return R->keep[kind][R->used[kind]++]; }
++    VkDescriptorSetAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
++                                        .descriptorPool = R->pool, .descriptorSetCount = 1,
++                                        .pSetLayouts = &lay };
++    if (pvkAllocateDescriptorSets(s_vk.device, &dai, &set) != VK_SUCCESS) return VK_NULL_HANDLE;
++    if (reuse && R->have[kind] < VK_EB_MAX_SETS) { R->keep[kind][R->have[kind]++] = set; R->used[kind]++; }
++    R->sets++;
++    return set;
++}
  
  static int vk_eb_on(void)
  {
-@@ -3471,15 +7394,18 @@ static int vk_eb_on(void)
+@@ -3464,22 +7421,29 @@ static int vk_eb_on(void)
+     VkPhysicalDeviceProperties p;
+     pvkGetPhysicalDeviceProperties(s_vk.phys, &p);
+     s_eb.ub_align = p.limits.minUniformBufferOffsetAlignment ? p.limits.minUniformBufferOffsetAlignment : 256;
++    /* Kept sets (VK_EB_SET_REUSE) are never freed, so the pool holds a full batch of each of the
++     * three layouts: 1024 shared, 1024 split, 1024 depth_as_color (one image and one sampler). */
++    const u32 keep = vk_eb_set_reuse_on() ? 2u : 1u;
+     VkDescriptorPoolSize ps[3] = {
+-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * VK_EB_MAX_SETS },
+-        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, RSX_MAX_TEXTURES * VK_EB_MAX_SETS },
+-        { VK_DESCRIPTOR_TYPE_SAMPLER, RSX_MAX_TEXTURES * VK_EB_MAX_SETS },
++        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, keep * 2 * VK_EB_MAX_SETS },
++        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, keep * RSX_MAX_TEXTURES * VK_EB_MAX_SETS + (keep - 1u) * VK_EB_MAX_SETS },
++        { VK_DESCRIPTOR_TYPE_SAMPLER, keep * RSX_MAX_TEXTURES * VK_EB_MAX_SETS + (keep - 1u) * VK_EB_MAX_SETS },
      };
      VkDescriptorPoolCreateInfo pci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                        .maxSets = VK_EB_MAX_SETS, .poolSizeCount = 3, .pPoolSizes = ps };
+-                                       .maxSets = VK_EB_MAX_SETS, .poolSizeCount = 3, .pPoolSizes = ps };
 -    if (vk_create_host_buffer(&s_eb.vb, VK_EB_VB_BYTES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) || !s_eb.vb.coherent ||
 -        vk_create_host_buffer(&s_eb.ib, VK_EB_IB_BYTES, VK_BUFFER_USAGE_INDEX_BUFFER_BIT) || !s_eb.ib.coherent ||
 -        vk_create_host_buffer(&s_eb.ub, VK_EB_UB_BYTES, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) || !s_eb.ub.coherent ||
@@ -33468,6 +33515,8 @@ index db64302e..be7d2308 100644
 -        pvkCreateDescriptorPool(s_vk.device, &pci, NULL, &s_eb.pool) != VK_SUCCESS) {
 -        VK_LOG("draw batching: no host-coherent ring memory, staying off\n");
 -        return 0;
++                                       .maxSets = (keep == 2u ? 3u : 1u) * VK_EB_MAX_SETS,
++                                       .poolSizeCount = 3, .pPoolSizes = ps };
 +    for (u32 k = 0; k < s_nslots; k++) {
 +        vk_eb_ring* R = &s_eb.r[k];
 +        if (vk_create_host_buffer(&R->vb, VK_EB_VB_BYTES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) || !R->vb.coherent ||
@@ -33484,7 +33533,7 @@ index db64302e..be7d2308 100644
      s_eb.on = 1;
      return 1;
  }
-@@ -3489,11 +7415,15 @@ static int vk_eb_on(void)
+@@ -3489,11 +7453,15 @@ static int vk_eb_on(void)
  static void vk_eb_release(void)
  {
      if (s_eb_pending) vk_eng_flush();
@@ -33505,7 +33554,7 @@ index db64302e..be7d2308 100644
      memset(&s_eb, 0, sizeof s_eb);
      s_eb.on = -1;
  }
-@@ -3515,34 +7445,40 @@ static int vk_eb_upload(VkImage img, VkBufferImageCopy* region, const void* src,
+@@ -3515,34 +7483,41 @@ static int vk_eb_upload(VkImage img, VkBufferImageCopy* region, const void* src,
      if (!vk_eb_active()) return -2;
      const VkDeviceSize bytes = (VkDeviceSize)tight * rows;
      if (!bytes || bytes > VK_EB_SB_BYTES) return -2;
@@ -33548,13 +33597,14 @@ index db64302e..be7d2308 100644
 +{
 +    vk_eb_ring* R = &s_eb.r[slot];
 +    R->vb_head = R->ib_head = R->ub_head = R->sb_head = 0;
-+    if (R->sets) { pvkResetDescriptorPool(s_vk.device, R->pool, 0); R->sets = 0; }
++    if (vk_eb_set_reuse_on()) { R->used[0] = R->used[1] = R->used[2] = 0; R->sets = 0; }
++    else if (R->sets) { pvkResetDescriptorPool(s_vk.device, R->pool, 0); R->sets = 0; }
 +}
 +
  static VkDeviceSize vk_eb_take(VkDeviceSize* head, VkDeviceSize cap, VkDeviceSize bytes, VkDeviceSize align)
  {
      const VkDeviceSize at = (*head + align - 1u) / align * align;
-@@ -3610,14 +7546,227 @@ static VkDescriptorSet vk_eng_write_descriptors_to(const vk_eng_pipe* P, VkDescr
+@@ -3610,14 +7585,223 @@ static VkDescriptorSet vk_eng_write_descriptors_to(const vk_eng_pipe* P, VkDescr
      return set;
  }
  
@@ -33733,14 +33783,10 @@ index db64302e..be7d2308 100644
 +
 +    if (EB.sets >= VK_EB_MAX_SETS) vk_eng_flush();       /* before recording: a set of its own */
 +    if (vk_rec_begin() != 1) { vk_eng_release(NULL, hd); return 0; }
-+    VkDescriptorSet set = VK_NULL_HANDLE;
-+    VkDescriptorSetAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-+                                        .descriptorPool = EB.pool, .descriptorSetCount = 1,
-+                                        .pSetLayouts = &s_dc.set_layout };
-+    if (pvkAllocateDescriptorSets(s_vk.device, &dai, &set) != VK_SUCCESS) {
++    VkDescriptorSet set = vk_eb_set(2, s_dc.set_layout);
++    if (!set) {
 +        vk_eb_recorded(); vk_eng_release(NULL, hd); return 0;
 +    }
-+    EB.sets++;
 +    VkDescriptorImageInfo ii = { VK_NULL_HANDLE, z->dview, VK_IMAGE_LAYOUT_GENERAL };
 +    VkDescriptorImageInfo si = { s_vk.sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
 +    VkWriteDescriptorSet wr[2] = {
@@ -33785,7 +33831,7 @@ index db64302e..be7d2308 100644
  
      /* Targets: every member of a set is target A's size (engine contract). */
      const u32 n = s_eng_bound.nrt;
-@@ -3644,8 +7793,10 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -3644,8 +7828,10 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
      VkFramebuffer fb = vk_eng_framebuffer(rp, s_eng_bound.rt, n, dview, dkey, w, h);
      if (!pipe || !rp || !fb) return;
  
@@ -33798,7 +33844,7 @@ index db64302e..be7d2308 100644
      VkBuffer vbuf = s_vk.vertices.buf, ibuf = s_e2.indices.buf;
      VkDeviceSize voff = 0, ioff = 0;
      VkDescriptorSet set = VK_NULL_HANDLE;
-@@ -3656,23 +7807,23 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -3656,23 +7842,19 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
          /* Slices of the rings and a set from the pool; a full one flushes the
           * batch (which empties them all) and the draw takes its slices again. */
          for (int tries = 0; tries < 2; tries++) {
@@ -33811,19 +33857,19 @@ index db64302e..be7d2308 100644
              const VkDeviceSize ups = uvs == (VkDeviceSize)-1 ? uvs : vk_eb_take(&uh, VK_EB_UB_BYTES, psb, s_eb.ub_align);
              if (voff != (VkDeviceSize)-1 && ioff != (VkDeviceSize)-1 && ups != (VkDeviceSize)-1 &&
 -                s_eb.sets < VK_EB_MAX_SETS) {
-+                EB.sets < VK_EB_MAX_SETS) {
-                 VkDescriptorSetLayout lay = P->cube_mask ? s_e2.split_layout : s_g.set_layout;
-                 VkDescriptorSetAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+-                VkDescriptorSetLayout lay = P->cube_mask ? s_e2.split_layout : s_g.set_layout;
+-                VkDescriptorSetAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 -                                                    .descriptorPool = s_eb.pool, .descriptorSetCount = 1,
-+                                                    .descriptorPool = EB.pool, .descriptorSetCount = 1,
-                                                     .pSetLayouts = &lay };
-                 if (pvkAllocateDescriptorSets(s_vk.device, &dai, &set) == VK_SUCCESS) {
+-                                                    .pSetLayouts = &lay };
+-                if (pvkAllocateDescriptorSets(s_vk.device, &dai, &set) == VK_SUCCESS) {
 -                    s_eb.sets++;
 -                    s_eb.vb_head = vh; s_eb.ib_head = ih; s_eb.ub_head = uh;
 -                    memcpy((u8*)s_eb.ub.ptr + uvs, vk_eng_ucpu(), vsb);
 -                    memcpy((u8*)s_eb.ub.ptr + ups, vk_eng_ucpu() + s_g.ps_off, psb);
 -                    if (!vk_eng_write_descriptors_to(P, set, s_eb.ub.buf, uvs, ups)) return;
-+                    EB.sets++;
++                EB.sets < VK_EB_MAX_SETS) {
++                set = vk_eb_set(P->cube_mask ? 1 : 0, P->cube_mask ? s_e2.split_layout : s_g.set_layout);
++                if (set) {
 +                    EB.vb_head = vh; EB.ib_head = ih; EB.ub_head = uh;
 +                    memcpy((u8*)EB.ub.ptr + uvs, vk_eng_ucpu(), vsb);
 +                    memcpy((u8*)EB.ub.ptr + ups, vk_eng_ucpu() + s_g.ps_off, psb);
@@ -33831,7 +33877,7 @@ index db64302e..be7d2308 100644
                      break;
                  }
                  set = VK_NULL_HANDLE;
-@@ -3682,18 +7833,25 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -3682,18 +7864,25 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
          }
          if (batched && !set) batched = 0;
      }
@@ -33863,7 +33909,7 @@ index db64302e..be7d2308 100644
          if (ibytes) {
              if (vk_eng_ensure_indices(ibytes)) return;
              memcpy(s_e2.indices.ptr, indices, (size_t)ibytes);
-@@ -3706,14 +7864,17 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -3706,14 +7895,17 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
          if (!set) return;
          if (vk_begin()) return;
      }
@@ -33889,7 +33935,7 @@ index db64302e..be7d2308 100644
      pvkCmdBindPipeline(s_vk.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
      VkViewport vp = { 0.0f, 0.0f, (float)w, (float)h, 0.0f, 1.0f };
      if (s_e2.have_vp && s_e2.vp[2] > 0.0f && s_e2.vp[3] > 0.0f) {
-@@ -3736,19 +7897,47 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -3736,19 +7928,47 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
      pvkCmdBindDescriptorSets(s_vk.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               P->cube_mask ? s_e2.split_pipe_layout : s_g.pipe_layout,
                               0, 1, &set, 0, NULL);
@@ -33944,7 +33990,7 @@ index db64302e..be7d2308 100644
  static const rsx_draw_backend s_vk_engine_backend = {
      .user                 = NULL,
      .init                 = vk_eng_init,
-@@ -3783,8 +7972,13 @@ static const rsx_draw_backend s_vk_engine_backend = {
+@@ -3783,8 +8003,13 @@ static const rsx_draw_backend s_vk_engine_backend = {
      .readback             = vk_eng_readback,
      .depth_readback       = vk_eng_depth_readback,
      .color_target_write   = vk_eng_color_target_write,
@@ -33960,7 +34006,7 @@ index db64302e..be7d2308 100644
      .texture_upload_ordered = 1,
  };
  
-@@ -3821,7 +8015,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -3821,7 +8046,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
  
      VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
                                .pApplicationName = "ps3recomp", .pEngineName = "ps3recomp RSX",
@@ -33969,7 +34015,7 @@ index db64302e..be7d2308 100644
      VkInstanceCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
                                  .pApplicationInfo = &app };
      if (s_vk.windowed) {
-@@ -3845,6 +8039,9 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -3845,6 +8070,9 @@ static int vk_init_all(u32 width, u32 height, const char* title)
              snprintf(why, sizeof why, "SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
              vk_window_drop(why);
          }
@@ -33979,7 +34025,7 @@ index db64302e..be7d2308 100644
      }
      if (vk_pick_device()) {
          if (!s_vk.windowed) return -1;
-@@ -3863,9 +8060,41 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -3863,9 +8091,41 @@ static int vk_init_all(u32 width, u32 height, const char* title)
      memset(&want, 0, sizeof want);
      pvkGetPhysicalDeviceFeatures(s_vk.phys, &have);
      want.textureCompressionBC = have.textureCompressionBC;
@@ -34021,7 +34067,7 @@ index db64302e..be7d2308 100644
      /* The depth bounds test: a deferred renderer bounds its light pass to
       * the geometry and its sky to the far plane with it. Optional in
       * Vulkan; without it the test stays off, as before. */
-@@ -3875,6 +8104,10 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -3875,6 +8135,10 @@ static int vk_init_all(u32 width, u32 height, const char* title)
       * have their own); without it every target takes target A's. */
      want.independentBlend = have.independentBlend;
      s_vk.indep_blend_ok = have.independentBlend ? 1 : 0;
@@ -34032,7 +34078,7 @@ index db64302e..be7d2308 100644
      VkDeviceCreateInfo dci = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                 .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                                 .enabledExtensionCount = s_vk.windowed ? 1u : 0u,
-@@ -3882,6 +8115,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -3882,6 +8146,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
                                 .pEnabledFeatures = &want };
      VK_CHECK(pvkCreateDevice(s_vk.phys, &dci, NULL, &s_vk.device), "vkCreateDevice");
      if (vk_load_device_functions()) return -1;
@@ -34040,7 +34086,7 @@ index db64302e..be7d2308 100644
      if (s_vk.windowed && vk_load_wsi_device_functions())
          vk_window_drop("the driver has no swapchain functions");
      pvkGetDeviceQueue(s_vk.device, s_vk.queue_family, 0, &s_vk.queue);
-@@ -3894,9 +8128,21 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -3894,9 +8159,21 @@ static int vk_init_all(u32 width, u32 height, const char* title)
                                          .commandPool = s_vk.pool,
                                          .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
                                          .commandBufferCount = 1 };
@@ -34064,7 +34110,7 @@ index db64302e..be7d2308 100644
      /* The present's own (see vk_state). */
      VK_CHECK(pvkCreateCommandPool(s_vk.device, &pci, NULL, &s_vk.present_pool), "vkCreateCommandPool");
      cai.commandPool = s_vk.present_pool;
-@@ -3961,11 +8207,33 @@ int rsx_vulkan_backend_init(u32 width, u32 height, const char* title)
+@@ -3961,11 +8238,33 @@ int rsx_vulkan_backend_init(u32 width, u32 height, const char* title)
       * pipeline from the guest's programs, so without them it has nothing to
       * draw with, and the vtable's fixed-function path stays the default.
       * Either way PS3RECOMP_RSX_ENGINE=dispatch|vtable overrides. */
@@ -34101,7 +34147,7 @@ index db64302e..be7d2308 100644
          rsx_set_backend(&s_vulkan_backend);
      VK_LOG("%s path\n", s_vk.eng_active ? "register-file draw engine" : "vtable");
      VK_LOG("offscreen target %ux%u ready, depth format %d (%s)\n",
-@@ -3973,12 +8241,21 @@ int rsx_vulkan_backend_init(u32 width, u32 height, const char* title)
+@@ -3973,12 +8272,21 @@ int rsx_vulkan_backend_init(u32 width, u32 height, const char* title)
      return 0;
  }
  
@@ -34123,7 +34169,7 @@ index db64302e..be7d2308 100644
      if (s_vk.windowed && s_vk.swapchain && s_vk.presented && s_vk.hold_seconds > 0.0) {
          VK_LOG("holding the last frame on screen for %.1f s "
                 "(Esc or closing the window ends it early)\n", s_vk.hold_seconds);
-@@ -3991,6 +8268,11 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -3991,6 +8299,11 @@ void rsx_vulkan_backend_shutdown(void)
      if (s_vk.windowed || s_vk.window) vk_window_drop(NULL);
      if (s_vk.device) {
          vk_device_idle();
@@ -34135,7 +34181,7 @@ index db64302e..be7d2308 100644
          vk_guest_shutdown();
          for (int i = 0; i < VK_PIPELINE_SLOTS; i++)
              if (s_vk.pipelines[i]) pvkDestroyPipeline(s_vk.device, s_vk.pipelines[i], NULL);
-@@ -4010,11 +8292,20 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4010,11 +8323,20 @@ void rsx_vulkan_backend_shutdown(void)
          vk_destroy_image(&s_vk.color);
          vk_destroy_buffer(&s_vk.vertices);
          vk_destroy_buffer(&s_vk.readback);
@@ -34157,7 +34203,7 @@ index db64302e..be7d2308 100644
          pvkDestroyDevice(s_vk.device, NULL);
      }
      if (s_vk.instance && pvkDestroyInstance) pvkDestroyInstance(s_vk.instance, NULL);
-@@ -4030,17 +8321,109 @@ int rsx_vulkan_backend_pump_messages(void)
+@@ -4030,17 +8352,109 @@ int rsx_vulkan_backend_pump_messages(void)
      if (!s_vk.windowed) return 0;
      int quit = 0;
      SDL_Event e;
@@ -35084,10 +35130,10 @@ index f73907c..37b3db0 100644
      }
      if (getenv("PS3_FSLOG"))
 diff --git a/runtime/ppu/ppu_hle.cpp b/runtime/ppu/ppu_hle.cpp
-index 15d4ef6..c78fbe5 100644
+index 15d4ef6..1317de5 100644
 --- a/runtime/ppu/ppu_hle.cpp
 +++ b/runtime/ppu/ppu_hle.cpp
-@@ -153,6 +153,37 @@ extern "C" __attribute__((weak)) void ppu_gcm_pump(void);
+@@ -153,6 +153,45 @@ extern "C" __attribute__((weak)) void ppu_gcm_pump(void);
  extern "C" void flow_spurs_kernel_spawn_postinit(void) __attribute__((weak));
  extern "C" void flow_spurs_kernel_spawn_postinit(void) {}
  #include "../platform/win32_backtrace.h"   /* RtlCaptureStackBackTrace / GetModuleHandleA on POSIX */
@@ -35117,6 +35163,14 @@ index 15d4ef6..c78fbe5 100644
 +    __builtin_cpu_init();
 +    return (__builtin_cpu_supports("ssse3") && __builtin_cpu_supports("sse4.1") &&
 +            __builtin_cpu_supports("fma") && __builtin_cpu_supports("avx2")) ? 1 : 0;
++}
++extern "C" { int ppu_vmx_fma = ppu_vmx_detect_fma(); }
++#elif defined(__aarch64__) && (defined(__clang__) || defined(__GNUC__))
++/* arm64: ppu_vmx.h's NEON forms; every arm64 CPU has them. PPU_VMX_FAST=0 = scalar. */
++extern "C" int ppu_vmx_detect_fma(void)
++{
++    const char* e = getenv("PPU_VMX_FAST");
++    return (e && e[0] == '0') ? 0 : 1;
 +}
 +extern "C" { int ppu_vmx_fma = ppu_vmx_detect_fma(); }
 +#else
@@ -35422,10 +35476,10 @@ index 9cb5040..f28469b 100644
       * sys_net NID LBP imports so none fall to the unresolved-NID default. */
      ps3_hle_register_ctx(0x6005CDE1u, "_sys_net_errno_loc",     hle_net_errno_loc);
 diff --git a/runtime/ppu/ppu_vmx.h b/runtime/ppu/ppu_vmx.h
-index 35052c6..f44e444 100644
+index 35052c6..899776f 100644
 --- a/runtime/ppu/ppu_vmx.h
 +++ b/runtime/ppu/ppu_vmx.h
-@@ -254,6 +254,76 @@ VMX_INL void vmx_vsro(VMX_D, VMX_A, VMX_B) { VMX_ARGS_PREP; int n = (b[15] >> 3)
+@@ -254,6 +254,132 @@ VMX_INL void vmx_vsro(VMX_D, VMX_A, VMX_B) { VMX_ARGS_PREP; int n = (b[15] >> 3)
   * floating point
   * ==================================================================== */
  
@@ -35492,6 +35546,62 @@ index 35052c6..f44e444 100644
 + * Latria (the big lifted functions then save vector registers on every entry). */
 +#define VMX_SLOW static __attribute__((noinline, cold))
 +#define VMX_CALL static __attribute__((noinline))
++#elif defined(__aarch64__) && (defined(__clang__) || defined(__GNUC__))
++/* ---- NEON fast path, arm64 (Android, macOS): the same four ops and the same bits as the SSE one
++ * above. arm64's scalar fmaf is one instruction, but the scalar forms still go byte by byte
++ * through memory and four lanes one at a time: vmaddfp alone was 6-7% of the samples of the main
++ * thread and of the character manager thread in Boletaria 1-1 at 60 fps on an AYN Thor (a fifth of
++ * their running time). ppu_vmx_fma is 1 here unless PPU_VMX_FAST=0 (ppu_hle.cpp). The host FPCR is
++ * the default one on PPU threads (round to nearest, no flush-to-zero), as the scalar forms need. */
++#define VMX_HAVE_FAST 1
++#include <arm_neon.h>
++extern int ppu_vmx_fma;
++/* always_inline: the lifted code is built at -O1, where clang leaves plain inline functions as calls */
++#define VMX_TGT static inline __attribute__((always_inline))
++VMX_TGT uint32x4_t vmxq_ld(const void* p) {     /* 4 big-endian words -> host words */
++    return vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8((const uint8_t*)p)));
++}
++VMX_TGT void vmxq_st(void* p, uint32x4_t v) {
++    vst1q_u8((uint8_t*)p, vrev32q_u8(vreinterpretq_u8_u32(v)));
++}
++VMX_TGT uint32x4_t vmxq_flush(uint32x4_t x, uint32_t vscr) {   /* exponent 0 -> signed zero, under NJ */
++    if (!(vscr & VMX_NJ)) return x;
++    const uint32x4_t z = vceqzq_u32(vandq_u32(x, vdupq_n_u32(0x7F800000u)));
++    return vbslq_u32(z, vandq_u32(x, vdupq_n_u32(0x80000000u)), x);
++}
++VMX_TGT uint32x4_t vmxq_fix(float32x4_t r) {                   /* NaN -> 0x7FC00000 */
++    return vbslq_u32(vceqq_f32(r, r), vreinterpretq_u32_f32(r), vdupq_n_u32(0x7FC00000u));
++}
++VMX_TGT uint32x4_t vmxq_nan2(float32x4_t r, uint32x4_t a, uint32x4_t b) {  /* NaN in A, else B, quieted; else fix(r) */
++    const uint32x4_t m = vdupq_n_u32(0x7FFFFFFFu), inf = vdupq_n_u32(0x7F800000u), q = vdupq_n_u32(0x7FC00000u);
++    const uint32x4_t na = vcgtq_u32(vandq_u32(a, m), inf), nb = vcgtq_u32(vandq_u32(b, m), inf);
++    uint32x4_t o = vmxq_fix(r);
++    o = vbslq_u32(nb, vorrq_u32(b, q), o);
++    o = vbslq_u32(na, vorrq_u32(a, q), o);
++    return o;
++}
++#define VMXQ_F(x) vreinterpretq_f32_u32(x)
++VMX_TGT void vmx_vmaddfp_fast(void* d, const void* a, const void* b, const void* c, uint32_t vscr) {
++    const uint32x4_t x = vmxq_flush(vmxq_ld(a), vscr), y = vmxq_flush(vmxq_ld(b), vscr), z = vmxq_flush(vmxq_ld(c), vscr);
++    vmxq_st(d, vmxq_flush(vmxq_fix(vfmaq_f32(VMXQ_F(y), VMXQ_F(x), VMXQ_F(z))), vscr));
++}
++VMX_TGT void vmx_vnmsubfp_fast(void* d, const void* a, const void* b, const void* c, uint32_t vscr) {
++    const uint32x4_t x = vmxq_flush(vmxq_ld(a), vscr), y = vmxq_flush(vmxq_ld(b), vscr), z = vmxq_flush(vmxq_ld(c), vscr);
++    const float32x4_t r = vnegq_f32(vfmaq_f32(vnegq_f32(VMXQ_F(y)), VMXQ_F(x), VMXQ_F(z)));   /* -fmaf(x, z, -y) */
++    vmxq_st(d, vmxq_flush(vmxq_fix(r), vscr));
++}
++VMX_TGT void vmx_vaddfp_fast(void* d, const void* a, const void* b, uint32_t vscr) {
++    const uint32x4_t x = vmxq_flush(vmxq_ld(a), vscr), y = vmxq_flush(vmxq_ld(b), vscr);
++    vmxq_st(d, vmxq_flush(vmxq_nan2(vaddq_f32(VMXQ_F(x), VMXQ_F(y)), x, y), vscr));
++}
++VMX_TGT void vmx_vsubfp_fast(void* d, const void* a, const void* b, uint32_t vscr) {
++    const uint32x4_t x = vmxq_flush(vmxq_ld(a), vscr), y = vmxq_flush(vmxq_ld(b), vscr);
++    vmxq_st(d, vmxq_flush(vmxq_nan2(vsubq_f32(VMXQ_F(x), VMXQ_F(y)), x, y), vscr));
++}
++#define VMX_FAST2(name) if (__builtin_expect(ppu_vmx_fma, 1)) { name##_fast(d_, a_, b_, vscr); return; }
++#define VMX_FAST3(name) if (__builtin_expect(ppu_vmx_fma, 1)) { name##_fast(d_, a_, b_, c_, vscr); return; }
++#define VMX_SLOW static __attribute__((noinline, cold))
++#define VMX_CALL static inline
 +#else
 +#define VMX_FAST2(name)
 +#define VMX_FAST3(name)
@@ -35502,7 +35612,7 @@ index 35052c6..f44e444 100644
  #define VMX_FBIN(name, op, flush_in) \
  VMX_INL void name(VMX_D, VMX_A, VMX_B, uint32_t vscr) { VMX_ARGS_PREP; \
      for (int i = 0; i < 4; i++) { uint32_t x = vmx_w(a, i), y = vmx_w(b, i); \
-@@ -270,21 +340,29 @@ VMX_INL float vmx_minf(float x, float y) {
+@@ -270,21 +396,29 @@ VMX_INL float vmx_minf(float x, float y) {
      if (x == 0 && y == 0) return signbit(x) ? x : y;      /* min(-0,+0) = -0 */
      return x < y ? x : y;
  }
@@ -42346,10 +42456,10 @@ index 14c6425..e557b7d 100644
                                 uint64_t source, uint64_t data1,
                                 uint64_t data2,  uint64_t data3);
 diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
-index f076ef8..c6691d5 100644
+index f076ef8..4b2f47c 100644
 --- a/runtime/syscalls/sys_fs.c
 +++ b/runtime/syscalls/sys_fs.c
-@@ -93,11 +93,68 @@ static void fs_normalize_sep(char* p) {
+@@ -93,11 +93,101 @@ static void fs_normalize_sep(char* p) {
   * only weak reference to it: under COFF each one emits its own fallback. */
  extern __attribute__((weak)) const char* cellGame_get_hdd_title_id(void);
  
@@ -42405,7 +42515,40 @@ index f076ef8..c6691d5 100644
 +}
 +#endif
 +
++static void ps3_vfs_ps3game_fallback_inner(char* path, size_t cap);
++
++/* PS3_GAME_OVERLAY=<dir> with PS3_GAME_OVERLAY_FROM=<game dir>: a host path under the game dir is
++ * served from the overlay dir when the same file exists there. A game mode that changes a few
++ * files of the game (Demon's Souls boss rush: 30 files, 9 MB) is then a small folder beside the
++ * game instead of a second copy of it -- the desktop builds make that copy of hard links, which
++ * Android's shared storage does not have. Read once; both unset = nothing happens. */
++static void ps3_vfs_game_overlay(char* path, size_t cap)
++{
++    static const char* ov = NULL; static const char* from = NULL; static size_t from_len = 0; static int init = 0;
++    if (!init) {
++        const char* o = getenv("PS3_GAME_OVERLAY"); const char* f = getenv("PS3_GAME_OVERLAY_FROM");
++        if (o && *o && f && *f) { ov = o; from = f; from_len = strlen(f); }
++        init = 1;
++    }
++    if (!ov || !path || strncmp(path, from, from_len) != 0 || (path[from_len] != '/' && path[from_len] != '\\'))
++        return;
++    char alt[1024];
++    struct stat st;
++    if (snprintf(alt, sizeof alt, "%s%s", ov, path + from_len) >= (int)sizeof alt) return;
++    if (stat(alt, &st) == 0 && !S_ISDIR(st.st_mode) && strlen(alt) < cap) {
++        static int said = 0;      /* the first few, so a log shows the overlay is in use */
++        if (said < 4) { said++; fprintf(stderr, "[vfs] overlay: %s\n", alt); }
++        snprintf(path, cap, "%s", alt);
++    }
++}
++
  void ps3_vfs_ps3game_fallback(char* path, size_t cap)
++{
++    ps3_vfs_ps3game_fallback_inner(path, cap);
++    ps3_vfs_game_overlay(path, cap);
++}
++
++static void ps3_vfs_ps3game_fallback_inner(char* path, size_t cap)
  {
      struct stat st;
      if (!path || !*path || stat(path, &st) == 0)

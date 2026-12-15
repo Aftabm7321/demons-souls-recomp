@@ -115,7 +115,115 @@ Also measured: the game's own code uses about 2.5 cores in this walk (simpleperf
 `adb shell simpleperf record --app io.github.timboat.desrecomp -e cpu-clock:u`); no thread is near a full
 core, the busiest being the SPU sound synthesis (0.64), mostly on the mid cores. Thermal status 0 throughout.
 
+## The first screen
+
+The app opens on a screen of its own (`LauncherActivity`), not the game: the choices of the desktop launchers
+that make sense on a phone or a handheld, then PLAY. A D-pad or stick moves, A chooses, Start plays from any
+row; touch works on every choice.
+
+| Row | Choices | Sets |
+|---|---|---|
+| Game | Normal, Boss rush | `DES_BOSS_RUSH=1` (below) |
+| Frame rate | 30, 40, 60 | `DES_FPS` |
+| Anti-aliasing | Off, FXAA, SMAA | `PS3_AA` |
+| Sharpen | Off, Light, Strong | `PS3_SHARPEN` 0.3 / 0.6 |
+| Texture filtering | Game's, 4x, 16x | `PS3_ANISO` |
+| Screen | 120 Hz, System | `DES_DISPLAY_HZ=0` for System |
+
+The choices are kept in `files/launcher.ini` (KEY=VALUE lines; a default writes no line). `android_main.cpp`
+applies it first and `files/des.ini` after it, so a des.ini still decides everything it names; the screen says
+which rows a des.ini on the device overrides. The game cannot be started twice in one process (SDL's native
+side stays loaded), so while it runs the app's icon goes straight back to it: to change a choice, close the game
+from the recent-apps list and open it again. `adb shell am start -n io.github.timboat.desrecomp/.DeSActivity`
+starts the game without the screen, with the choices last saved.
+
+Not on it: an internal resolution below the screen's (the Vulkan renderer has no such scale yet), the colour
+grades and film effects of the desktop launchers (they work when set in des.ini: `PS3_VIBRANCE`, `PS3_LUT_PRESET`,
+...), co-op.
+
+### Boss rush
+
+```sh
+android/push_bossrush.sh       # after push_game.sh; ~30 files, 9 MB
+```
+
+makes `game_bossrush/` on the computer (`tools/make_boss_rush.py`, as PLAY.bat and play.sh do), picks out the
+files that differ from `game/` and puts them in `files/game_bossrush`, with the run timer's font in
+`files/bossrush`. With Game = Boss rush the game reads those files over `files/game`
+(`PS3_GAME_OVERLAY` / `PS3_GAME_OVERLAY_FROM`, `runtime/syscalls/sys_fs.c`: a path under the game folder is
+served from the overlay folder when the same file exists there, so the phone needs no second 8 GB copy) and
+keeps its saves in `files/bossrush/gamedata`; the normal saves are not read or written. Without the files on
+the device the choice is greyed out, and `DES_BOSS_RUSH=1` in an ini starts the normal game with a log line.
+The log's first `[vfs] overlay:` lines show it in use. Run the script again after a change of the game files
+or of the tool.
+
+## Performance on the Thor: 40 and 60 fps (2026-12-10/11)
+
+Walking Boletaria 1-1 from a save (450-650 draws a frame), 60 s windows, the Mac-built APK:
+
+| | fps | CPU cores used | frames >= 40 ms in 60 s |
+|---|---|---|---|
+| `DES_FPS=30` | 29.9 | 2.9-3.2 | 10-38 |
+| `DES_FPS=40` | **40.0** (one 5 s window at 36.2) | 3.4 | - |
+| `DES_FPS=48` | 44-48 | 3.9 | - |
+| `DES_FPS=60`, before the two changes below | 41.6 / 42.2 mean | 3.5-4.2 | - |
+| `DES_FPS=60`, NEON | 45.6 / 44.4 | | |
+| `DES_FPS=60`, NEON + profile | 49.4 / 48.9 | | |
+
+So 40 holds where 60 does not, and the first screen offers it. At 60 the game is CPU-bound, and not on one thread:
+the frame is a chain of game threads taking turns (the RSX thread waits for FIFO work 54% of the time, the main
+thread for the character manager 51%; a wake-up costs 40-85 us; the cores sit near their top clock). What was
+tried and did nothing here: the descriptor-set reuse (`VK_EB_SET_REUSE`, default on; it is for drivers where
+`vkAllocateDescriptorSets` is slow), ADPF performance hints (`DES_PERF_HINT=0` turns them off), pinning
+(`DES_PIN`, off unless set), SPU dispatcher and usleep spins, 21 more lifted units at -O2. What helped:
+
+- **NEON for the lifted AltiVec float ops** (`runtime/ppu/ppu_vmx.h`, every arm64 build): `vmaddfp`,
+  `vnmsubfp`, `vaddfp`, `vsubfp` ran as four scalar fmaf calls; the fast path now is one `vfmaq_f32` with the
+  same NaN / denormal checks as the x86 FMA path (`PPU_VMX_FAST=0` turns it off). 20 M random vectors per op
+  against the scalar code, with and without non-Java mode: no differences. `vmx_vmaddfp` alone was 5-7% of the
+  three busiest game threads.
+- **A profile for the compiler** (`port/pgo/android.profdata`, not in git: it is made from the game's code).
+  `DES_PGO_GEN=1 android/build_so.sh` builds an instrumented library that writes `files/pgo/des.profraw` every
+  20 s (19-30 fps while it records); play, pull the file, merge it with the NDK's `llvm-profdata merge -o
+  port/pgo/android.profdata`, and a plain `android/build_so.sh` uses it (`DES_PGO=0`: none; `DES_PGO=<file>`:
+  another). Without the file the build is as before.
+
+Battery 28 C at most and thermal status 0 in all of these, plugged in. Not measured: the draw on battery, the
+Pixel on these builds.
+
 ## Build
+
+### The short way: one step
+
+From a folder that has been through the normal setup (SETUP.bat, the Mac app or `mac/install.sh`,
+`linux/native/install.sh`), with the phone or handheld connected by USB and USB debugging on:
+
+| | |
+|---|---|
+| Windows | double-click `ANDROID.bat` (needs Git for Windows; it offers to install it) |
+| macOS | double-click `android/setup.command`, or `android/setup.sh` in a terminal |
+| Linux | `android/setup.sh` |
+
+`android/setup.sh` does everything below in order and skips what is done: it looks for a JDK 17, the Android
+SDK packages, CMake and Ninja, lists what is missing and, after a yes, downloads it into the SDK's folder
+(a Temurin JDK from adoptium.net, Google's command-line tools and packages: ~1.5 GB; nothing is installed
+system-wide; Google's SDK licences are a second question). Then SDL2 + glslang, the game's code (compile jobs
+chosen by the computer's memory, about one per 2.5 GB), the APK, and with a device connected the install, the
+game files (8 GB) and boss rush's files. Without a device it stops after the APK and says how to switch on USB
+debugging; run it again with the device plugged in. `--yes`, `--no-device`, `--no-bossrush`; `--help` lists them.
+
+The APK it builds holds code made from your own disc. It is for your own devices; there is no download of it
+and it must not be shared.
+
+Checked on the MacBook (2026-12-11) with the tools already there: a second run goes through every step in
+under two minutes and stops at "No device found" with the Thor unplugged. With an empty SDK folder, no Java
+and no cmake / ninja / sdkmanager on the PATH (the installed NDK reused): it downloaded the JDK (17.0.21),
+the command-line tools, platform-tools, build-tools 34 and 35, android-35 and cmake 3.22.1 (1.1 GB on disk
+without the NDK), built SDL2 and glslang with them and compiled 192 of the game's 328 steps before it was
+stopped; build_apk.sh then made the APK with that JDK and SDK alone. **Not run yet: the NDK's own download,
+and ANDROID.bat on Windows.**
+
+### Step by step
 
 Needs: a checkout that went through `linux/native/build.sh venv game decrypt toolkit lift` (on macOS:
 `mac/rebuild.sh venv game decrypt toolkit lift`), the Android SDK in `~/Android/sdk` (macOS:
@@ -134,8 +242,8 @@ macOS) and is read by all four scripts; its header lists the settings.
 
 ### On macOS (Apple silicon)
 
-Built on a MacBook (M2 Pro, 16 GB) on 2026-11-17: the APK comes out (322 MB, 16 KB aligned), **but it has
-not been installed or run on a device** -- only the Linux-built APK has. With Homebrew, cmake and ninja
+Built on a MacBook (M2 Pro, 16 GB) on 2026-11-17: the APK comes out (322 MB, 16 KB aligned; 180 MB with the
+debug info stripped), and since 2026-12-10 the Thor runs Mac-built APKs. With Homebrew, cmake and ninja
 (`mac/rebuild.sh deps` checks them):
 
 ```sh
@@ -206,7 +314,8 @@ app's external files folder, the HDD1 cache wiped, the Vulkan renderer's setting
 `files/logs/last_run_out.txt` / `last_run_err.txt` (unbuffered), then the boot harness on
 `files/game/PS3_GAME/USRDIR/EBOOT.elf`. Defaults: 30 fps, no movies (`PS3_NO_SAIL=1`: no FFmpeg on Android
 yet), straight to the title screen (`DES_SKIP_INTRO=1`), full screen. `files/des.ini` (KEY=VALUE lines,
-pushed by `push_game.sh` from `android/des.ini`) overrides any of them; `KEY=` with nothing unsets one.
+pushed by `push_game.sh` from `android/des.ini`) overrides any of them and the first screen's `files/launcher.ini`;
+`KEY=` with nothing unsets one.
 Every 10 s the game log and logcat (tag `DeS`) get the process's peak and current memory (`[mem] VmHWM`).
 
 ```sh
@@ -243,3 +352,5 @@ adb shell cat /sdcard/Android/data/io.github.timboat.desrecomp/files/logs/last_r
 - The letterbox does not move the image overlay (the boss rush timer): it is placed over the whole screen.
 - The compositor rotates every frame (preTransform IDENTITY); pre-rotating in the backend would save that.
 - After SDL_main returns, the app's process stays (SDLActivity); `adb shell am force-stop` before a new run.
+  For the same reason the first screen cannot restart the game with new choices: the app has to be closed.
+- No internal resolution below the screen's (a "480p" choice): the Vulkan backend renders at the surface's size.
