@@ -1,21 +1,27 @@
 """After the setup and after every update: delete what was only needed to set up, keep the compiler and what an
 update needs (docs/NOTES.md fix 242). The user's rule: "keep the compiler, delete everything else".
 
-  python setup/cleanup.py [--dry-run] [--android] [--root DIR]
+  python setup/cleanup.py [--dry-run] [--android] [--deep] [--root DIR]
 
 Deleted (each only once the step that needed it is done):
   deps/rpcs3, deps/7zr.exe           the RPCS3 fallback that decrypted EBOOT.BIN (once EBOOT.elf is there)
   deps/xwin-bin                      xwin.exe, which fetched the Microsoft CRT + SDK (once deps/xwin is complete;
                                      build.py downloads it again if deps/xwin is ever lost)
   deps/xwin-cache, deps/*.part, deps/*.download, deps/*.7z, deps/update.zip, deps/vc_redist.x64.exe,
-  deps/pip-cache                     downloads and half-finished unpacks
+  deps/pip-cache                     downloads and half-finished unpacks (the unfinished ones only while no other
+                                     setup or build holds logs/setup.lock: they may be its downloads in progress)
+  port/build_opt/CMakeFiles/<v>/CompilerId*   CMake's compiler-identification scratch
   updates/*<title ID>*.pkg           the Asian / Japanese update 1.04 once it is installed in game/ (only
                                      that title's .pkg: another one in updates/ is the player's)
   port/.stage, port/game, port/.lifted.old.patch
                                      the lift's staging folder and its copy of EBOOT.ELF (nothing reads them)
   *.old next to a kit file           what setup/update.py set aside while a file was in use
-  the PS3 key file                   the default one tools/fetch_keys.py writes outside this folder (once
-                                     EBOOT.elf is there; it is fetched again when an update needs it)
+  the PS3 key file                   the one tools/fetch_keys.py wrote outside this folder (the path the setup
+                                     recorded in logs/setup_state.json, else its default place; once EBOOT.elf is
+                                     there; it is fetched again when an update needs it)
+  --deep ("Remove everything but the game"; refused while the game runs): also the compiler (deps/llvm,
+    deps/xwin) and the build's objects (port/build_opt but the game's exe, its runtime files and built/). The next
+    update downloads the compiler again and rebuilds everything.
   --android (android/setup.sh), only in the folder's own Android SDK (deps/android):
     deps/android/sdk/cmdline-tools   sdkmanager (fetched again when a package is missing)
     deps/android/src                 SDL2 + glslang sources and their build folders (the built prefix stays)
@@ -33,6 +39,9 @@ Never stops a setup or a build: whatever cannot be deleted (a file in use) is le
 import json, os, shutil, stat, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import progress                                                  # noqa: E402
+import runstate                                                  # noqa: E402
 NDK_V = '28.2.13676358'   # android/setup.sh's
 # what the folder's own Android SDK must hold before sdkmanager may go (android/setup.sh's want list)
 SDK_NEEDS = (os.path.join('ndk', NDK_V, 'build', 'cmake', 'android.toolchain.cmake'),
@@ -63,6 +72,12 @@ def keep_all(root, env=None):
     except (OSError, ValueError, AttributeError):
         pass
     return None
+
+
+def recorded_keys_file(root):
+    """The key file the setup recorded (logs/setup_state.json keys_file: tools/fetch_keys.py's last line)."""
+    k = runstate.load_state(root).get('keys_file')
+    return k if isinstance(k, str) and k else None
 
 
 def default_keys_file(env=None):
@@ -103,8 +118,14 @@ def _ls(d):
         return []
 
 
-def plan(root, android=False, keys_file=None, env=None):
-    """What to delete: [(absolute path, why)]. Looks only; nothing is changed."""
+# --deep keeps these of port/build_opt: the game's exe, what runs beside it and what PLAY.bat / status read
+DEEP_KEEP_BUILD = ('DemonsSoulsRecomp.exe', 'DemonsSoulsRecomp', 'no_avx2.txt', 'built')
+DEEP_KEEP_EXT = ('.exe', '.dll', '.pdb', '.txt', '.json', '.ini', '.bin')
+
+
+def plan(root, android=False, keys_file=None, env=None, partial=True, deep=False):
+    """What to delete: [(absolute path, why)]. Looks only; nothing is changed. partial=False: unfinished
+    downloads stay (another setup or build may be writing them)."""
     out = []
 
     def add(path, why):
@@ -121,8 +142,13 @@ def plan(root, android=False, keys_file=None, env=None):
     for n in ('xwin-cache', 'update.zip', 'vc_redist.x64.exe', 'pip-cache'):
         add(os.path.join(deps, n), 'a download')
     for n in _ls(deps):
-        if n.endswith(('.part', '.download', '.download.exe', '.7z')):
+        if partial and n.endswith(('.part', '.download', '.download.exe', '.7z')):
             add(os.path.join(deps, n), 'an unfinished download')
+    for v in _ls(os.path.join(root, 'port', 'build_opt', 'CMakeFiles')):
+        d = os.path.join(root, 'port', 'build_opt', 'CMakeFiles', v)
+        for n in _ls(d):
+            if n.startswith('CompilerId'):
+                add(os.path.join(d, n), 'CMake\'s compiler check')
     tid = _update_installed(root)
     if tid:   # only that update's own .pkg (tools/ps3_update.py find's rule: the title ID in its name)
         for n in _ls(os.path.join(root, 'updates')):
@@ -143,12 +169,59 @@ def plan(root, android=False, keys_file=None, env=None):
                 continue
             if f.endswith('.old') and os.path.isfile(os.path.join(d, f[:-4])):
                 add(os.path.join(d, f), 'set aside by an update')
-    kf = default_keys_file(env) if keys_file is None else keys_file
+    kf = (recorded_keys_file(root) or default_keys_file(env)) if keys_file is None else keys_file
     if elf and kf:
         add(kf, 'the PS3 keys (fetched again when needed)')
     if android:
         out += plan_android(root)
+    if deep:
+        out += plan_deep(root)
     return out
+
+
+def plan_deep(root):
+    """--deep: the compiler and the build's objects too; the game files, the built exe and its runtime files stay."""
+    out = []
+    for n, why in (('llvm', 'the compiler (downloaded again by the next update)'),
+                   ('xwin', 'the Microsoft CRT + SDK (downloaded again by the next update)')):
+        p = os.path.join(root, 'deps', n)
+        if os.path.lexists(p):
+            out.append((p, why))
+    b = os.path.join(root, 'port', 'build_opt')
+    for n in _ls(b):
+        p = os.path.join(b, n)
+        if n in DEEP_KEEP_BUILD or (os.path.isfile(p) and n.lower().endswith(DEEP_KEEP_EXT)):
+            continue
+        out.append((p, 'build objects (the next build compiles everything again)'))
+    return out
+
+
+# What stays, with the reason (the cleanup event's "kept" items; the launcher's summary)
+KEPT = ((('deps', 'llvm'), 'compiler', 'the compiler: updates rebuild with it'),
+        (('deps', 'xwin'), 'compiler', 'the Microsoft CRT + SDK: updates rebuild with it'),
+        (('deps', 'python'), 'tools', 'Python: the launcher, BUILD and PLAY run it'),
+        (('.venv',), 'tools', 'the Python environment (CMake, Ninja)'),
+        (('deps', 'mingit'), 'tools', 'Git: updates re-apply patches with it'),
+        (('deps', 'ps3recomp'), 'tools', 'the recompiler and runtime'),
+        (('port', 'recompiled'), 'lifted', 'lifted code: updates compile only what changed'),
+        (('port', 'spu'), 'lifted', 'lifted SPU code'),
+        (('port', 'build_opt'), 'build', 'the build: updates compile only what changed'),
+        (('game',), 'game', 'the game files'))
+
+
+def kept_items(root, deleted=()):
+    gone = {os.path.normcase(os.path.abspath(p)) for p in deleted}
+    out = []
+    for rel, kind, why in KEPT:
+        p = os.path.join(root, *rel)
+        if os.path.isdir(p) and os.path.normcase(os.path.abspath(p)) not in gone:
+            out.append({'path': '/'.join(rel), 'bytes': size(p), 'action': 'kept', 'kind': kind, 'why': why})
+    return out
+
+
+def _rel(root, ap):
+    r = os.path.normcase(os.path.abspath(root)) + os.sep
+    return os.path.relpath(ap, root).replace(os.sep, '/') if os.path.normcase(ap).startswith(r) else ap
 
 
 def plan_android(root):
@@ -264,16 +337,19 @@ def kept(root):
     return names
 
 
-def run(root=ROOT, android=False, dry_run=False, keys_file=None, env=None):
-    """Clean up; returns (bytes freed, paths deleted, paths that could not be deleted). One summary line."""
+def run(root=ROOT, android=False, dry_run=False, keys_file=None, env=None, deep=False):
+    """Clean up; returns (bytes freed, paths deleted, paths that could not be deleted). One summary line, and the
+    protocol's cleanup event (what was deleted and what was kept, with sizes and reasons)."""
     why = keep_all(root, env)
     if why:
         say(f'  cleanup: skipped ({why}); the setup\'s downloads and tools stay')
+        progress.emit('cleanup', freed=0, items=[], skipped=why)
         return 0, [], []
     root_n = os.path.normcase(os.path.abspath(root)) + os.sep
-    kf = default_keys_file(env) if keys_file is None else keys_file
-    freed, done, failed = 0, [], []
-    for path, reason in plan(root, android, kf, env):
+    kf = (recorded_keys_file(root) or default_keys_file(env)) if keys_file is None else keys_file
+    other = runstate.lock_held_by_other(root)   # another run's downloads may be in progress: their .part stay
+    freed, done, failed, items = 0, [], [], []
+    for path, reason in plan(root, android, kf, env, partial=not other, deep=deep):
         ap = os.path.abspath(path)
         if not (os.path.normcase(ap).startswith(root_n) or (kf and ap == os.path.abspath(kf))):
             continue   # never anything outside this folder but the key file
@@ -282,6 +358,7 @@ def run(root=ROOT, android=False, dry_run=False, keys_file=None, env=None):
             say(f'  would delete {os.path.relpath(ap, root) if os.path.normcase(ap).startswith(root_n) else ap}'
                 f' ({human(n)}: {reason})')
             freed += n; done.append(ap)
+            items.append({'path': _rel(root, ap), 'bytes': n, 'action': 'would_delete', 'why': reason})
             continue
         try:
             _remove(ap)
@@ -290,8 +367,10 @@ def run(root=ROOT, android=False, dry_run=False, keys_file=None, env=None):
         if os.path.lexists(ap):
             failed.append(ap)
             freed += n - size(ap)
+            items.append({'path': _rel(root, ap), 'bytes': n, 'action': 'failed', 'why': reason + ' (in use)'})
         else:
             freed += n; done.append(ap)
+            items.append({'path': _rel(root, ap), 'bytes': n, 'action': 'deleted', 'why': reason})
             if kf and ap == os.path.abspath(kf):
                 try:
                     os.rmdir(os.path.dirname(ap))   # keys/ when it is empty now
@@ -304,6 +383,11 @@ def run(root=ROOT, android=False, dry_run=False, keys_file=None, env=None):
     if failed:
         msg += f'; {len(failed)} in use, left for next time'
     say(msg + (' (DS_KEEP_SETUP_TOOLS=1 keeps everything)' if done and not dry_run else ''))
+    try:
+        items += kept_items(root, done if not dry_run else ())
+    except OSError:
+        pass
+    progress.emit('cleanup', freed=int(freed), items=items, deep=bool(deep), dry_run=bool(dry_run))
     return freed, done, failed
 
 
@@ -321,9 +405,12 @@ if __name__ == '__main__':
     root = ROOT
     if '--root' in a:
         i = a.index('--root'); root = os.path.abspath(a[i + 1]); del a[i:i + 2]
-    unknown = [x for x in a if x not in ('--dry-run', '--android', '-h', '--help')]
+    unknown = [x for x in a if x not in ('--dry-run', '--android', '--deep', '-h', '--help')]
     if unknown or '-h' in a or '--help' in a:
         say(__doc__)
         sys.exit(2 if unknown else 0)
-    safe_run(root=root, android='--android' in a, dry_run='--dry-run' in a)
+    if '--deep' in a and runstate.game_running(root):
+        say('  cleanup --deep: the game is running; close it first')
+        sys.exit(1)
+    safe_run(root=root, android='--android' in a, dry_run='--dry-run' in a, deep='--deep' in a)
     sys.exit(0)
