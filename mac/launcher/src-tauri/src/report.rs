@@ -583,9 +583,11 @@ mod tests {
 
     #[test]
     fn env_points_the_dumps_at_the_report() {
-        let env: BTreeMap<_, _> = env(Path::new("/r/x"), true).into_iter().collect();
+        // Path::join uses \ on Windows: compare with / everywhere
+        let slash = |v: Vec<(String, String)>| -> BTreeMap<String, String> { v.into_iter().map(|(k, v)| (k, v.replace('\\', "/"))).collect() };
+        let env = slash(env(Path::new("/r/x"), true));
         // without the trigger the pass capture stays off: it would run from the first frame
-        let plain: BTreeMap<_, _> = super::env(Path::new("/r/x"), false).into_iter().collect();
+        let plain = slash(super::env(Path::new("/r/x"), false));
         assert!(!plain.contains_key("RSX_ENGINE_PASS_DUMP") && !plain.contains_key("RSX_ENGINE_PASS_DUMP_TRIGGER"));
         assert_eq!(plain["PS3RECOMP_METAL_FRAME_DUMP"], "/r/x/frame.ppm");
         assert_eq!(env["RSX_ENGINE_PASS_DUMP_TRIGGER"], "/r/x/.dump-now");

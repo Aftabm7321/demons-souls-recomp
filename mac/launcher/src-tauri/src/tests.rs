@@ -417,8 +417,8 @@ fn window_picture_and_mods_reach_the_environment() {
         assert_eq!(e["DES_FULLSCREEN"], "1");
     }
     assert_eq!(e["PS3_WINDOW_ICON"], s(&icon), "the file: play.sh sets no PS3_VFS_ROOT for \"game\"");
-    assert!(e["PS3_MODS_DIR"].ends_with("demons-souls-recomp/mods"));
-    assert!(e["PS3_MODS_DUMP"].ends_with("demons-souls-recomp/texture-dump"));
+    assert!(e["PS3_MODS_DIR"].replace('\\', "/").ends_with("demons-souls-recomp/mods"));
+    assert!(e["PS3_MODS_DUMP"].replace('\\', "/").ends_with("demons-souls-recomp/texture-dump"));
     assert!(!e.contains_key("PS3_WINDOW_SIZE"), "the size stays DES_SIZE");
     // the defaults pass nothing but the icon, and nothing without the game files
     let e: BTreeMap<String, String> = launch_env(&Settings::default(), Some(&port), &InputEnv::default(), &all_features()).into_iter().collect();
