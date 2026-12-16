@@ -41,7 +41,8 @@ pub trait Sink: Send + Sync + 'static {
 
 /// A running child.
 pub struct Handle {
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// For logs and debugging (the job object, not the pid, is what stops it).
+    #[allow(dead_code)]
     pub pid: u32,
     job: Arc<Mutex<Option<win::Job>>>,
     cancel_file: PathBuf,
