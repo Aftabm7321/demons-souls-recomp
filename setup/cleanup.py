@@ -77,7 +77,12 @@ def keep_all(root, env=None):
 def recorded_keys_file(root):
     """The key file the setup recorded (logs/setup_state.json keys_file: tools/fetch_keys.py's last line)."""
     k = runstate.load_state(root).get('keys_file')
-    return k if isinstance(k, str) and k else None
+    if not (isinstance(k, str) and k):
+        return None
+    # only a file in tools/fetch_keys.py's own place (<data>/demons-souls-recomp/keys/self_keys.txt): with
+    # DES_SELF_KEYS the player named the file, and it is theirs (it stays, like any file outside this folder)
+    parts = os.path.normcase(os.path.abspath(k)).replace('\\', '/').split('/')
+    return k if parts[-3:] == ['demons-souls-recomp', 'keys', 'self_keys.txt'] else None
 
 
 def default_keys_file(env=None):

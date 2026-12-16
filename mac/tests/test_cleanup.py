@@ -220,6 +220,19 @@ class Cleanup(unittest.TestCase):
         # plan() is given no key file when nobody's default applies; a custom DES_SELF_KEYS is never deleted
         self.assertNotIn(os.path.abspath(self.keys), [p for p, _ in cleanup.plan(self.root, keys_file='')])
 
+    def test_recorded_key_file_named_by_the_player_stays(self):
+        # setup.py records fetch_keys.py's path; with DES_SELF_KEYS that is the player's own file
+        sys.path.insert(0, os.path.join(REPO, 'setup'))
+        import runstate
+        mine = os.path.join(self.tmp.name, 'my keys', 'ps3.txt')
+        make(self.tmp.name, ['my keys/ps3.txt'])
+        runstate.save_state(self.root, keys_file=mine)
+        self.assertIsNone(cleanup.recorded_keys_file(self.root))
+        self.run_cleanup(keys_file=None, env={'LOCALAPPDATA': os.path.join(self.tmp.name, 'appdata')})
+        self.assertTrue(os.path.exists(mine))
+        runstate.save_state(self.root, keys_file=self.keys)
+        self.assertEqual(cleanup.recorded_keys_file(self.root), self.keys)
+
     def test_default_key_file_follows_fetch_keys(self):
         sys.path.insert(0, os.path.join(REPO, 'tools'))
         import fetch_keys
