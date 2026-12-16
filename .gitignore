@@ -31,6 +31,8 @@
 /.venv/
 /setup/local_config.json
 /DemonsSoulsLauncher.exe
+/DemonsSoulsLauncher-classic.exe
+/DemonsSoulsLauncher.exe.old
 /DemonsSoulsLauncher.app/
 /launcher.ini
 /update_pending.txt

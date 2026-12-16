@@ -3,9 +3,12 @@
 
 Choose your disc image (BLUS-30443), paste its disc key if it is an encrypted (Redump) image, press Install.
 The rest is automatic:
-  1. the build tools: checked, and installed through your distribution's package manager after one
-     password prompt (pkexec); on SteamOS a "des-build" distrobox container is made for the compile
-     instead, since SteamOS itself has no compiler
+  1. the build tools: checked. CMake, Ninja and Python come portable into the port's folder (.venv, deps/python);
+     the compiler and the libraries the game links (clang, lld, SDL2, glslang, SPIRV-Tools, the Vulkan
+     headers, FFmpeg) are the distribution's: when they are missing they are installed through its package
+     manager after a question and one password prompt (pkexec) -- the one exception to "nothing installed"
+     (docs/NOTES.md fix 242; the AppImage needs none of them). On SteamOS a "des-build" distrobox container is
+     made for the compile instead, since SteamOS itself has no compiler
   2. linux/native/build.sh with every step -- game files from your image, the EBOOT decrypted, the
      toolkit, the recompiled code, the compile -- its "==> step" lines and ninja's [n/N] drive the
      progress
@@ -39,16 +42,15 @@ IN_CHECKOUT = os.path.isfile(os.path.join(HERE, 'build.sh')) and os.path.basenam
 DEFAULT_ROOT = (os.path.dirname(os.path.dirname(HERE)) if IN_CHECKOUT
                 else os.path.expanduser('~/DemonsSoulsRecomp-native'))
 
-# Build tools by distribution family: the packages linux/native/build.sh needs, Tk for the launcher.
+# Build tools by distribution family: the compiler and the libraries linux/native/build.sh links (and git).
+# CMake, Ninja (.venv) and Python with Tk (deps/python, get_python.sh) are not here: they come portable.
 PACKAGES = {
-    'arch': ['pacman', '-S', '--needed', '--noconfirm', 'clang', 'lld', 'cmake', 'ninja', 'sdl2', 'glslang',
-             'spirv-tools', 'vulkan-headers', 'vulkan-icd-loader', 'ffmpeg', 'python', 'git', 'tk'],
-    'debian': ['apt-get', 'install', '-y', 'clang', 'lld', 'cmake', 'ninja-build', 'libsdl2-dev', 'glslang-dev',
-               'glslang-tools', 'spirv-tools', 'libvulkan-dev', 'libavcodec-dev', 'libavutil-dev',
-               'python3-venv', 'python3-tk', 'git'],
-    'fedora': ['dnf', 'install', '-y', 'clang', 'lld', 'cmake', 'ninja-build', 'SDL2-devel', 'glslang-devel',
-               'spirv-tools-devel', 'vulkan-loader-devel', 'vulkan-headers', 'ffmpeg-free-devel', 'python3',
-               'python3-tkinter', 'git'],
+    'arch': ['pacman', '-S', '--needed', '--noconfirm', 'clang', 'lld', 'sdl2', 'glslang',
+             'spirv-tools', 'vulkan-headers', 'vulkan-icd-loader', 'ffmpeg', 'git'],
+    'debian': ['apt-get', 'install', '-y', 'clang', 'lld', 'libsdl2-dev', 'glslang-dev',
+               'glslang-tools', 'spirv-tools', 'libvulkan-dev', 'libavcodec-dev', 'libavutil-dev', 'git'],
+    'fedora': ['dnf', 'install', '-y', 'clang', 'lld', 'SDL2-devel', 'glslang-devel',
+               'spirv-tools-devel', 'vulkan-loader-devel', 'vulkan-headers', 'ffmpeg-free-devel', 'git'],
 }
 BOX_PACKAGES = ['clang', 'lld', 'cmake', 'ninja', 'sdl2-compat', 'glslang', 'spirv-tools', 'vulkan-headers',
                 'vulkan-radeon', 'vulkan-intel', 'ffmpeg', 'python', 'git']
@@ -118,9 +120,8 @@ def main():
         import tkinter as tk
         from tkinter import ttk, filedialog, messagebox
     except ImportError:
-        print('The installer needs Tk for Python (tkinter). Run linux/native/install.sh, which installs it, or: '
-              'Debian / Ubuntu: sudo apt install python3-tk; Fedora: sudo dnf install python3-tkinter; '
-              'Arch: sudo pacman -S tk.')
+        print('The installer needs Python with Tk (tkinter). Run linux/native/install.sh: it downloads a portable '
+              'Python that has it into deps/python (nothing is installed system-wide).')
         return 1
 
     root = tk.Tk()
@@ -423,8 +424,8 @@ def main():
         pk = PACKAGES.get(family)
         if not pk:
             return fail((why + ' ' if why else '') + 'Install the build tools your distribution names for: clang, lld, '
-                        'cmake, ninja, SDL2, glslang, SPIRV-Tools, the Vulkan headers, FFmpeg (libavcodec), Python 3 '
-                        'with venv and Tk, git. Then press Install again.')
+                        'SDL2, glslang, SPIRV-Tools, the Vulkan headers, FFmpeg (libavcodec), git. Then press Install '
+                        'again.')
         line = ' '.join(pk)
         if not shutil.which('pkexec'):
             return fail('Missing build tools. Install them in a terminal, then press Install again:\n  sudo ' + line)

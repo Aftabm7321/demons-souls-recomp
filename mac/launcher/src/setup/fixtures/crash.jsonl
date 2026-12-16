@@ -1,0 +1,8 @@
+@@DS {"v":1,"t":1797380000.0,"ev":"hello","op":"install","kit":"v1.9.0","pid":4242,"python":"3.13.17","root":"D:\\Games\\DemonsSouls"}
+@@DS {"v":1,"t":1797380001.0,"ev":"plan","op":"install","steps":[{"id":"venv","title":"Python packages","weight":2,"state":"done"},{"id":"game","title":"Game files","weight":12,"state":"done"},{"id":"decrypt","title":"Decrypt the game","weight":1,"state":"done"},{"id":"toolkit","title":"Recompiler","weight":3,"state":"done"},{"id":"lift","title":"Recompile the game code","weight":15,"state":"todo"},{"id":"patch","title":"Apply the port's edits","weight":1,"state":"todo"},{"id":"compiler","title":"Compiler","weight":8,"state":"done"},{"id":"build","title":"Build the game","weight":55,"state":"todo"},{"id":"launcher","title":"Launcher","weight":1,"state":"todo"},{"id":"cleanup","title":"Clean up","weight":1,"state":"todo"}]}
+@@DS {"v":1,"t":1797380002.0,"ev":"step","id":"venv","state":"skip","why":"done"}
+@@DS {"v":1,"t":1797380003.0,"ev":"step","id":"lift","state":"start"}
+@@DS {"v":1,"t":1797380060.0,"ev":"progress","id":"lift","done":64,"total":128,"unit":"chunks"}
+lift: chunk 64/128
+Windows fatal exception: code 0xc0000409
+@@EXIT {"code": 3221226505, "sawDone": false}

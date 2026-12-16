@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import { CONSOLE_LANGS, Key, Lang, lang, setLang, t, translateDom } from "./i18n";
+import { CONSOLE_LANGS, Key, Lang, currentOs, lang, setLang, setOs, t, translateDom } from "./i18n";
 import { initControls, renderControls, showControls } from "./controls";
 import { PICK_IDS, RebuildProgress } from "./progress";
 import { initSaves, refresh as refreshSaves, render as renderSaves } from "./saves";
@@ -11,6 +11,9 @@ import { initMods, refreshMods, renderMods } from "./mods";
 import { initTrophies, refreshTrophies, renderTrophies } from "./trophies";
 import { flashSaved, human } from "./ui";
 import { showCredits } from "./credits";
+import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, relabelWindowsSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
+import { RebuildOutcome, compileFraction, outcomeOf, renderRebuildResult } from "./rebuildResult";
+import { resolveGo, withOpen } from "./nav";
 
 // ---- types shared with src-tauri/src/lib.rs (camelCase) ----------------------
 export interface Settings {
@@ -21,6 +24,14 @@ export interface Settings {
   movies: boolean;
   charName: string;
   skipIntro: boolean;
+  gameCopy: string;
+  brSouls: string;
+  godMode: boolean;
+  easyMode: boolean;
+  omniroll: boolean;
+  manaRegen: boolean;
+  coop: string;
+  coopJoin: string;
   windowSize: string;
   windowMode: string;
   display: string;
@@ -66,6 +77,20 @@ export interface Settings {
   saveBackupsKeep: number;
   autoUpdateCheck: boolean;
   install: InstallInputs;
+  /** The Play page's folded sections that are open (details.more ids). */
+  uiOpen: string[];
+  /** Windows only (launcher.ini, the classic launcher's choices): fps "custom"'s rate and the rest. */
+  customFps: number;
+  vrr: boolean;
+  powerSave: boolean;
+  hdr: string;
+  pinCores: boolean;
+  shadowScale: boolean;
+  keysByLetter: boolean;
+  record: boolean;
+  noRebuild: boolean;
+  gpuWarm: boolean;
+  texDump: boolean;
 }
 interface Builds {
   root: string;
@@ -108,12 +133,13 @@ interface Status {
   dataRoot: string;
   hostSupported: boolean;
   os: string;
+  osName: string;
   appBundle: string | null;
   finderIcon: boolean;
   version: string;
   /** The feature markers (environment variable names) the build contains. */
   features: string[];
-  /** libavcodec for the movies, as mac/play.sh finds it. */
+  /** libavcodec for the movies, as mac/play.sh finds it (the Mac and Linux; Windows uses Media Foundation). */
   ffmpeg: string | null;
 }
 interface CheckItem {
@@ -197,49 +223,117 @@ let rebuildRunning = false;
 const progress = new RebuildProgress();
 
 // ---- navigation ----------------------------------------------------------------
-let advancedTab = "install";
+// Play is one open page: the everyday settings in cards, the rarer ones in folded sections
+// (details.more) under them. Saves & trophies, Controls, Updates and Credits are pages of their own.
 
-function showView(view: string, tab?: string) {
+function showView(view: string) {
   document.querySelectorAll<HTMLElement>(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
   document.querySelectorAll<HTMLElement>(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   document.querySelector("main")!.scrollTop = 0;
-  if (view === "home") refreshStatus();
-  if (view === "graphics") {
+  if (view === "home") {
+    refreshStatus();
     refreshScreens();
-    refreshMods();
-  }
-  if (view === "performance") refreshShaderCache();
-  if (view === "game") {
     refreshGame();
+    moreSections().forEach((d) => d.open && moreOpened(d.id));
+  }
+  if (view === "saves") {
     refreshSaves();
     refreshTrophies();
   }
   showControls(view === "controls");
-  if (view === "advanced") showTab(tab ?? advancedTab);
-  if (view === "credits") showCredits();
-}
-
-function showTab(tab: string) {
-  advancedTab = tab;
-  document.querySelectorAll<HTMLElement>(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  document.querySelectorAll<HTMLElement>(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
-  if (tab === "env") updatePreview();
-  if (tab === "log") showLog();
-  if (tab === "updates") renderUpdates();
-  if (tab === "diagnostics") refreshReport();
-  if (tab === "install") {
+  if (view === "updates") {
+    renderUpdates();
     refreshPrereqs();
     renderPort();
   }
+  if (view === "credits") showCredits();
+}
+
+/** A page by name, old names included (nav.ts): opens the folded section it is in and scrolls to it. */
+function goTo(name: string): boolean {
+  const to = resolveGo(name);
+  if (!to) return false;
+  showView(to.view);
+  const fold = to.open ? document.getElementById(to.open) : null;
+  if (fold instanceof HTMLDetailsElement && !fold.open) {
+    // opened for this visit only (a --view run, a link): the next start shows it as the player left it
+    navOpened.add(fold.id);
+    fold.open = true;
+  }
+  const anchor = document.getElementById(to.anchor ?? to.open ?? "");
+  if (anchor) requestAnimationFrame(() => anchor.scrollIntoView({ block: "start" }));
+  return true;
+}
+
+const moreSections = () => Array.from(document.querySelectorAll<HTMLDetailsElement>("details.more"));
+/** Folded sections goTo opened: their toggle is not saved in settings.uiOpen. */
+const navOpened = new Set<string>();
+/** Troubleshooting's body is on screen (scrolled into the window), not only open. */
+let troubleInView = true;
+const troubleOpen = () => $<HTMLDetailsElement>("more-trouble").open && $("view-home").classList.contains("active") && troubleInView;
+
+/** What a folded section shows is read when it opens. */
+function moreOpened(id: string) {
+  if (id === "more-trouble") {
+    showLog();
+    refreshReport();
+    updatePreview();
+  }
+  if (id === "more-mods") refreshMods();
+  if (id === "more-window") refreshShaderCache();
+  if (id === "more-status") refreshGame();
+}
+
+/** Each folded section opens as it was left (settings.uiOpen). */
+function initMoreSections() {
+  for (const d of moreSections()) {
+    d.open = (settings.uiOpen ?? []).includes(d.id);
+    d.addEventListener("toggle", () => {
+      const was = settings.uiOpen ?? [];
+      const now = withOpen(was, d.id, d.open);
+      const fromNav = navOpened.delete(d.id) && d.open;
+      if (!fromNav && now.join() !== was.join()) {
+        settings.uiOpen = now;
+        persist();
+      }
+      if (d.open) moreOpened(d.id);
+    });
+  }
+  // the debug sessions and the variables are read again when Troubleshooting scrolls into view, not
+  // while it is open far below the cards
+  if (typeof IntersectionObserver !== "undefined") {
+    troubleInView = false;
+    new IntersectionObserver((es) => {
+      const was = troubleInView;
+      troubleInView = es.some((e) => e.isIntersecting);
+      if (troubleInView && !was && troubleOpen()) {
+        refreshSessions();
+        updatePreview();
+      }
+    }).observe(document.querySelector("#more-trouble > .more-body")!);
+  }
+}
+
+/** The everyday cards show only the setting's name: its hint (and a note that the build lacks it)
+ *  go in the tooltip, and stay in the page for screen readers (visually hidden, the control's
+ *  aria-describedby). */
+let hintSeq = 0;
+function compactTooltips() {
+  document.querySelectorAll<HTMLElement>(".set-card .opt-text").forEach((txt) => {
+    const name = txt.querySelector(".opt-label")?.textContent?.trim() ?? "";
+    const parts = Array.from(txt.querySelectorAll<HTMLElement>(":scope > .hint, :scope > .small, .pill"))
+      .filter((h) => !h.classList.contains("hidden") && h.textContent?.trim());
+    txt.title = [name, ...parts.map((h) => h.textContent!.trim())].join("\n\n");
+    const control = txt.parentElement?.querySelector<HTMLElement>(":scope > select, :scope > input, :scope > .switch > input");
+    if (!control) return;
+    const ids = parts.filter((h) => !h.classList.contains("pill")).map((h) => (h.id ||= `opt-hint-${++hintSeq}`));
+    if (ids.length) control.setAttribute("aria-describedby", ids.join(" "));
+    else control.removeAttribute("aria-describedby");
+  });
 }
 
 document.querySelectorAll<HTMLElement>(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view!)));
-document.querySelectorAll<HTMLElement>(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab!)));
-document.querySelectorAll<HTMLElement>("[data-go]").forEach((b) =>
-  b.addEventListener("click", () => {
-    const [view, tab] = b.dataset.go!.split(":");
-    showView(view, tab);
-  }));
+document.querySelectorAll<HTMLElement>("[data-go]").forEach((b) => b.addEventListener("click", () => goTo(b.dataset.go!)));
 document.querySelectorAll<HTMLElement>("[data-url]").forEach((b) =>
   b.addEventListener("click", () => invoke("open_url", { url: b.dataset.url })));
 
@@ -288,8 +382,7 @@ $("sc-clear").addEventListener("click", async () => {
   }
 });
 
-/** A setting can have more than one control (Home's quick settings repeat a
- * few of the pages'): after every change each control is set again. */
+/** After every change each control is set again (a change can move others: the profile, boss rush). */
 const syncers: (() => void)[] = [];
 function syncAll() {
   for (const f of syncers) f();
@@ -297,7 +390,17 @@ function syncAll() {
 }
 
 const WINDOW_SIZES = ["", "1600x900", "1920x1080", "2560x1440", "3840x2160"];
-const FPS_RATES = ["60", "30"];
+/** The Frame rate list: the Mac and Linux builds have 60 and 30; Windows has the classic's whole list. */
+const FPS_RATES: Record<string, Key> = { "60": "settings.fps60", "30": "settings.fps30" };
+const FPS_RATES_WIN: Record<string, Key> = {
+  auto: "settings.fpsAuto", "30": "settings.fps30", "50": "settings.fps50", "60": "settings.fps60", unlimited: "settings.fpsUnlimited", custom: "settings.fpsCustom",
+};
+const fpsRates = () => (currentOs() === "windows" ? FPS_RATES_WIN : FPS_RATES);
+/** The rate as the header says it. */
+function fpsLabel(): string {
+  if (settings.fps === "custom") return `${settings.customFps || 72} fps`;
+  return t(fpsRates()[settings.fps] ?? "settings.fps60");
+}
 
 function fillFixedSelects() {
   document.querySelectorAll<HTMLSelectElement>("select.size-select").forEach((sel) => {
@@ -310,7 +413,7 @@ function fillFixedSelects() {
     }
   });
   document.querySelectorAll<HTMLSelectElement>("select.fps-select").forEach((sel) => {
-    sel.replaceChildren(...FPS_RATES.map((v) => new Option(t(v === "60" ? "settings.fps60" : "settings.fps30"), v)));
+    sel.replaceChildren(...Object.entries(fpsRates()).map(([v, k]) => new Option(t(k), v)));
   });
   const gl = $<HTMLSelectElement>("game-lang");
   gl.innerHTML = "";
@@ -454,6 +557,11 @@ function renderFeatures() {
       show(note, missing);
     }
   });
+  document.querySelectorAll<HTMLElement>("details.more[data-hide-if-off]").forEach((d) => {
+    const parts = Array.from(d.querySelectorAll<HTMLElement>("[data-feature]:not(option)"));
+    show(d, !parts.length || parts.some((p) => !p.classList.contains("feature-off")));
+  });
+  compactTooltips();
   lockFeatures();
 }
 
@@ -469,12 +577,39 @@ function bindSettings() {
   bindCheck("game-icon", "gameIcon");
   bindCheck("gamma-on", "gammaOverride");
   bindCheck("show-fps", "showFps");
-  bindCheck("q-fps", "showFps");
   bindCheck("keep-awake", "keepAwake");
-  bindCheck("q-awake", "keepAwake");
   bindCheck("pad-log", "padLog");
   bindCheck("video", "movies");
   bindCheck("skip-intro", "skipIntro");
+  bindSelect("game-copy", "gameCopy");
+  bindSelect("br-souls", "brSouls");
+  bindSelect("coop", "coop");
+  bindText("coop-join", "coopJoin");
+  bindCheck("god-mode", "godMode");
+  bindCheck("easy-mode", "easyMode");
+  bindCheck("omniroll", "omniroll");
+  bindCheck("mana-regen", "manaRegen");
+  syncers.push(renderPlayMode);
+  // Windows (launcher.ini): the classic launcher's own choices
+  for (const [id, key] of [
+    ["vrr", "vrr"], ["power-save", "powerSave"], ["pin-cores", "pinCores"], ["shadow-scale", "shadowScale"], ["keys-by-letter", "keysByLetter"],
+    ["record", "record"], ["no-rebuild", "noRebuild"], ["gpu-warm", "gpuWarm"], ["tex-dump", "texDump"],
+  ] as const) bindCheck(id, key);
+  bindSelect("hdr", "hdr");
+  const customFps = $<HTMLInputElement>("custom-fps");
+  const customSync = () => {
+    customFps.value = String(settings.customFps || 72);
+    show($("custom-fps-row"), currentOs() === "windows" && settings.fps === "custom");
+  };
+  syncers.push(customSync);
+  customSync();
+  customFps.addEventListener("change", () => {
+    const n = Math.round(Number(customFps.value));
+    settings.customFps = Number.isFinite(n) && n > 0 ? Math.min(240, Math.max(31, n)) : 72;
+    syncAll();
+    persist(() => renderHome());
+  });
+  syncers.push(renderFfmpegWarn);
   bindCheck("verbose-log", "verboseLog");
   bindCheck("update-auto", "autoUpdateCheck");
   bindCheck("mouse-on", "mouse");
@@ -492,10 +627,8 @@ function bindSettings() {
   bindSelect("upscale", "upscale");
   bindSelect("lut-preset", "lutPreset");
   bindSelect("fps-rate", "fps");
-  bindSelect("q-fps-rate", "fps");
   bindSelect("input-mode", "inputMode");
   bindSelect("window-size", "windowSize");
-  bindSelect("q-window-size", "windowSize");
   bindSelect("game-lang", "gameLang");
   bindSelect("aa", "aa");
   bindSelect("aniso", "aniso");
@@ -577,6 +710,7 @@ function bindSettings() {
       install: settings.install,
       saveBackupsKeep: settings.saveBackupsKeep,
       charName: settings.charName,
+      uiOpen: settings.uiOpen,
     };
     Object.assign(settings, DEFAULTS, keep);
     await invoke("save_settings", { settings });
@@ -591,6 +725,14 @@ const DEFAULTS: Partial<Settings> = {
   fps: "60",
   movies: true,
   skipIntro: false,
+  gameCopy: "game",
+  brSouls: "1",
+  godMode: false,
+  easyMode: false,
+  omniroll: false,
+  manaRegen: false,
+  coop: "off",
+  coopJoin: "",
   windowSize: "",
   windowMode: "windowed",
   display: "",
@@ -634,6 +776,17 @@ const DEFAULTS: Partial<Settings> = {
   rebuildSteps: [],
   jobs: 0,
   autoUpdateCheck: true,
+  customFps: 72,
+  vrr: false,
+  powerSave: false,
+  hdr: "",
+  pinCores: true,
+  shadowScale: false,
+  keysByLetter: false,
+  record: true,
+  noRebuild: false,
+  gpuWarm: false,
+  texDump: false,
 };
 
 function syncDependent() {
@@ -692,6 +845,8 @@ function applyLang(l: Lang) {
   renderSessions();
   renderLog();
   renderUpdates();
+  relabelWindowsSetup();
+  compactTooltips();
 }
 
 // ---- the Dock / Finder icon from the disc ----------------------------------------
@@ -723,6 +878,7 @@ async function refreshStatus() {
   const s = await invoke<Status>("get_status");
   if (seq !== statusSeq) return;
   status = s;
+  if (s.os !== currentOs()) applyOs(s);
   gameRunning = s.gameRunning;
   rebuildRunning = s.rebuildRunning || rebuildRunning;
   $("app-version").textContent = `v${s.version}`;
@@ -734,6 +890,47 @@ async function refreshStatus() {
   refreshSteam();
 }
 
+/** World and Co-op: boss rush's souls only with boss rush; co-op not with boss rush; Join's code box
+ *  only with Join; Host shows this PC's join code on its network. */
+let coopCode: string | null | undefined;
+function renderPlayMode() {
+  const br = settings.gameCopy === "bossrush";
+  show($("br-souls-row"), br);
+  $<HTMLSelectElement>("coop").disabled = br;
+  show($("coop-join-row"), !br && settings.coop === "join");
+  const host = !br && settings.coop === "host";
+  if (host && coopCode === undefined) {
+    coopCode = null;
+    invoke<string | null>("coop_lan_code").then((c) => {
+      coopCode = c;
+      renderPlayMode();
+    }).catch(() => {});
+  }
+  $("coop-code").textContent = host && coopCode ? " " + t("settings.coopCode", { code: coopCode }) : "";
+}
+
+/** The system the launcher runs on: its words (i18n forOs), and the rows only one system has
+ *  (data-os="macos" etc., a space-separated list) shown there alone. */
+function applyOs(s: Status) {
+  setOs(s.os);
+  document.documentElement.dataset.os = s.os;
+  document.querySelectorAll<HTMLElement>("[data-os]").forEach((el) => {
+    if (el === document.documentElement) return;
+    const here = (el.dataset.os ?? "").split(/\s+/).includes(s.os);
+    el.classList.toggle("hidden", !here);
+    // an <option> of one system only: not offered elsewhere (hidden is not enough in every web view)
+    if (el instanceof HTMLOptionElement) el.disabled = !here;
+  });
+  const sub = document.querySelector<HTMLElement>(".brand-sub");
+  if (sub) sub.textContent = `recomp · ${s.osName}`;
+  translateDom();
+  // the lists and words that depend on the system (the Frame rate list, "this PC's language")
+  fillFixedSelects();
+  fillScreens();
+  syncAll();
+  compactTooltips();
+}
+
 const TITLE_ID = "BLUS30443";
 
 /** What keeps Play from working, the first one only. */
@@ -741,17 +938,21 @@ function blocker(): { title: Key; text: string; act: Key; run: () => void } | nu
   if (!status || !status.hostSupported) return null;
   const b = status.builds;
   if ((!b || !b.ok) && installCard()) return null; // the Install the game card says it all
+  // Windows: the Setup view installs and repairs (src/setup)
+  if ((!b || !b.ok) && setupSupported()) {
+    return { title: "block.builds", text: t("block.noPort"), act: "block.buildsAct", run: () => void openSetup() };
+  }
   if (!b || !b.ok) {
     return {
       title: "block.builds",
       text: b ? t("block.buildsText", { dir: tilde(b.root), missing: b.missing.join(", ") }) : t("block.noPort"),
       act: "block.buildsAct",
-      run: () => showView("advanced", "install"),
+      run: () => void goTo("updates:install"),
     };
   }
   const g = status.game;
   if (g.root && !g.ours) {
-    return { title: "block.notOurs", text: t("block.notOursText", { id: g.titleId || "?", dir: tilde(g.root) }), act: "block.buildsAct", run: () => showView("advanced", "install") };
+    return { title: "block.notOurs", text: t("block.notOursText", { id: g.titleId || "?", dir: tilde(g.root) }), act: "block.buildsAct", run: () => void goTo("updates:install") };
   }
   return null;
 }
@@ -769,7 +970,7 @@ function renderHome() {
   $("game-id").textContent = `${g.titleId || TITLE_ID} · ${t("home.version")} ${g.appVer || "01.00"}`;
   const meta: string[] = [];
   if (b?.builtAt) meta.push(`${t("home.builtAt")} ${new Date(b.builtAt * 1000).toLocaleString(lang())}`);
-  meta.push(t(settings.fps === "30" ? "settings.fps30" : "settings.fps60"));
+  meta.push(fpsLabel());
   $("game-meta").textContent = meta.join(" · ");
 
   const block = blocker();
@@ -795,21 +996,18 @@ function renderHome() {
   renderReport();
   renderUpdates();
 
+  // the last save, one line in the header: the character, the area, when
   const s = status.lastSave;
   const box = $("save-info");
-  box.innerHTML = "";
-  if (!s) {
-    box.textContent = t("home.noSave");
-    box.classList.add("muted");
-  } else {
-    box.classList.remove("muted");
-    const st = document.createElement("strong");
-    st.textContent = s.subtitle || s.title || s.name;
-    const w = document.createElement("div");
-    w.className = "small";
-    w.textContent = (s.subtitle && s.title ? `${s.title} · ` : "") + (s.modified ? new Date(s.modified * 1000).toLocaleString(lang()) : "");
-    box.append(st, w);
+  box.replaceChildren();
+  box.classList.toggle("muted", !s);
+  if (!s) box.textContent = t("home.noSave");
+  else {
+    const st = el("strong", "", s.subtitle || s.title || s.name);
+    const rest = [s.subtitle && s.title ? s.title : "", s.modified ? new Date(s.modified * 1000).toLocaleString(lang()) : ""].filter(Boolean);
+    box.append(st, rest.length ? ` · ${rest.join(" · ")}` : "");
   }
+  box.title = box.textContent ?? "";
 }
 
 function renderStatusList() {
@@ -830,7 +1028,8 @@ function renderStatusList() {
     gameRunning || b?.ok ? "ok-text" : "warn-text",
   ]);
   rows.push(["home.st.disc", g.root ? (g.extracted ? tilde(g.root) : t("home.st.partial")) : t("home.st.noDisc"), g.root && g.extracted ? undefined : "warn-text"]);
-  rows.push(["home.st.movies", status.ffmpeg ? (settings.movies ? t("home.st.moviesOn") : t("settings.off")) : t("home.st.noFfmpeg"), status.ffmpeg || !settings.movies ? undefined : "warn-text"]);
+  const decoder = !!status.ffmpeg || status.os === "windows"; // Windows: Media Foundation
+  rows.push(["home.st.movies", decoder ? (settings.movies ? t(status.ffmpeg ? "home.st.moviesOn" : "home.st.moviesOnWin") : t("settings.off")) : t("home.st.noFfmpeg"), decoder || !settings.movies ? undefined : "warn-text"]);
   if (b) rows.push(["home.st.port", tilde(b.root)]);
   const dl = $("status-list");
   dl.replaceChildren();
@@ -867,6 +1066,8 @@ $("play").addEventListener("click", async () => {
     await invoke("stop_game").catch((e) => ($("home-msg").textContent = String(e)));
     return;
   }
+  // Windows: run.py status first; a stale build gets the plan card instead (gui_design.md 3.8)
+  if (setupSupported() && (await playChecked().catch(() => false))) return;
   await startGame(false);
 });
 
@@ -883,10 +1084,7 @@ $("make-shortcut").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
-$("go-saves").addEventListener("click", () => {
-  showView("game");
-  $("saves-section").scrollIntoView({ behavior: "smooth", block: "start" });
-});
+$("go-saves").addEventListener("click", () => showView("saves"));
 $("open-saves").addEventListener("click", async () => {
   const p = await invoke<Record<string, string>>("log_paths");
   if (status?.lastSave?.folder ?? p.saves) invoke("reveal", { path: status?.lastSave?.folder ?? p.saves });
@@ -916,7 +1114,20 @@ function renderGame() {
   st.textContent = g.root ? (g.ours ? (g.extracted ? `${g.titleId} ${g.appVer}`.trim() : t("disc.partial")) : t("disc.notOurs")) : t("disc.notMounted");
   $("disc-image").textContent = g.image ? t("disc.fromImage", { img: tilde(g.image) }) : "";
   show($("disc-open"), !!g.root);
-  $("ffmpeg-state").textContent = status.ffmpeg ? t("settings.ffmpegFound", { path: tilde(status.ffmpeg) }) : t("settings.ffmpegMissing");
+  // Windows plays the movies through Media Foundation: no FFmpeg to find
+  $("ffmpeg-state").textContent = status.os === "windows" ? "" : status.ffmpeg ? t("settings.ffmpegFound", { path: tilde(status.ffmpeg) }) : t("settings.ffmpegMissing");
+  renderFfmpegWarn();
+  compactTooltips();
+}
+
+/** Movies on and no FFmpeg (they are skipped): a line on the World card. The Mac and Linux only
+ *  (Windows decodes them with Media Foundation), on Linux once there is a build. */
+function renderFfmpegWarn() {
+  const warn = $("ffmpeg-warn");
+  const known = status?.os === "macos" || (status?.os === "linux" && !!status?.builds?.eboot);
+  const missing = !!status && known && !status.ffmpeg && settings.movies;
+  warn.textContent = missing ? t("settings.ffmpegMissing") : "";
+  show(warn, missing);
 }
 
 $("disc-open").addEventListener("click", () => status?.game.root && invoke("reveal", { path: status.game.root }));
@@ -1017,7 +1228,7 @@ async function refreshReport() {
     window.clearInterval(reportPoll);
     reportPoll = 0;
   }
-  if (advancedTab === "diagnostics") refreshSessions();
+  if (troubleOpen()) refreshSessions();
 }
 
 function renderReport() {
@@ -1197,7 +1408,7 @@ let cltWait = 0;
 /** The card shows on macOS while nothing is built, or while an install runs or
  * has just ended. */
 function installCard(): boolean {
-  if (!status || !status.hostSupported || status.os !== "macos") return false;
+  if (!status || !status.hostSupported || setupSupported()) return false;
   return !status.builds?.ok || (progress.kind === "install" && (rebuildRunning || installOutcome !== ""));
 }
 
@@ -1377,7 +1588,7 @@ async function installGame() {
     rebuildRunning = true;
   } catch (e) {
     const err = String(e);
-    msg.textContent = err === "clt" ? t("inst.clt") : err === "brew" ? t("inst.brewNeeded", { cmd: `brew install ${installFacts?.brewMissing.join(" ") || "cmake ninja sdl2 glslang spirv-cross ffmpeg"}` }) : err.startsWith("disk:") ? t("inst.diskLow", { free: err.slice(5), gb: installFacts?.needGb ?? 14 }) : err;
+    msg.textContent = err === "clt" ? t("inst.clt") : err === "brew" ? t("inst.brewNeeded", { cmd: `brew install ${installFacts?.brewMissing.join(" ") || "sdl2 glslang spirv-cross ffmpeg"}` }) : err.startsWith("disk:") ? t("inst.diskLow", { free: err.slice(5), gb: installFacts?.needGb ?? 14 }) : err;
   } finally {
     installBusy = false;
     renderProgress();
@@ -1385,7 +1596,7 @@ async function installGame() {
   }
 }
 
-/** brew install of what is missing, followed in Advanced's log; true when it ended well. */
+/** brew install of what is missing, followed in Updates > Install / rebuild; true when it ended well. */
 let brewDone: ((ok: boolean) => void) | null = null;
 function brewInstall(): Promise<boolean> {
   const pre = $("setup-log");
@@ -1629,7 +1840,8 @@ function renderPort() {
   }
   // the rebuild card: only for a checkout that has mac/rebuild.sh
   const canRebuild = !!b?.rebuildSh;
-  $<HTMLButtonElement>("start").disabled = rebuildRunning || !canRebuild || gameRunning;
+  $<HTMLButtonElement>("start").disabled = rebuildRunning || !canRebuild || gameRunning || setupBusy();
+  show($("steps-pick"), !setupRebuilds());
   $("run-lead-extra")?.remove();
   if (!canRebuild) {
     const p = el("p", "hint warn-text", t("run.needRepo"));
@@ -1648,7 +1860,7 @@ function setPortDir(p: string) {
 }
 
 async function pickPortDir() {
-  showView("advanced", "install");
+  goTo("updates:install");
   const p = await open({ directory: true, title: t("port.title"), defaultPath: settings.portDir || undefined });
   if (typeof p === "string") setPortDir(p);
 }
@@ -1691,6 +1903,43 @@ $("jobs").addEventListener("change", () => {
   persist();
 });
 
+/** Rebuild: a kit with setup\run.py goes through the Setup view (build --plan-only, the plan card,
+ *  build, the finished screen); anything else runs the old runner here, with its result on top. */
+function rebuild() {
+  if (setupRebuilds()) {
+    // run.py build rebuilds every step; Parallel jobs carries over (0 = the Setup view's own choice)
+    void rebuildInSetup(settings.jobs || 0);
+    return;
+  }
+  goTo("updates:install");
+  void startRebuild();
+}
+
+// the old runner's result card (src/rebuildResult.ts), at the top of Install / rebuild
+let rebuildOutcome: RebuildOutcome | null = null;
+let rebuildTicker = 0;
+function renderRebuildCard() {
+  if (progress.kind === "rebuild" && rebuildRunning) {
+    // the steps' share, or the compile's own k/N when the output marks no steps (Windows' BUILD.bat)
+    const f = Math.max(progress.fraction(), compileFraction(progress.log) ?? 0);
+    const known = f > 0 || progress.steps.some((s) => s.state !== "pending");
+    rebuildOutcome = { kind: "running", secs: progress.started ? (Date.now() - progress.started) / 1000 : 0, pct: known ? Math.floor(f * 100) : null };
+    if (!rebuildTicker) rebuildTicker = window.setInterval(renderRebuildCard, 1000);
+  } else if (rebuildTicker) {
+    window.clearInterval(rebuildTicker);
+    rebuildTicker = 0;
+  }
+  renderRebuildResult($("rebuild-result"), rebuildOutcome, {
+    cancel: () => $("cancel").click(),
+    copyLog: () => void navigator.clipboard.writeText(progress.log.join("\n")),
+    showLog: () => $("log").scrollIntoView({ behavior: "smooth", block: "center" }),
+    dismiss: () => {
+      rebuildOutcome = null;
+      renderRebuildCard();
+    },
+  });
+}
+
 async function startRebuild() {
   const steps = settings.rebuildSteps?.length ? settings.rebuildSteps : [];
   if (!steps.length && !(await ask(t("run.askAll"), { title: t("run.start"), kind: "info" }))) return;
@@ -1698,16 +1947,19 @@ async function startRebuild() {
   progress.reset(steps);
   $("log").textContent = "";
   $("install-msg").textContent = "";
+  rebuildOutcome = null;
   try {
     await invoke("start_rebuild", { req: { steps, jobs: settings.jobs || null } });
     rebuildRunning = true;
   } catch (e) {
     $("install-msg").textContent = String(e);
+    rebuildOutcome = { kind: "startFailed", error: String(e) };
   }
   renderProgress();
   renderHome();
+  $("rebuild-result").scrollIntoView({ block: "nearest" });
 }
-$("start").addEventListener("click", startRebuild);
+$("start").addEventListener("click", rebuild);
 $("cancel").addEventListener("click", () => {
   progress.cancelled = true;
   invoke("cancel_rebuild");
@@ -1716,7 +1968,9 @@ $("copy-log").addEventListener("click", () => navigator.clipboard.writeText(prog
 
 function renderProgress() {
   show($("cancel"), rebuildRunning);
-  $<HTMLButtonElement>("start").disabled = rebuildRunning || !status?.builds?.rebuildSh || gameRunning;
+  $<HTMLButtonElement>("start").disabled = rebuildRunning || !status?.builds?.rebuildSh || gameRunning || setupBusy();
+  // a kit with setup\run.py rebuilds through the Setup view, which always runs every step
+  show($("steps-pick"), !setupRebuilds());
   const steps = $("steps");
   steps.innerHTML = "";
   for (const s of progress.steps) {
@@ -1734,6 +1988,7 @@ function renderProgress() {
     ? `${Math.floor(frac * 100)}%` + (eta !== null ? ` · ${t("install.eta", { min: Math.max(1, Math.round(eta)) })}` : "")
     : "";
   renderInstall();
+  renderRebuildCard();
 }
 
 let frame = 0;
@@ -1758,6 +2013,7 @@ listen<number>("rebuild-exit", (ev) => {
   else msg.textContent = t("install.failed", { code });
   msg.className = code === 0 ? "ok" : "bad";
   progress.finish(code === 0);
+  if (progress.kind === "rebuild") rebuildOutcome = outcomeOf(code, progress.cancelled, (Date.now() - progress.started) / 1000, progress.log);
   if (progress.kind === "install") {
     installOutcome = progress.cancelled ? "cancelled" : code === 0 ? "done" : "failed";
     $("inst-msg").textContent = installOutcome === "done" ? t("inst.done") : installOutcome === "cancelled" ? t("inst.cancelled") : "";
@@ -1783,7 +2039,7 @@ listen<number>("game-exit", (ev) => {
   $("home-msg").textContent = t("home.exited", { code: ev.payload });
   refreshStatus();
   refreshReport();
-  if ($("tab-log").classList.contains("active")) showLog();
+  if (troubleOpen()) showLog();
 });
 
 // ---- start ---------------------------------------------------------------------
@@ -1820,15 +2076,13 @@ async function main() {
   });
   initUpdates({
     auto: () => settings.autoUpdateCheck ?? true,
-    busy: () => rebuildRunning || gameRunning,
-    canRebuild: () => !rebuildRunning && !gameRunning && !!status?.builds?.rebuildSh,
-    rebuild: () => {
-      showView("advanced", "install");
-      startRebuild();
-    },
+    busy: () => rebuildRunning || gameRunning || setupBusy(),
+    canRebuild: () => !rebuildRunning && !gameRunning && !setupBusy() && !!status?.builds?.rebuildSh,
+    rebuild,
     pull: async () => {
-      showView("advanced", "install");
+      goTo("updates:install");
       progress.reset([], "pull");
+      rebuildOutcome = null;
       $("log").textContent = "";
       try {
         await invoke("pull_sources");
@@ -1840,20 +2094,40 @@ async function main() {
     },
   });
   initTrophies();
+  initMoreSections();
   applyLang(settings.uiLang as Lang);
   await refreshStatus();
+  // the Play page's cards (showView("home") reads them again on every later visit; an open folded
+  // section reads its own when initMoreSections opens it)
+  refreshScreens();
+  refreshGame();
+  // Windows: the Setup view (it takes over while the kit has no build)
+  const winSetup = await initWindowsSetup({ showView, startGame: () => startGame(false), gameRunning: () => gameRunning }).catch((e) => {
+    reportError(e);
+    return false;
+  });
+  // a second start of the launcher (single instance) passes --play / --view on
+  listen("play-request", async () => {
+    if (await invoke<boolean>("take_play_request").catch(() => false)) {
+      if (!gameRunning && !(setupSupported() && (await playChecked().catch(() => false)))) await startGame(false);
+    }
+  });
+  listen<string>("start-view", (e) => void goTo(e.payload ?? ""));
   void refreshInstallFacts();
   refreshReport();
   refreshShaderCache();
-  void refreshUpdates(settings.autoUpdateCheck ?? true);
+  // Windows checks the game folder through run.py update --check (src/setup/wire.ts)
+  void refreshUpdates((settings.autoUpdateCheck ?? true) && !winSetup);
   if (status && !status.builds) void findPortDirs();
   // opened by the Play shortcut (--play): start the game as the Play button would
   const playNow = await invoke<boolean>("take_play_request").catch(() => false);
-  // --view <page>[:<tab>] on the command line (docs screenshots)
+  // --view <page>[:<section>] on the command line (docs screenshots; the old page names still work, nav.ts)
   const view = await invoke<string | null>("take_start_view").catch(() => null);
-  const [page, tab] = (view ?? "").split(":");
-  if (playNow && status?.builds?.ok && status.hostSupported && !gameRunning && !rebuildRunning) await startGame(false);
-  else if (status && !status.builds?.ok && !installCard()) showView("advanced", "install");
-  else if (page && ["home", "graphics", "performance", "game", "controls", "advanced"].includes(page)) showView(page, tab || undefined);
+  if (playNow && status?.builds?.ok && status.hostSupported && !gameRunning && !rebuildRunning) {
+    if (!(winSetup && (await playChecked().catch(() => false)))) await startGame(false);
+  } else if (winSetup && document.getElementById("view-setup")!.classList.contains("active")) {
+    // the Setup view is open (no build yet, or a run is going on)
+  } else if (status && !status.builds?.ok && !installCard() && !winSetup) goTo("updates:install");
+  else if (view) goTo(view);
 }
 main().catch(reportError);

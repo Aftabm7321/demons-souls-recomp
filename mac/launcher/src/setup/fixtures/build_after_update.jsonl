@@ -1,0 +1,32 @@
+@@DS {"v":1,"t":1797380000.0,"ev":"hello","op":"build","kit":"v1.9.0","pid":40648,"python":"3.13.17","root":"D:\\Games\\DemonsSouls"}
+@@DS {"v":1,"t":1797380020.0,"ev":"plan","op":"build","steps":[{"id":"venv","title":"Python packages","weight":2,"state":"todo"},{"id":"patches","title":"Apply the update's patches","weight":5,"state":"todo"},{"id":"compiler","title":"Compiler","weight":8,"state":"todo"},{"id":"build","title":"Build the game","weight":55,"state":"todo"},{"id":"cleanup","title":"Clean up","weight":1,"state":"todo"}]}
+@@DS {"v":1,"t":1797380040.0,"ev":"step","id":"venv","state":"start"}
+@@DS {"v":1,"t":1797380060.0,"ev":"progress","id":"venv","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380080.0,"ev":"progress","id":"venv","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380100.0,"ev":"progress","id":"venv","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380120.0,"ev":"step","id":"venv","state":"done"}
+@@DS {"v":1,"t":1797380140.0,"ev":"step","id":"patches","state":"start"}
+@@DS {"v":1,"t":1797380160.0,"ev":"progress","id":"patches","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380180.0,"ev":"progress","id":"patches","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380200.0,"ev":"progress","id":"patches","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380220.0,"ev":"step","id":"patches","state":"done"}
+@@DS {"v":1,"t":1797380240.0,"ev":"step","id":"compiler","state":"start"}
+@@DS {"v":1,"t":1797380260.0,"ev":"progress","id":"compiler","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380280.0,"ev":"progress","id":"compiler","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380300.0,"ev":"progress","id":"compiler","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380320.0,"ev":"step","id":"compiler","state":"done"}
+@@DS {"v":1,"t":1797380340.0,"ev":"step","id":"build","state":"start"}
+@@DS {"v":1,"t":1797380360.0,"ev":"progress","id":"build","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380380.0,"ev":"progress","id":"build","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380400.0,"ev":"progress","id":"build","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380420.0,"ev":"buildplan","compiles":322,"chunks":129,"spu":6,"steps":330,"total_chunks":129,"minutes":45,"jobs":8,"big":true,"first":true,"text":"This build compiles 322 files, about 45 minutes on 8 cores."}
+@@DS {"v":1,"t":1797380440.0,"ev":"step","id":"build","state":"done"}
+@@DS {"v":1,"t":1797380460.0,"ev":"step","id":"cleanup","state":"start"}
+@@DS {"v":1,"t":1797380480.0,"ev":"progress","id":"cleanup","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380500.0,"ev":"progress","id":"cleanup","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380520.0,"ev":"progress","id":"cleanup","done":3,"total":3,"unit":"files"}
+  cleanup: nothing to delete; kept what updates need
+@@DS {"v":1,"t":1797380540.0,"ev":"cleanup","freed":0,"items":[],"deep":false,"dry_run":false}
+@@DS {"v":1,"t":1797380560.0,"ev":"step","id":"cleanup","state":"done"}
+@@DS {"v":1,"t":1797380580.0,"ev":"done","ok":true,"exit":0}
+@@EXIT {"code": 0, "sawDone": true}

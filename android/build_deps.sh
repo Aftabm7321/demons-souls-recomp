@@ -1,8 +1,9 @@
 #!/bin/bash
 # Builds SDL2 2.30.12 and glslang 15.4.0 for arm64-v8a (Android API 29) into one prefix, for
 # android/build_so.sh. glslang without SPIRV-Tools (ENABLE_OPT=OFF): the Vulkan backend's shaders do not
-# need its optimizer (rsx_shader_spirv.cpp). Sources are downloaded once into ~/Android/src
-# (macOS: ~/Library/Android/src). Runs on Linux, macOS and Windows (Git Bash): android/env.sh.
+# need its optimizer (rsx_shader_spirv.cpp). Sources are downloaded into deps/android/src (beside the SDK:
+# android/env.sh), which setup/cleanup.py --android deletes once the prefix is built. Runs on Linux, macOS and
+# Windows (Git Bash): android/env.sh.
 #
 #   android/build_deps.sh
 #

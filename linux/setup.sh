@@ -24,7 +24,7 @@ if [ ! -x .venv/bin/python ]; then
   echo "Creating the Python environment in .venv ..."
   "$PY" -m venv .venv || { echo "python3 -m venv failed (Debian/Ubuntu: sudo apt install python3-venv)"; exit 1; }
 fi
-.venv/bin/python -m pip install --disable-pip-version-check -q -r setup/requirements.txt
+.venv/bin/python -m pip install --no-cache-dir --disable-pip-version-check -q -r setup/requirements.txt
 export DS_SETUP_NAME="${DS_SETUP_NAME:-linux/setup.sh}"
 export DS_PLAY_HINT="${DS_PLAY_HINT:-Run linux/play.sh to play.}"
 exec .venv/bin/python setup/setup.py "$@"

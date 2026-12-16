@@ -216,14 +216,19 @@ From a folder that has been through the normal setup (SETUP.bat, the Mac app or 
 
 | | |
 |---|---|
-| Windows | double-click `ANDROID.bat` (needs Git for Windows; it offers to install it) |
+| Windows | double-click `ANDROID.bat` (uses Git for Windows' bash; without it, its portable build is downloaded into `deps\portablegit`) |
 | macOS | double-click `android/setup.command`, or `android/setup.sh` in a terminal |
 | Linux | `android/setup.sh` |
 
 `android/setup.sh` does everything below in order and skips what is done: it looks for a JDK 17, the Android
-SDK packages, CMake and Ninja, lists what is missing and, after a yes, downloads it into the SDK's folder
-(a Temurin JDK from adoptium.net, Google's command-line tools and packages: ~1.5 GB; nothing is installed
-system-wide; Google's SDK licences are a second question). Then SDL2 + glslang, the game's code (compile jobs
+SDK packages, CMake and Ninja, lists what is missing and, after a yes, downloads it into `deps/android` in the
+game folder (a pinned Temurin JDK 17 checked against its sha256, Google's command-line tools checked against
+Google's sha1, the SDK packages: ~1.5 GB; Gradle's downloads go to `deps/android/gradle`; CMake and Ninja come
+from the setup's `.venv`; nothing is installed system-wide; Google's SDK licences are a second question). An SDK
+you set up yourself (`ANDROID_HOME`, or one an earlier setup made in Android Studio's place with the tested NDK)
+is used as it is and never cleaned up. At the end `setup/cleanup.py --android` deletes what only the setup needed
+(sdkmanager, the SDL2 / glslang sources, Gradle's zip, the APK's build files) and keeps the NDK, the JDK, Gradle and
+`port/build_android`, so the rebuild after an update needs no download (`DS_KEEP_SETUP_TOOLS=1` keeps it all). Then SDL2 + glslang, the game's code (compile jobs
 chosen by the computer's memory, about one per 2.5 GB), the APK, and with a device connected the install, the
 game files (8 GB) and boss rush's files. Without a device it stops after the APK and says how to switch on USB
 debugging; run it again with the device plugged in. `--yes`, `--no-device`, `--no-bossrush`; `--help` lists them.
@@ -242,12 +247,12 @@ and ANDROID.bat on Windows.**
 ### Step by step
 
 Needs: a checkout that went through `linux/native/build.sh venv game decrypt toolkit lift` (on macOS:
-`mac/rebuild.sh venv game decrypt toolkit lift`), the Android SDK in `~/Android/sdk` (macOS:
-`~/Library/Android/sdk`; `ANDROID_HOME` names another place) with cmdline-tools, `ndk;28.2.13676358`,
+`mac/rebuild.sh venv game decrypt toolkit lift`), the Android SDK in `deps/android/sdk` (`ANDROID_HOME` names
+another place; android/env.sh) with cmdline-tools, `ndk;28.2.13676358`,
 `platform-tools`, `build-tools;35.0.0` and `platforms;android-35`, a JDK 17, and:
 
 ```sh
-android/build_deps.sh          # SDL2 2.30.12 + glslang 15.4.0 for arm64 -> ~/Android/prefix-arm64
+android/build_deps.sh          # SDL2 2.30.12 + glslang 15.4.0 for arm64 -> deps/android/prefix-arm64
 android/build_so.sh            # the game -> port/build_android/libmain.so
 android/build_apk.sh install   # the APK (debug-signed), adb install on the connected phone
 android/push_game.sh           # game/ -> /sdcard/Android/data/io.github.timboat.desrecomp/files/game
@@ -276,10 +281,10 @@ android/build_apk.sh           # "install" with a phone connected, as on Linux
 ```
 
 Gradle fetches itself (8.9), the Android Gradle plugin and `build-tools;34.0.0` on the first run
-(~630 MB in `~/.gradle`). The compile is far slower than on the Linux PC below, likely for lack of memory
+(~630 MB in `deps/android/gradle` with the folder's own SDK, else `~/.gradle`). The compile is far slower than on the Linux PC below, likely for lack of memory
 (16 GB, 12 jobs); that is a guess, not a measurement.
 
-On Windows the scripts run under Git Bash (the SDK in `%LOCALAPPDATA%\Android\Sdk`), from a checkout SETUP.bat
+On Windows the scripts run under Git Bash (the SDK then was in `%LOCALAPPDATA%\Android\Sdk`), from a checkout SETUP.bat
 lifted; done on 2026-12-09 for the Thor, with NDK 30.0.14904198, CMake + ninja on the PATH and a JDK 17
 (`export JAVA_HOME=...` when it is not set). `JOBS=8 android/build_so.sh`: 328 steps. There is no `gradlew.bat`;
 build_apk.sh runs the `gradlew` shell script, which works in Git Bash.

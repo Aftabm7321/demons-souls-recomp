@@ -4945,6 +4945,225 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       lock slow-path attribute. Shared SPU / PPU changes that Windows runs stay on. Android, Windows and
       macOS code is unchanged (preprocessor comparison).
 
+241. **Updates recompile only what changed: staged recompile + byte-compare merge, update ZIP skips identical files
+    (2026-12-12; GitHub #52 "support older game builds" -- zackcage6 has a very old install and says every update
+    "recompiles the whole game").** Measured over the 18 release tags (git history, Windows build): 3 updates made
+    every chunk recompile -- v2026.11.04 (an edit of `ppu_recomp.h`, which every chunk includes; only 4 chunks use it),
+    v2026.11.11 (the DRAIN_TRAMPOLINE macro and `ppu_vmx.h`, a real codegen change, plus new directory-wide compile
+    flags) and v2026.11.22 (a full RE-LIFT, because `lift_inputs()` hashes `tools/lift_spurs_jobs.py` and a refactor
+    changed it; its output is the same) -- the other 15 touched 0-5 chunks. One full set of 129 chunks is ~91
+    CPU-minutes (mean 42 s per chunk). A re-lift was always paid in full because `step_lift` deleted port/recompiled
+    and wrote it again: ninja compares timestamps, so every file was "new" even when byte-identical. The same for a
+    release ZIP: `update.py put()` rewrote every file, so all project/*.cpp recompiled on every ZIP update.
+    - **step_lift** now lifts into `port/.stage`, applies lifted-code.patch there, and `patch_sync.merge_tree()`
+      makes port/{out,recompiled,spu,spu_miss} equal to it, writing only the files whose BYTES differ (a changed
+      file goes through a temporary name and gets a new timestamp; an identical one is not touched; a rerun after an
+      interruption finishes the job). Nothing in port/ changes until the new code is complete. Cost: ~450 MB of
+      disk while it runs. A re-lift still takes the lift's time (a minute or two) but compiles only what differs.
+      Checked on the real US disc, the kit as a copy with port/ from before the Android merge and a mark of `ok`
+      (a legacy install): "could not update in place" -> staged lift -> 1 file changed (spu_0010's spu_recomp.c,
+      the one this release's lifted-code.patch changes), 179 unchanged, all 129 PPU chunks keep their timestamps.
+      That also shows the lifter's output is byte-stable between runs.
+    - **update.py put()** leaves a file alone when it already holds the same bytes ("N files changed, M already the
+      same"). A git pull never had the problem.
+    - **lift_inputs():** `patch_sync.SAME_OUTPUT_TOOLS` lists tool-script hashes whose output is identical, so an
+      install made before v2026.11.22 is not re-lifted for the refactor of lift_spurs_jobs.py (the old and new script
+      lift the USA disc's two SPURS jobs to identical files: `diff -r` clean). Add a hash only after the same check.
+    - **The build says what it will compile, and warns when it is big** (`setup/build_plan.py`, `build.py show_plan`):
+      after the CMake step and before the real run, a dry run lists the steps; the generated PPU files among them
+      are counted and the time guessed from numbers measured on one PC (a PPU chunk 40 s of one core, an SPU image
+      24 s, anything else 0.6 s, divided by the cores the build uses). A build under 6 minutes: one line ("this build
+      compiles 3 of 128 game code files: about 2 minutes"). 6 minutes or more (by time, not file count: 20 chunks are
+      50 s on 16 cores): "BIG BUILD: ..." with the time, why it happens, and that stopping is safe (ninja keeps what
+      finished). No program built yet = "first build ... runs once" instead. Never stops or changes the build (any
+      error is silent); `DS_BUILD_PLAN=0` turns it off. The Visual Studio path of build.py is now two runs of the
+      same environment (CMake, then ninja) so the plan is the one the build follows, like the cross-compiling path
+      already was. **Trap found by the review:** a plain `ninja -n` is useless in this project: the CMake globs its
+      sources (CONFIGURE_DEPENDS), which adds an always-dirty "re-check the globs" step, and a dry run then stops after
+      "Re-running CMake" without listing one compile. `ninja_plan_text()` runs the dry run on a COPY of build.ninja
+      under another name (`ninja -f plan.ninja`: only the file it reads is ever regenerated), which walks the real
+      graph; the copy is removed. Tests: `mac/tests/test_build_plan.py` (incl. a real CMake project with a glob).
+    - Tests: `mac/tests/test_incremental_update.py` (26 with test_patch_sync): merge_tree on fixture trees (equal files
+      keep their timestamp, changed ones are replaced, new / removed / file<->folder, a crash halfway then a rerun,
+      a 25-trial differential against a fresh copy, Windows "busy" retries), same_inputs, update.put and an install() of a fake release ZIP.
+      An independent review found and these fixed: no retry on a busy file, a leftover `.stage` not noticed as an
+      unfinished lift, a file/folder swap, and macOS letter-case names in the removal pass.
+    - **Not changed, and why:** PLAY.bat's stale check (it ignores the Asia / Japan 1.04 patches) and Windows git
+      detection stay as they are. The first update of a pre-2026-11-11 install still compiles every chunk once: the
+      generated code itself differs from today's (the macro, ppu_vmx.h, the flags). Rule for the future: do not put
+      new code in `ppu_recomp.h`, `ppu_vmx.h` or the per-chunk macros, nor change directory-wide compile flags,
+      without saying the release recompiles everything. Not run on Windows (the timings above are Linux).
+
+242. **Nothing installed, portable tools only, and a cleanup that keeps the compiler (2026-12-15, the user: "for
+    dependencies, we shouldnt install them and instead use portable versions for the setup process and then
+    delete them after in the cleanup" + "keep the compiler, delete everything else").** Audit first (every install
+    or offer of one, every download, what incremental updates read: fix 241's state), then:
+    - **Windows, no installs left:** SETUP.bat's winget offers for Python / Git, build.py's winget for the VS 2022
+      Build Tools and LLVM, setup.py's winget VCRedist and its elevated `vc_redist.x64.exe` (UAC) are gone. A
+      failed portable download now says so and stops; a "no" to the portable compiler says what to install
+      yourself. `.venv` is always made from the portable Python in deps\python (fix 98: a system Python as its base
+      breaks when it is uninstalled); an installed Git is still used, and BUILD.bat fetches the pinned MinGit again
+      when that Git has gone since (every update re-applies patches with git apply). pip never caches
+      (`PIP_NO_CACHE_DIR=1`, `--no-cache-dir`): nothing lands in %LOCALAPPDATA%\pip.
+    - **The Visual C++ runtime without installing it:** xwin.exe (Rust/MSVC) needs only VCRUNTIME140.dll; the
+      python.org build ships Microsoft's redistributable vcruntime140.dll + vcruntime140_1.dll, and
+      `build.xwin_vcruntime()` copies them next to *our* deps\xwin-bin\xwin.exe (Windows loads a program's own
+      folder first). RPCS3 (also MSVCP140 14.40+) is offered only on a PC that already has the runtime; fix 97's
+      key route is the normal one, and decrypting by hand stays.
+    - **setup/cleanup.py**, run at the end of setup.py, after every whole build (build.py main: BUILD.bat, so every
+      launcher update), after linux/native/build.sh's and mac/rebuild.sh's build step, and at every normal end of
+      android/setup.sh (`--android`). Deletes, each only once its step is done: deps\rpcs3 + 7zr.exe (EBOOT.elf
+      there), deps\xwin-bin (deps\xwin\.ds_done; download_xwin fetches it again if deps\xwin is ever lost),
+      xwin-cache, *.part / *.download / *.7z, update.zip, vc_redist, pip-cache, updates\*.pkg (1.04 installed per
+      game\.update), port\.stage + port\game (the lift's copy of EBOOT.ELF: nothing reads it) once port\.lifted
+      exists, `*.old` next to a kit file (update.py's put()), and the PS3 key file at fetch_keys' default place
+      (fetched again when an update needs it; a DES_SELF_KEYS file is never touched). Keeps the compiler (deps\llvm,
+      deps\xwin, deps\.portable_compiler, the NDK), deps\python + .venv (cmake/ninja/cryptography/Pillow; BUILD,
+      PLAY and the launcher run it), git (deps\mingit, deps\portablegit: ~60 MB vs a 40 MB download per update),
+      deps\ps3recomp with .git (sync_runtime needs rev-parse/ls-tree/checkout), game\ and all of port\ (recompiled
+      code + build_opt objects: an update compiles only what changed). Links/junctions are removed, never
+      followed; read-only files are made writable first; a file in use is left and counted. One summary line, e.g.
+      "cleanup: freed 120.3 MB (9 setup-only items); kept LLVM, the Microsoft CRT + SDK (the compiler) and what
+      updates need". Opt-out: `DS_KEEP_SETUP_TOOLS=1` or `"keep_setup_tools": true` in setup\local_config.json;
+      `setup\cleanup.py --dry-run` lists what would go.
+    - **Android:** ANDROID_HOME defaults to deps/android/sdk (JDK, prefix-arm64, src beside it) and
+      GRADLE_USER_HOME to deps/android/gradle; an SDK an earlier setup made in Android Studio's place with the
+      tested NDK, or one named with ANDROID_HOME, is used as it is and never cleaned. The JDK is a pinned Temurin
+      17.0.21.1+2 (adoptium's sha256 per host; was "latest", unchecked), the command-line tools are checked against
+      the sha1 in Google's repository2-3.xml. .venv is appended to PATH, so the SDK's cmake;3.22.1 is no longer
+      fetched. ANDROID.bat: no winget; without Git for Windows, PortableGit 2.56.0.4 (pinned sha256) into
+      deps\portablegit via `fetch.ps1 -Sfx` (the 7-Zip SFX unpacks into <dest>.part; .NET Process.Start, since
+      Start-Process -FilePath is a wildcard pattern). Cleanup --android: sdkmanager (once the NDK, build-tools 34 +
+      35 and android-35 are there), src/ (once the prefix is built), Gradle's zip (its .ok mark stays, so the
+      wrapper never needs it), SDK .temp, android/app/build but the APK, jniLibs, .gradle. Kept: NDK, adb,
+      build-tools, platform, JDK, Gradle + caches (the APK is rebuilt offline after an update), prefix-arm64,
+      port/build_android.
+    - **Native Linux:** linux/native/get_python.sh = python-build-standalone 3.13.18 (20261124, sha256 pinned,
+      x86_64 + aarch64, has Tk) into deps/python, used by install.sh instead of pkexec-installing python3-tk and by
+      build.sh's venv step when there is no Python 3.10+ with venv. CMake + Ninja from .venv. **Still from the
+      distribution (asked, one pkexec):** clang, lld, SDL2, glslang, SPIRV-Tools, the Vulkan headers, FFmpeg and
+      git -- the compiler and the libraries the native exe links and loads at run time. The portable route there
+      (LLVM's release tarball + those libraries built from source into deps/prefix) is the next step; the AppImage
+      kit is already fully portable. SteamOS keeps its distrobox (user-level, the compiler).
+    - **macOS:** CMake + Ninja leave BREW_NEEDS (.venv has them; rebuild.sh appends .venv/bin). Xcode's command-line
+      tools stay (the compiler and the only licensed macOS SDK). **Still Homebrew:** sdl2, glslang, spirv-cross,
+      ffmpeg (linked / loaded at run time) and python@3.12; replacing them (SDL2.framework, glslang + spirv-cross
+      built static into deps/prefix, python-build-standalone) needs a Mac to build and test.
+    - Not changed: the Android build keeps -g (port/build_android ~5.8 GB, mostly debug info; -g0 would be ~1 GB
+      but forces one full rebuild and loses ndk-stack symbols) -- left for the user to decide.
+    - Tests: mac/tests/test_cleanup.py (17, a fake install tree: keep/delete lists, unfinished steps keep their
+      tools, dry run, opt-outs, read-only files, a junction out of the folder not followed, a file in use, the
+      Android rules, an SDK outside the folder untouched, the command line) and mac/tests/test_portable_setup.py
+      (15: no installer in anything a Windows player runs, pip without a cache, .venv from the portable Python,
+      tools() and vc_runtime_ok install nothing, xwin_vcruntime, the cleanup call sites, Linux / Mac lists).
+      fetch.ps1 -Sfx checked with a fake self-extractor from a file:// URL in a folder "kit [BLUS-30443] Demon's"
+      (good one unpacked, wrong checksum refused, nothing left behind); the zip path again. **Not run:** a real
+      SETUP / BUILD / ANDROID.bat end to end (this PC must not run full builds; Windows Sandbox is the place: a
+      clean Windows without the VC++ runtime checks xwin.exe with the app-local DLL, and the real PortableGit SFX),
+      native Linux's get_python.sh and install.sh, the Mac changes (the Rust test brew_formulas was edited, not
+      compiled).
+    - Review follow-up: updates\*.pkg only when its name has the title ID game\.update names (a player's other
+      .pkg stays); no `launcher.ini.old` (update.py never writes launcher.ini: a backup is the player's); top-level
+      skipped folders matched in any letter case (Mods = mods on Windows); junctions are found by their reparse
+      tag, so the *.old walk never enters one even on a .venv older than Python 3.12 (os.walk follows junctions
+      there and os.path.isjunction does not exist). +2 tests (19).
+
+243. **The Mac launcher (mac/launcher, erikomis's Tauri app) on Linux and Windows too (2026-12-04, RTX 3070 PC; user:
+    "have you seen the mac launcher? ours needs to look like it" -> "port the Mac app").** src-tauri/src/platform.rs
+    holds what differs per system (build folder, game file, play / install / rebuild script, data folder, how a
+    script starts); lib.rs goes through it: Linux runs linux/native/play.sh and linux/native/build.sh
+    (install_linux.sh clones the sources first, like install.zsh), Windows PLAY.bat (DES_LAUNCHER=1),
+    SETUP.bat (DS_ASSUME_YES, DS_INSTALL_HERE, the image / key / update as its arguments) and BUILD.bat; Windows'
+    "=== [n/6]" lines are turned into the "==> <step>" lines the progress bar follows. Window mode on Linux /
+    Windows is DES_FULLSCREEN (the scripts'); Windows' tasklist and PowerShell for "is the game running" and the
+    free space; reveal / open with xdg-open or explorer /select; FFmpeg found as libavcodec.so / avcodec*.dll.
+    The launcher also looks in its own folder and those above it and follows Windows SETUP's MOVED_TO.txt.
+    - All four discs are accepted (game files, saves): BLUS30443, BLES00932, BCAS20071, BCJS30022.
+    - Game > Play mode: game copy (PC Remaster, your models, boss rush + souls), co-op Host / Join (join code
+      from the LAN address, the game's own 256 words), god, easy, OmniRoll, mana regeneration: the variables the
+      Windows and Linux launchers set.
+    - Mac-only rows are data-os="macos"; i18n forOs swaps "Finder", "the Mac", mac/play.sh ... per system.
+    - Checked on the 3070 (Linux): cargo test 76/76, tsc, the app in a virtual display (Home, Graphics, Game,
+      Advanced), Play from the app (--play) started the native build (Asia 1.00 copy) at 60 fps through
+      linux/native/play.sh with its mods step, a release .deb (4 MB). Windows: cargo check for
+      x86_64-pc-windows-gnu clean; not run on Windows (no Windows here). Not done: Steam shortcuts and the play
+      shortcut on Linux / Windows (hidden there), the internet join code (UPnP; the LAN one only), the Proton
+      route on Linux (linux/play.sh), and shipping the app in place of DemonsSoulsLauncher.exe / launcher.py.
+
+244. **Setup and updates for the launcher's GUI: setup/run.py + progress protocol v1 (2026-12-15; the user: setup
+    and updates must be a proper GUI, no terminal window; gui_design.md revision 2, Phase 1 backend).** The
+    contract is docs/LAUNCHER.md. What the backend does now:
+    - **setup/progress.py:** `@@DS {json}` events on stdout with DS_PROGRESS=jsonl (always also
+      logs/setup_events.jsonl): hello, plan, step, progress, download, buildplan, msg, error, cleanup, update,
+      status, moved, done. Error codes with English hints; exceptions and tool output mapped to them (ENOSPC /
+      LNK1180 -> disk_space, winerror 4551/1260 -> app_control, SSL -> tls, URLError -> network + host, a held
+      rename -> file_in_use, a just-written exe gone -> quarantined). Text mode prints exactly what it did.
+    - **setup/run.py** (check, install, build, update, status, cleanup): the supervisor takes logs/setup.lock,
+      refuses while this kit's game runs, runs the launcher's install checks before any download (path
+      characters `[ ] & % !`, UNC, writable, image, need_gb, the licence), makes .venv, then runs the op in a
+      worker under .venv's Python, forwarding its output (split on \n and \r) and logging the text. Exactly one
+      done; a dead worker gets crashed + done. `update --install` never builds (the new build.py runs in a new
+      process: patches via `build.py --sync-only`, then the launcher starts `build`). `--dry-run` for every op.
+      SETUP.bat / BUILD.bat call it in text mode, so they take the lock too.
+    - **No prompts under DS_GUI=1:** every ask() is an option (`--target`, `--update yes|no`, the key in
+      DS_DISC_KEY, the keys download listed on Ready, the portable compiler always) or an error code.
+      Microsoft's licence: `--accept-microsoft-license` -> `xwin --accept-license`; without it `licence_needed`
+      before the first byte of LLVM. xwin's VCRUNTIME140.dll stays app-local from the portable Python (check
+      reports `vcruntime: system|python|missing`; still unverified against the real nuget package).
+    - **setup/deps.json** pins Python, MinGit, PortableGit, LLVM, xwin and need_gb; fetch.ps1 `-Dep`, build.py,
+      setup.py and the AppImage script read it (the launcher will too). setup/dl.py: .part + Range resume, 3
+      tries, sha256, download events, Cancel.
+    - **PLAY.bat:** `DES_BUILD_CHECKED=1` skips :stale (the launcher decided); a live setup.lock stops it.
+    - **Launcher step (C16):** install and update --install fetch the newest release's
+      DemonsSoulsLauncher-Windows.exe (digest) into git clones too; `DES_KEEP_LAUNCHER=1` opts out. The game
+      build copies the classic launcher as DemonsSoulsLauncher-classic.exe and never over a Tauri exe (R1).
+    - **cleanup:** the cleanup event (deleted + kept, sizes, reasons), `--deep`, unfinished downloads only without
+      another live lock, CMake's CompilerId scratch, the keys file the setup recorded.
+    - Tests: setup/tests (progress emitter + error mapping, dl against a local HTTP server, runstate, run.py in
+      fake kits, no prompts under DS_GUI=1, deps.json + fetch.ps1 -Dep, the PLAY.bat parts in a cut-out harness,
+      copy_to_root.cmake). **Not run:** a real install / build / update through run.py (no full builds on this
+      PC; the Windows Sandbox test of design step 22 is next), and the launcher side (another workflow).
+
+245. **Setup and updates in the Tauri launcher's window on Windows (2026-12-15; gui_design.md Phase 1, the
+    launcher half of fix 244).** mac/launcher is now the Windows launcher too: DemonsSoulsLauncher.exe = Tauri,
+    DemonsSoulsLauncher-classic.exe = project/launcher (every option, and the fallback without WebView2).
+    - **Rust:** proto.rs (protocol v1 reader: split on \n and \r, `@@DS` events, text pass-through); runner.rs
+      (`deps\python\tools\python.exe -I -X utf8 -u setup\run.py <op> ... --progress jsonl`, no window, stdin
+      null, in a job object with KILL_ON_JOB_CLOSE + BELOW_NORMAL priority, keep-awake via
+      SetThreadExecutionState while it runs, cancel = logs/cancel.request then terminate after 15 s);
+      bootstrap.rs (Python + MinGit from setup/deps.json with ureq + native-tls = the system root store,
+      HTTPS_PROXY / WinINET proxy, .download Range resume, 3 tries, sha256, zip into .part; no PowerShell);
+      paths.rs (the folder checks of 3.1: `[ ] & % !`, UNC, writable probe, need_gb, non-ASCII, >100 chars
+      without LongPathsEnabled, OneDrive; the default folder); setup.rs (the commands; a typed disc key only in
+      DS_DISC_KEY); setup_report.rs (Copy / Save report, redacted: `<install>` `<image>` `<home>` `<user>`, 8.3
+      names, disc-key-shaped tokens); launcher_ini.rs (launcher.ini shared with the classic: every key to
+      Play's environment as launcher.cpp game_env, the language via translations.py list, only changed keys
+      written back); single instance; WebView2 registry check + message box before the window; the `.old`
+      exe deleted at start; closing during a run asks (Stop and close / Keep running). free_gb no longer starts
+      PowerShell (GetDiskFreeSpaceExW).
+    - **Screens (src/setup):** model.ts is a pure reducer over the events (tests with fixtures made from the
+      backend's dry runs); Welcome / folder, disc (run.py check, key field only when needed, update 1.04
+      switch, space), Ready (downloads with hosts, licence tick, time estimate, jobs, low priority), Progress
+      (plan rows, sub-bars, download rates, build plan line, weighted bar + ETA, percent in the title, log
+      drawer), Error (headline per code in en + pt-BR, Try again, Change, Copy / Save report), Finished +
+      cleanup summary/table, Resume from setup_state.json + setup_events.jsonl, the lock, Update (update
+      --install -> build --plan-only -> plan card -> build, three processes; refused while the game runs), Play's
+      stale card (Rebuild now / Play the old build / Cancel) and PLAY.bat with DES_LAUNCHER=1 +
+      DES_BUILD_CHECKED=1. Advanced: Install / repair, Check for updates, Remove everything but the game
+      (cleanup --deep), More settings (classic window). Updates are checked at start and every 6 h through
+      `run.py update --check` (git clones too).
+    - **CI (release.yml):** launcher-windows job (tsc, vitest, cargo test, check_bundle's and the fake backend's
+      tests, the tag stamped into the version, `tauri build --no-bundle` with the static CRT from
+      src-tauri/.cargo/config.toml, dumpbin: no VCRUNTIME/MSVCP, the WebView2 mark copy_to_root.cmake needs);
+      the Windows ZIP carries both exes; DemonsSoulsLauncher-Windows.exe is attached. check_bundle.py: bare
+      files, AppImages, `--max-mb`. The NSIS WebView2 bootstrapper is gone (a system install).
+    - **Dev:** `DS_BACKEND_CMD='["python","<repo>/mac/launcher/tests/fake_backend.py","--delay","300"]'` makes a
+      debug build replay src/setup/fixtures instead of running setup (DS_FAKE_INSTALL=network_error etc.).
+    - The Tauri exe still imports the Universal CRT (api-ms-win-crt-*, part of Windows 10/11) even with
+      crt-static; the classic keeps the stricter check.
+    - **Not done yet:** the Windows Sandbox test (design step 22) and a real install on the 3070 PC; a
+      screenshot pass of every screen in `tauri dev`; the Rust disc reader, Linux/macOS (Phase 3).
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

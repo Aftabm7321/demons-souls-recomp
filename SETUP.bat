@@ -25,18 +25,15 @@ if not "%DS_P:]=%"=="%DS_P%" goto :bad_path
 if not "%DS_P:&=%"=="%DS_P%" goto :bad_path
 title Demon's Souls PC port - setup
 
-rem Python 3.10+ and Git: the installed ones, else portable copies downloaded into deps\ (nothing is
-rem installed). DS_TEST_NO_PYTHON=1 / DS_TEST_NO_GIT=1 (tests) act as if none were installed.
+rem Nothing is installed on this PC (NOTES fixes 82, 242): Python is always the portable one in deps\python
+rem (python.org's own build; .venv is made from it, so uninstalling or upgrading another Python never breaks
+rem .venv, fix 98), Git the installed one, else a portable MinGit in deps\mingit. pip keeps no cache.
+rem DS_TEST_NO_GIT=1 (tests) acts as if no Git were installed.
+set "PIP_NO_CACHE_DIR=1"
 if not exist "deps" mkdir "deps"
 set "PY="
-if defined DS_TEST_NO_PYTHON goto :portable_python
-where py >nul 2>nul && py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=py -3"
-if not defined PY (
-  where python >nul 2>nul && python -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=python"
-)
-:portable_python
-if not defined PY if not exist "deps\python\tools\python.exe" call "%KIT%\setup\get_python.bat"
-if not defined PY if exist "deps\python\tools\python.exe" set "PY=deps\python\tools\python.exe"
+if not exist "deps\python\tools\python.exe" call "%KIT%\setup\get_python.bat"
+if exist "deps\python\tools\python.exe" set "PY=deps\python\tools\python.exe"
 if not defined PY goto :need_python
 if defined DS_TEST_NO_GIT goto :portable_git
 where git >nul 2>nul && goto :have_git
@@ -57,8 +54,10 @@ if not exist ".venv\Scripts\python.exe" (
   echo Creating the Python environment in .venv ...
   %PY% -m venv .venv || goto :failed
 )
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r setup\requirements.txt || goto :failed
-".venv\Scripts\python.exe" setup\setup.py %*
+".venv\Scripts\python.exe" -m pip install --no-cache-dir --disable-pip-version-check -q -r setup\requirements.txt || goto :failed
+rem setup\run.py install: the same steps the launcher runs (setup\setup.py's), here with the questions in this window.
+rem It takes logs\setup.lock, so this and the launcher (or a BUILD.bat) never work in this folder at once.
+".venv\Scripts\python.exe" setup\run.py install %*
 if errorlevel 1 goto :failed
 echo.
 pause
@@ -69,33 +68,21 @@ echo Git is not installed: downloading a portable one (Git for Windows' MinGit, 
 echo Nothing is installed.
 pushd "%SystemRoot%"
 set "DS_FETCH=%KIT%\setup\fetch.ps1"
+set "DS_DEPS=%KIT%\setup\deps.json"
 set "DS_DEST=%KIT%\deps\mingit"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DS_FETCH))) -Url 'https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/MinGit-2.56.0.4-64-bit.zip' -Sha256 e3bf78351fe777fba47ddee5950082f8a98bb0f02604fdc7ba3ee2cb68ffa877 -Dest $env:DS_DEST -Name 'MinGit 2.56.0.4'; exit $LASTEXITCODE"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DS_FETCH))) -Dep mingit -DepsFile $env:DS_DEPS -Dest $env:DS_DEST; exit $LASTEXITCODE"
 popd
 exit /b 0
 
 :need_python
-echo Python 3.10 or newer is needed and the portable one could not be downloaded
-echo (https://www.python.org/downloads/ - tick "Add python.exe to PATH").
-call :offer Python.Python.3.12
-goto :reopen
+echo The portable Python (python.org's own build, 15 MB, into deps\python) could not be downloaded.
+echo Check the internet connection and run SETUP.bat again. Nothing is installed on this PC.
+pause
+exit /b 1
 
 :need_git
-echo Git is needed and the portable one could not be downloaded (https://git-scm.com/download/win).
-call :offer Git.Git
-goto :reopen
-
-:offer
-where winget >nul 2>nul || exit /b 1
-set "ANS="
-set /p "ANS=Install it now with winget? [Y/n] "
-if /i "%ANS%"=="n" exit /b 1
-winget install -e --id %1 --accept-package-agreements --accept-source-agreements
-exit /b %errorlevel%
-
-:reopen
-echo.
-echo When it is installed, close this window and run SETUP.bat again.
+echo The portable Git (Git for Windows' MinGit, 40 MB, into deps\mingit) could not be downloaded.
+echo Check the internet connection and run SETUP.bat again. Nothing is installed on this PC.
 pause
 exit /b 1
 

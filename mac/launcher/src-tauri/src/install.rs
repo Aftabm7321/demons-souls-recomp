@@ -11,6 +11,49 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const SCRIPT: &str = include_str!("install.zsh");
+/// The Linux install (the native build): the sources, then linux/native/build.sh with every step.
+pub const SCRIPT_LINUX: &str = include_str!("install_linux.sh");
+
+/// The install's command: macOS nice zsh -c install.zsh; Linux nice bash -c install_linux.sh; Windows
+/// the folder's own SETUP.bat with the image, the key and the update choice (a Windows install is a
+/// release folder or a checkout already: the launcher sits in it). The environment from
+/// `Checked::env` comes on top.
+pub fn command(target: &Path, c: &Checked) -> Result<std::process::Command, String> {
+    use crate::platform::{Os, OS};
+    use std::process::Command;
+    match OS {
+        Os::Mac => {
+            let mut cmd = Command::new("/usr/bin/nice");
+            cmd.args(["-n", "10", "/bin/zsh", "-c", SCRIPT]);
+            Ok(cmd)
+        }
+        Os::Linux => {
+            let mut cmd = Command::new("nice");
+            cmd.args(["-n", "10", "/bin/bash", "-c", SCRIPT_LINUX]);
+            Ok(cmd)
+        }
+        Os::Windows => {
+            let setup = target.join("SETUP.bat");
+            if !setup.is_file() {
+                return Err(format!("{}: no SETUP.bat here. Unpack the release zip (or clone the repository) and start the launcher from that folder", target.display()));
+            }
+            // cmd /d /s /c ""SETUP.bat" ...": platform::command_of keeps a path with ( ) & whole
+            let mut argv: Vec<String> = vec!["cmd".into(), "/d".into(), "/c".into(), setup.to_string_lossy().into_owned()];
+            if let Some(iso) = &c.iso {
+                argv.push(iso.to_string_lossy().into_owned());
+            }
+            if let Some(k) = &c.key {
+                argv.extend(["--key".to_string(), k.to_string()]);
+            }
+            argv.push(if c.no_update { "--no-update" } else { "--with-update" }.to_string());
+            let mut cmd = crate::platform::command_of(&argv);
+            // no questions: the folder is the one chosen, the answers are the defaults
+            cmd.env("DS_ASSUME_YES", "1").env("DS_INSTALL_HERE", "1");
+            crate::no_console(&mut cmd);
+            Ok(cmd)
+        }
+    }
+}
 
 /// The steps an install announces, in order (src/progress.ts has the same).
 #[cfg(test)]
@@ -22,10 +65,9 @@ pub const NEED_GB: u64 = 14;
 
 /// Homebrew formulas the build needs (git and the compiler come with Apple's Command Line Tools),
 /// and what shows each one is installed. FFmpeg is for the movies (loaded at run time); without it
-/// the game runs and skips them, so it is optional.
+/// the game runs and skips them, so it is optional. CMake and Ninja are not among them: they come
+/// with the setup's own .venv (setup/requirements.txt; docs/NOTES.md fix 242).
 pub const BREW_NEEDS: &[(&str, &[&str])] = &[
-    ("cmake", &["bin/cmake"]),
-    ("ninja", &["bin/ninja"]),
     ("sdl2", &["lib/libSDL2.dylib", "opt/sdl2", "opt/sdl2-compat"]),
     ("glslang", &["bin/glslangValidator", "opt/glslang"]),
     ("spirv-cross", &["bin/spirv-cross", "opt/spirv-cross"]),
@@ -66,7 +108,7 @@ pub fn dest_root(chosen: &str) -> Result<Option<PathBuf>, String> {
         return Ok(None);
     }
     let p = plain_absolute("the install folder", chosen)?;
-    if p.join("mac/install.sh").is_file() {
+    if p.join(crate::platform::install_script()).is_file() {
         return Ok(Some(p));
     }
     Ok(Some(p.join(DEST_NAME)))
@@ -221,8 +263,9 @@ mod tests {
         // a folder with other things in it, or a drive: a folder of its own inside
         assert_eq!(dest_root(&d.to_string_lossy()).unwrap(), Some(d.join(DEST_NAME)));
         // a checkout of the sources: that one
-        fs::create_dir_all(d.join("mac")).unwrap();
-        fs::write(d.join("mac/install.sh"), "").unwrap();
+        let inst = d.join(crate::platform::install_script());
+        fs::create_dir_all(inst.parent().unwrap()).unwrap();
+        fs::write(&inst, "").unwrap();
         assert_eq!(dest_root(&d.to_string_lossy()).unwrap(), Some(d.clone()));
         fs::remove_dir_all(&d).unwrap();
     }
@@ -241,12 +284,12 @@ mod tests {
     #[test]
     fn brew_formulas() {
         let d = tmp("brew");
-        assert_eq!(brew_missing(&d), vec!["cmake", "ninja", "sdl2", "glslang", "spirv-cross", "ffmpeg", "python@3.12"]);
+        assert_eq!(brew_missing(&d), vec!["sdl2", "glslang", "spirv-cross", "ffmpeg", "python@3.12"]);
         fs::create_dir_all(d.join("bin")).unwrap();
         fs::write(d.join("bin/cmake"), "").unwrap();
         fs::write(d.join("bin/python3.14"), "").unwrap();
         fs::create_dir_all(d.join("opt/sdl2-compat")).unwrap();
-        assert_eq!(brew_missing(&d), vec!["ninja", "glslang", "spirv-cross", "ffmpeg"]);
+        assert_eq!(brew_missing(&d), vec!["glslang", "spirv-cross", "ffmpeg"]);
         fs::remove_dir_all(&d).unwrap();
     }
 }

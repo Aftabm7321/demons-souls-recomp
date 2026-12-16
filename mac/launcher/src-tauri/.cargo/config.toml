@@ -1,0 +1,5 @@
+# Windows: the launcher links the C runtime statically, so DemonsSoulsLauncher.exe needs no Visual C++
+# redistributable (nothing is installed on the player's PC; release.yml checks it with dumpbin). Per target,
+# not a global RUSTFLAGS (gui_design.md R13).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

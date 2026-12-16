@@ -8,12 +8,14 @@ update of this repo, steps 3 and 5 re-apply the patches that changed (setup/patc
      (Asian / Japanese disc: + its official update 1.04, tools/ps3_update.py; --no-update keeps 1.00 and is
       remembered, game/.no_update; --with-update installs it after all)
   2. decrypt EBOOT.BIN (SELF -> ELF), with the PS3 keys   -> game/PS3_GAME/USRDIR/EBOOT.elf
-     from RPCS3's public source (RPCS3 itself if that fails)
+     from RPCS3's public source (RPCS3 itself if that fails and the PC has its Visual C++ runtime)
   3. fetch ps3recomp at the tested commit + our patches   -> deps/ps3recomp
   4. recompile the game's PPU and SPU code to C/C++       -> port/recompiled, port/spu
   5. apply this port's edits to the recompiled code       (patches/lifted-code.patch; Europe -eu, Asia -asia, Japan -japan,
                                                           update 1.04 -asia104 / -japan104)
   6. build DemonsSoulsRecomp.exe                          -> port/build_opt (setup/build.py)
+  then setup/cleanup.py deletes what only the setup needed (RPCS3, xwin.exe, downloads, the key file); the compiler
+  and what updates need stay (DS_KEEP_SETUP_TOOLS=1: nothing deleted). Nothing is ever installed on the PC.
 
 usage: SETUP.bat [image.iso | image.zip | dumped disc folder] [--key HEX | --key file.dkey]
                  [--rpcs3 path\\to\\rpcs3.exe] [--jobs N] [--update UPDATE.pkg | --no-update | --with-update]
@@ -30,7 +32,9 @@ sys.path.insert(0, os.path.join(ROOT, 'tools'))
 sys.path.insert(0, os.path.join(ROOT, 'setup'))
 import build                                                    # noqa: E402
 import patch_sync                                               # noqa: E402
+import progress                                                 # noqa: E402
 import region                                                   # noqa: E402
+import runstate                                                 # noqa: E402
 
 # Every Python tool this runs (the lifter, patch tools) reads and writes UTF-8, whatever the Windows code page:
 # with cp932 (Japanese) or similar the lift died writing an em dash (UnicodeEncodeError).
@@ -54,7 +58,6 @@ RPCS3_WIN_RELEASES = 'https://api.github.com/repos/RPCS3/rpcs3-binaries-win/rele
 SEVENZR_URL = 'https://github.com/ip7z/7zip/releases/download/26.05/7zr.exe'
 SEVENZR_SHA256 = '9bf582b894dfa665f852d7e9112b02290a1c303c2d95a21fcdc41ffcb03143b7'
 VCRT_MIN = (14, 40)   # RPCS3's Windows builds are made with Visual C++ 14.5x; its runtime must not be older
-VCREDIST_URL = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'   # Microsoft's own link to the newest x64 runtime
 
 # The release (USA BLUS-30443, Europe BLES-00932, Asia BCAS-20071 or Japan BCJS-30022, setup/region.py) decides the EBOOT hashes, the lift settings,
 # the SPURS job offsets, Redump's page for the disc (its "Disc Key" line is the key an encrypted Redump image
@@ -84,12 +87,16 @@ def step(n, msg):
     say(f'\n=== [{n}/6] {msg}')
 
 
-def fail(msg):
-    say('\nERROR: ' + msg)
-    sys.exit(1)
+def fail(msg, code='internal', **extra):
+    """ERROR: msg, exit 1 (as always); with the launcher also the protocol's error event with its code."""
+    progress.fail(code, msg, **extra)
 
 
-def ask(prompt):
+def ask(prompt, code='internal', **extra):
+    """A question in the console. Under the launcher (DS_GUI=1) nothing may wait for an answer: every question
+    has an option (run.py) or fails with its code instead (setup/tests/test_no_prompts.py)."""
+    if progress.gui():
+        fail(f'the setup needed an answer it cannot ask under the launcher: {prompt.strip()}', code, **extra)
     if os.environ.get('DS_ASSUME_YES') == '1' and '[Y/n]' in prompt:   # tests: take the default
         say(prompt + '(yes: DS_ASSUME_YES)')
         return ''
@@ -144,16 +151,35 @@ def save_config(cfg):
     json.dump(cfg, open(CONFIG, 'w'), indent=2)
 
 
-def run(cmd, cwd=None, log=None):
+def run(cmd, cwd=None, log=None, code='internal', watch=None):
+    """Run a tool; its failure is fail(code). The launcher's Cancel stops it (and what it started); watch() is
+    called twice a second meanwhile (progress events)."""
     say('  > ' + ' '.join(os.path.basename(c) if i == 0 else c for i, c in enumerate(cmd)))
     build.cpu_ramp()   # the lift's workers start on a few cores, all of them a few seconds later
-    if log:
-        with open(log, 'w') as f:
-            r = subprocess.run(cmd, cwd=cwd, stdout=f, stderr=subprocess.STDOUT)
-        if r.returncode:
-            fail(f'{os.path.basename(cmd[1] if cmd[0] == sys.executable else cmd[0])} failed -- see {log}')
-    elif subprocess.run(cmd, cwd=cwd).returncode:
-        fail('command failed: ' + ' '.join(cmd))
+    f = open(log, 'w') if log else None
+    try:
+        try:
+            p = subprocess.Popen(cmd, cwd=cwd, stdout=f, stderr=subprocess.STDOUT if f else None,
+                                 stdin=subprocess.DEVNULL if progress.gui() else None)
+        except OSError as e:
+            if build.blocked(e, cmd[0]):
+                sys.exit(1)
+            fail(f'could not run {cmd[0]}: {e}', code)
+        rc = build.wait_cancellable(p, watch)
+    finally:
+        if f:
+            f.close()
+    if rc:
+        if log:
+            tail = ''
+            try:
+                with open(log, encoding='utf-8', errors='replace') as lf:
+                    tail = lf.read()[-4000:]
+            except OSError:
+                pass
+            c = progress.classify_text(tail) if progress.classify_text(tail) == 'disk_space' else code
+            fail(f'{os.path.basename(cmd[1] if cmd[0] == sys.executable else cmd[0])} failed -- see {log}', c, log=log)
+        fail('command failed: ' + ' '.join(cmd), code)
 
 
 def find_eboot_elf():
@@ -168,6 +194,9 @@ def find_eboot_elf():
 
 def get_image(args, cfg):
     src = args.get('image') or cfg.get('image')
+    if progress.gui() and (not src or not os.path.exists(src)):
+        fail(f'the disc image is not there: {src}' if src else 'no disc image was given', 'image_missing',
+             image=src or None)
     if not src or not os.path.exists(src):
         say('  Pick your Demon\'s Souls disc image (USA BLUS-30443, Europe BLES-00932, Asia BCAS-20071 or Japan BCJS-30022; .iso or Redump .zip)...')
         src = pick_file("Demon's Souls disc image", ('iso', 'zip')) or src
@@ -184,15 +213,20 @@ def copy_folder_dump(src):
     if os.path.isdir(os.path.join(src, 'PS3_GAME')):
         base = src
     else:
-        fail(f'{src} has no PS3_GAME folder')
+        fail(f'{src} has no PS3_GAME folder', 'image_unreadable')
     say(f'  copying the game files from {base} (hard links where possible)')
-    n = 0
+    total = sum(len(fs) for d, _, fs in os.walk(base)
+                if os.path.relpath(d, base).split(os.sep)[0] != 'PS3_UPDATE')
+    n = seen = 0
     for d, _, fs in os.walk(base):
         rel = os.path.relpath(d, base)
         if rel.split(os.sep)[0] == 'PS3_UPDATE':
             continue
         os.makedirs(os.path.join(GAME, rel), exist_ok=True)
         for f in fs:
+            seen += 1
+            progress.progress('game', seen, total, 'files')
+            progress.check_cancel()
             s, t = os.path.join(d, f), os.path.join(GAME, rel, f)
             if os.path.exists(t):
                 continue
@@ -218,6 +252,9 @@ def disc_key(args, image, needs_key, check):
             cands.append(stem + ext)
     d = os.path.dirname(image)
     cands += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.lower().endswith('.dkey')]
+    # the launcher's "Remember the key" (setup_remember_key): game.dkey in this folder
+    if os.path.isfile(os.path.join(ROOT, 'game.dkey')):
+        cands.append(os.path.join(ROOT, 'game.dkey'))
     for c in cands:
         try:
             k = iso_extract.parse_key(c)
@@ -226,6 +263,12 @@ def disc_key(args, image, needs_key, check):
         if check(k):
             say(f'  disc key OK ({os.path.basename(c) if os.path.isfile(c) else "from --key"})')
             return k
+    if progress.gui():   # the launcher asks for the key on its own screen (DS_DISC_KEY), never here
+        if args.get('key'):
+            fail('that disc key does not decrypt this disc image', 'disc_key_wrong', page=REDUMP_PAGE,
+                 serial=R['serial'])
+        fail(f'this image is encrypted and needs its disc key (a .dkey file next to it, or the "Disc Key" on '
+             f'{REDUMP_PAGE})', 'disc_key_missing', page=REDUMP_PAGE, serial=R['serial'])
     say('  This image is encrypted (as Redump images are) and needs its disc key: the 32 hex digits')
     say('  that came with your dump (a .dkey file next to the .iso), or the "Disc Key" on the Redump')
     say(f'  page for your disc: {REDUMP_PAGE} (Demon\'s Souls {R["name"]}, {R["serial"]}, version 01.00).')
@@ -253,6 +296,9 @@ def use_release(title_id):
     if key:
         set_region(key)
         say(f'  Demon\'s Souls {R["name"]} ({R["serial"]})')
+    elif progress.gui():
+        fail(f'this is not a Demon\'s Souls disc this port supports: {title_id or "not recognised"}',
+             'not_demons_souls', title_id=title_id)
     else:
         set_region(region.DEFAULT)
         say(f'  WARNING: this disc is {title_id or "not recognised"}; this port supports Demon\'s Souls USA'
@@ -285,6 +331,8 @@ def step_update(args, cfg, auto=False):
     upd = R.get('update')
     if not upd:
         return
+    if progress.gui() and not args.get('no_update'):   # the launcher's switch, on by default: never a question
+        args = dict(args, with_update=True)
     if region.with_update(REGION, GAME) == upd:
         set_region(upd)
         say(f'  game update 1.04 installed (Demon\'s Souls {R["name"]})')
@@ -321,6 +369,11 @@ def step_update(args, cfg, auto=False):
         try:
             pkg = ps3_update.download(tid, os.path.join(ROOT, 'updates'))
         except ps3_update.UpdateError as e:
+            if progress.gui():
+                c = progress.classify_text(str(e)) or 'update_missing'
+                fail(f'the official update 1.04 could not be downloaded from Sony\'s update server: {e}',
+                     'network' if c == 'update_missing' and 'could not download' in str(e) else c,
+                     host=progress.host_of(ps3_update.UPDATES[tid]['url']))
             say(f'  {e}')
             say(f'  Going on with the disc\'s version 1.00. Run {SETUP_NAME} again to try the update again, or put')
             say('  the update\'s .pkg in the updates folder yourself (rusty-psn downloads it, for example).')
@@ -328,13 +381,15 @@ def step_update(args, cfg, auto=False):
     cfg['update'] = os.path.abspath(pkg); save_config(cfg)
     keys = fetch_update_keys()
     if not keys:
+        if progress.gui():
+            fail('the keys for the update could not be downloaded', 'network', host='raw.githubusercontent.com')
         say('  Going on with the disc\'s version 1.00 (no keys for the update).')
         return
     say(f'  installing update 1.04 from {os.path.basename(pkg)}...')
     try:
         ps3_update.install(pkg, GAME, keys)
     except ps3_update.UpdateError as e:
-        fail(f'the update could not be installed: {e}')
+        fail(f'the update could not be installed: {e}', 'update_missing')
     set_region(upd)
     say(f'  Demon\'s Souls {R["name"]}')
     # The PC Remaster mod's copy (hard links to game/) still has the disc's files: link it to the updated ones.
@@ -394,6 +449,7 @@ def fetch_update_keys():
     if not keys or not os.path.isfile(keys):
         say('  could not get the keys (' + (r.stderr.strip().splitlines() or ['no output'])[-1] + ')')
         return None
+    runstate.save_state(ROOT, keys_file=keys)   # outside this folder: setup/cleanup.py deletes it from here
     return keys
 
 
@@ -411,15 +467,28 @@ def step_game(args, cfg):
         copy_folder_dump(image)
     else:
         import iso_extract
-        use_release(iso_extract.title_id(image))
-        needs_key, check = iso_extract.probe(image)
+        try:
+            use_release(iso_extract.title_id(image))
+            needs_key, check = iso_extract.probe(image)
+        except SystemExit as e:   # iso_extract says what is wrong and exits
+            if e.code in (0, None, 1, 2) and progress.error_sent():
+                raise
+            fail(f'the disc image cannot be read: {e.code if isinstance(e.code, str) else image}', 'image_unreadable')
+        except (OSError, ValueError, IndexError, KeyError) as e:
+            if progress.classify(e)[0] == 'disk_space':
+                raise
+            fail(f'the disc image cannot be read ({e})', 'image_unreadable')
         key = disc_key(args, image, needs_key, check)
         say('  extracting all game files (about 8 GB, a few minutes)...')
-        iso_extract.extract(image, GAME, ['--all'], key)
+
+        def each(done, total, name):
+            progress.progress('game', done, total, 'files')
+            progress.check_cancel()
+        iso_extract.extract(image, GAME, ['--all'], key, on_file=each)
         say('  restoring the real file names from the disc\'s UDF file system...')
-        run([sys.executable, os.path.join(ROOT, 'tools', 'udf_rename.py'), image, GAME])
+        run([sys.executable, os.path.join(ROOT, 'tools', 'udf_rename.py'), image, GAME], code='image_unreadable')
     if not os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')):
-        fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction')
+        fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction', 'image_unreadable')
     open(os.path.join(GAME, '.extracted'), 'w').write(image + '\n')
     step_update(args, cfg)
 
@@ -541,73 +610,17 @@ def vc_current():
     return all(v is not None and v >= VCRT_MIN for v in vc_versions())
 
 
-def ps(cmd, **env):
-    """A PowerShell one-liner with its paths passed through the environment (no quoting, no wildcards)."""
-    return subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd],
-                          env=dict(os.environ, **env)).returncode
-
-
-def install_vcredist(run=True):
-    """Without winget: Microsoft's own installer from Microsoft's own link, used only if Authenticode says it is
-    validly signed by Microsoft; run elevated (Windows asks once). run=False: download and check only (tests)."""
-    exe = os.path.join(ROOT, 'deps', 'vc_redist.x64.exe')
-    os.makedirs(os.path.dirname(exe), exist_ok=True)
-    say(f'  downloading Microsoft\'s Visual C++ runtime installer from {VCREDIST_URL}')
-    try:
-        with urllib.request.urlopen(VCREDIST_URL, timeout=120) as r, open(exe, 'wb') as f:
-            shutil.copyfileobj(r, f, 1 << 20)
-    except OSError as e:
-        say(f'  download failed: {e}')
-        return False
-    try:
-        if ps("$s = Get-AuthenticodeSignature -LiteralPath $env:DS_FILE; "
-              "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -like '*O=Microsoft Corporation*') "
-              "{ exit 0 } else { Write-Host ('  not signed by Microsoft: ' + $s.Status); exit 1 }", DS_FILE=exe):
-            say('  the download is not a Microsoft-signed installer; not running it')
-            return False
-        if not run:
-            return True
-        say('  installing it (Windows asks you to allow Microsoft\'s installer to make changes) ...')
-        # a "No" at the Windows prompt makes Start-Process throw: report it as 1223 (ERROR_CANCELLED), not as 0
-        rc = ps("try { $p = Start-Process -FilePath $env:DS_FILE -ArgumentList '/install','/passive','/norestart' "
-                "-Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 1223 }", DS_FILE=exe)
-        if rc == 1223:
-            say('  the Windows prompt was answered with No, so the runtime was not installed')
-            return False
-        if rc not in (0, 3010, 1638):   # 3010: done, restart later; 1638: a newer one is already there
-            say(f'  the installer stopped (code {rc})')
-            return False
-        if rc == 3010:
-            say('  installed; Windows wants a restart before it is used')
-        return True
-    finally:
-        try:
-            os.remove(exe)
-        except OSError:
-            pass
-
-
 def vc_runtime_ok(who='RPCS3'):
-    """RPCS3's Windows build (and xwin.exe, build.py) needs a recent Microsoft Visual C++ runtime (MSVCP140.dll and friends), which
-    most PCs have from games and other programs. Install Microsoft's when it is missing or too old: with winget
-    when there is one, else Microsoft's installer straight from Microsoft (Windows Sandbox has no winget)."""
+    """RPCS3's Windows build needs a recent Microsoft Visual C++ runtime (MSVCP140.dll and friends) in System32, which
+    most PCs have from games and other programs. The setup installs nothing on the PC (NOTES fix 242), so without
+    it RPCS3 is not used: the key route (decrypt_without_rpcs3) is the normal one, and the player can decrypt by
+    hand. (xwin.exe gets its one DLL next to it instead: build.py xwin_vcruntime.)"""
     if vc_current():
         return True
     have = vc_versions()[0]
     say(f'  {who} needs the Microsoft Visual C++ runtime ' +
         (f'{VCRT_MIN[0]}.{VCRT_MIN[1]} or newer (this PC has {have[0]}.{have[1]}).' if have else 'which is not installed on this PC.'))
-    if ask('  Install it now (Microsoft\'s own installer, about 25 MB)? [Y/n] ').lower() != 'n':
-        if shutil.which('winget') and os.environ.get('DS_TEST_NO_WINGET') != '1' and subprocess.run(
-                ['winget', 'install', '-e', '--id', 'Microsoft.VCRedist.2015+.x64',
-                 '--accept-package-agreements', '--accept-source-agreements']).returncode == 0 and vc_current():
-            return True
-        if install_vcredist():
-            if vc_current():
-                say('  Visual C++ runtime installed')
-                return True
-            say('  Restart Windows, then press Play (or run the setup) again: finished steps are skipped.')
-            return False
-    say(f'  Install it from {VCREDIST_URL} and run the setup again.')
+    say('  The setup installs nothing on your PC, so it is not used here.')
     return False
 
 
@@ -638,25 +651,32 @@ def decrypt_without_rpcs3(eboot, tested_bin):
     keys from RPCS3's public source (one file at a pinned commit, checked against its SHA-256) into a private file
     outside this folder, and tools/decrypt_self.py decrypts with them -- byte-identical to rpcs3 --decrypt. No
     emulator download, no Vulkan driver, no administrator problems. False: use RPCS3 as before."""
+    global DECRYPT_WHY
     fetch = os.path.join(ROOT, 'tools', 'fetch_keys.py')
     dec = os.path.join(ROOT, 'tools', 'decrypt_self.py')
     if not (os.path.isfile(fetch) and os.path.isfile(dec)):
+        DECRYPT_WHY = 'internal'
         return False
     say('  The game\'s EBOOT.BIN is a signed+encrypted PS3 executable (SELF). It is decrypted with the PS3\'s')
     say('  application keys, which RPCS3 (the PS3 emulator, open source) publishes in its source code.')
-    if ask('  Download that key file from RPCS3\'s GitHub now (one small file, checked against its SHA-256;'
-           ' the keys go to a private file outside this folder)? [Y/n] ').lower() == 'n':
+    # under the launcher this download is listed on its Ready screen before Install: no question
+    if not progress.gui() and ask('  Download that key file from RPCS3\'s GitHub now (one small file, checked against its SHA-256;'
+                                  ' the keys go to a private file outside this folder)? [Y/n] ').lower() == 'n':
+        DECRYPT_WHY = 'declined'
         return False
     try:
         r = subprocess.run([sys.executable, fetch], capture_output=True, text=True, timeout=180,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         say(f'  could not get the keys ({e}); using RPCS3 instead')
+        DECRYPT_WHY = 'network'
         return False
     keys = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ''
     if not keys or not os.path.isfile(keys):
         say('  could not get the keys (' + (r.stderr.strip().splitlines() or ['no output'])[-1] + '); using RPCS3 instead')
+        DECRYPT_WHY = progress.classify_text(r.stderr) or 'network'
         return False
+    runstate.save_state(ROOT, keys_file=keys)   # outside this folder: setup/cleanup.py deletes it from here
     out = os.path.join(USRDIR, 'EBOOT.elf')
     try:
         r = subprocess.run([sys.executable, dec, eboot, '-o', out, '--keys', keys], capture_output=True, text=True,
@@ -670,19 +690,41 @@ def decrypt_without_rpcs3(eboot, tested_bin):
         if os.path.isfile(out):
             os.remove(out)
         say('  using RPCS3 instead')
+        DECRYPT_WHY = 'decrypt'
         return False
     if tested_bin and sha256(out) != EBOOT_ELF_SHA256:   # the tested EBOOT.BIN must give the tested EBOOT.elf
         os.remove(out)
         say('  the decrypted EBOOT.elf is not the expected one; using RPCS3 instead')
+        DECRYPT_WHY = 'mismatch'
         return False
     say('  decrypted without RPCS3')
     return True
+
+
+DECRYPT_WHY = None   # why decrypt_without_rpcs3 gave up: network, tls, decrypt, mismatch, declined, internal
+
+
+def decrypt_failed_gui(eboot):
+    """Under the launcher the key route is the only one (RPCS3 would need a console and maybe the Visual C++
+    runtime): its failure is the error, with the code that says why."""
+    why = DECRYPT_WHY or 'decrypt'
+    if why in ('network', 'tls'):
+        fail('the PS3 keys could not be downloaded from RPCS3\'s GitHub', why, host='raw.githubusercontent.com')
+    if why == 'mismatch':
+        fail('EBOOT.BIN decrypted to an EBOOT.elf that is not the tested one', 'eboot_hash')
+    if not vc_current():
+        fail('EBOOT.BIN could not be decrypted with the keys, and RPCS3 (the other way) needs the Microsoft Visual '
+             'C++ runtime, which is not installed and which the setup does not install', 'rpcs3_needs_runtime')
+    fail(f'EBOOT.BIN could not be decrypted ({eboot})', 'eboot_hash')
 
 
 def step_decrypt(args, cfg):
     step(2, 'decrypt EBOOT.BIN')
     eboot = os.path.join(USRDIR, 'EBOOT.BIN')
     h = sha256(eboot)
+    if h != EBOOT_BIN_SHA256 and progress.gui():
+        fail(f'EBOOT.BIN is not the tested one (sha256 {h}): this port is made for Demon\'s Souls {R["name"]} '
+             f'{R["serial"]} version 1.00 as on the disc', 'eboot_hash', sha256=h)
     if h != EBOOT_BIN_SHA256:
         say(f'  WARNING: EBOOT.BIN is not the tested one (sha256 {h}).')
         say(f'  This port is made for Demon\'s Souls {R["name"]} {R["serial"]} version 1.00 as on the disc'
@@ -693,15 +735,19 @@ def step_decrypt(args, cfg):
     elf = find_eboot_elf()
     if not elf and not args.get('rpcs3') and decrypt_without_rpcs3(eboot, h == EBOOT_BIN_SHA256):
         elf = find_eboot_elf()
+    if not elf and progress.gui():
+        decrypt_failed_gui(eboot)
     if not elf:
         rpcs3 = find_rpcs3(args, cfg)
-        if not rpcs3 and os.name == 'nt':
+        # RPCS3 needs Microsoft's Visual C++ runtime, which the setup does not install: download it only when the
+        # PC has the runtime already (then it is deleted again after the decrypt, setup/cleanup.py)
+        if not rpcs3 and os.name == 'nt' and vc_runtime_ok():
             say('  The game\'s EBOOT.BIN is a signed+encrypted PS3 executable (SELF); RPCS3 (the PS3')
             say('  emulator, open source) decrypts it, once. It is not part of this kit.')
-            if ask('  Download RPCS3 from its GitHub releases now (~40 MB, into deps\\rpcs3)? [Y/n] ').lower() != 'n':
+            if ask('  Download RPCS3 from its GitHub releases now (~40 MB, into deps\\rpcs3; deleted after)? [Y/n] ').lower() != 'n':
                 rpcs3 = download_rpcs3_windows()
-        if rpcs3 and os.name == 'nt' and not vc_runtime_ok():
-            sys.exit(1)
+        elif not rpcs3 and os.name == 'nt':
+            say(f'  Run {SETUP_NAME} again to retry the key download (check the internet connection), or decrypt by hand:')
         if not rpcs3 and os.name != 'nt':
             say('  The game\'s EBOOT.BIN is a signed+encrypted PS3 executable (SELF); RPCS3 (the PS3')
             say('  emulator, open source) decrypts it. It is not part of this kit.')
@@ -755,6 +801,8 @@ def step_decrypt(args, cfg):
                 sys.exit(1)
             elf = find_eboot_elf()
     h = sha256(elf)
+    if h != EBOOT_ELF_SHA256 and progress.gui():
+        fail(f'EBOOT.elf differs from the tested one (sha256 {h})', 'eboot_hash', sha256=h)
     if h != EBOOT_ELF_SHA256:
         say(f'  WARNING: EBOOT.elf differs from the tested one (sha256 {h}).')
         if ask('  Continue anyway? [y/N] ').lower() != 'y':
@@ -773,7 +821,9 @@ def git(*a, cwd=None, check=True):
         say('  git could not check GitHub\'s certificate with its own file: trying Windows\' certificate store')
         r = subprocess.run(['git', '-c', 'http.sslBackend=schannel', *a], cwd=cwd, capture_output=True, text=True)
     if check and r.returncode:
-        fail(f'git {" ".join(a)} failed:\n{r.stdout}{r.stderr}')
+        code = progress.classify_text(r.stderr) or ('network' if a and a[0] in ('clone', 'fetch') else 'internal')
+        fail(f'git {" ".join(a)} failed:\n{r.stdout}{r.stderr}', code,
+             **({'host': 'github.com'} if code in ('network', 'tls') else {}))
     return r
 
 
@@ -821,6 +871,8 @@ def lift_inputs():
 
 
 def step_lift():
+    """Steps 4 and 5; the protocol's 'lift' and 'patch' steps (their start / done events are sent from here)."""
+    progress.step('lift', 'start')
     step(4, 'recompile the game code (PPU + SPU) -- a few minutes')
     mark = os.path.join(PORT, '.lifted')
     if os.path.isfile(mark):
@@ -828,38 +880,65 @@ def step_lift():
         if state == 'current':
             say('  already done')
         if state in ('current', 'updated'):
+            progress.step('lift', 'done')
+            progress.step('patch', 'start')
+            progress.step('patch', 'done')
             return
         os.remove(mark)   # 'relift': recompile from scratch below
-    for d in ('out', 'recompiled', 'spu', 'spu_miss'):
-        shutil.rmtree(os.path.join(PORT, d), ignore_errors=True)
-    os.makedirs(os.path.join(PORT, 'game'), exist_ok=True)
-    elf = os.path.join(PORT, 'game', 'EBOOT.ELF')
+    # The lifter's output goes into a fresh folder first and is merged into port/ afterwards, file by file, only
+    # where the bytes differ (patch_sync.merge_tree): wiping port/recompiled and writing it all again gave every
+    # chunk a new timestamp, so an update recompiled the whole game (91 CPU-minutes) even when 3 chunks differed.
+    # Nothing in port/ is touched until the new code is complete, patch included.
+    stage = os.path.join(PORT, '.stage')
+    shutil.rmtree(stage, ignore_errors=True)
+    if os.path.isdir(stage):   # something in it could not be deleted (Windows: read-only, or held open): a stage
+        fail(f'could not clear {stage} (left from an earlier run): delete that folder and run this again',
+             'file_in_use', path=stage)
+    os.makedirs(os.path.join(stage, 'game'))
+    elf = os.path.join(stage, 'game', 'EBOOT.ELF')
     shutil.copyfile(find_eboot_elf(), elf)
     T = os.path.join(PS3RECOMP, 'tools')
     py = sys.executable
     logs = os.path.join(PORT, 'logs'); os.makedirs(logs, exist_ok=True)
-    run([py, os.path.join(T, 'ppu_loader.py'), 'game/EBOOT.ELF', '-o', 'out/'], PORT,
-        os.path.join(logs, 'ppu_loader.log'))
+    # progress: the 128 PPU chunks as the lifter writes them, then the SPU images (+3 for the steps around them)
+    chunks = int(LIFT_ARGS[LIFT_ARGS.index('--chunks') + 1]) if '--chunks' in LIFT_ARGS else 128
+    total = chunks + 4
+
+    def lifted(extra=0):
+        def watch():
+            n = len(glob.glob(os.path.join(stage, 'recompiled', 'ppu_recomp_[0-9]*.c*')))
+            progress.progress('lift', min(n, chunks) + extra, total, 'chunks')
+        return watch
+    progress.progress('lift', 0, total, 'chunks', force=True)
+    run([py, os.path.join(T, 'ppu_loader.py'), 'game/EBOOT.ELF', '-o', 'out/'], stage,
+        os.path.join(logs, 'ppu_loader.log'), code='lift_failed')
     say('  lifting 94,000 PPU functions (about a minute or two)...')
     run([py, os.path.join(T, 'ppu_lifter.py'), 'game/EBOOT.ELF', '--functions', 'out/EBOOT.functions.json',
          '--hle-stubs', 'out/EBOOT.imports.json', *LIFT_ARGS, '--output', 'recompiled/',
-         '--jobs', str(build.default_jobs())], PORT,
-        os.path.join(logs, 'ppu_lifter.log'))
-    run([py, os.path.join(T, 'extract_spu_images.py'), 'game/EBOOT.ELF', '--output', 'spu/images'], PORT,
-        os.path.join(logs, 'spu_extract.log'))
+         '--jobs', str(build.default_jobs())], stage,
+        os.path.join(logs, 'ppu_lifter.log'), code='lift_failed', watch=lifted(1))
+    progress.progress('lift', chunks + 1, total, 'chunks', force=True)
+    run([py, os.path.join(T, 'extract_spu_images.py'), 'game/EBOOT.ELF', '--output', 'spu/images'], stage,
+        os.path.join(logs, 'spu_extract.log'), code='lift_failed')
+    progress.progress('lift', chunks + 2, total, 'chunks', force=True)
     run([py, os.path.join(T, 'build_spu_workloads.py'), '--images', 'spu/images', '--lifted', 'spu',
-         '--out', 'spu/spu_workloads.c', '--constructor'], PORT, os.path.join(logs, 'spu_lift.log'))
+         '--out', 'spu/spu_workloads.c', '--constructor'], stage, os.path.join(logs, 'spu_lift.log'),
+        code='lift_failed')
+    progress.progress('lift', chunks + 3, total, 'chunks', force=True)
     raw = open(elf, 'rb').read()
-    os.makedirs(os.path.join(PORT, 'spu_miss'), exist_ok=True)
+    os.makedirs(os.path.join(stage, 'spu_miss'), exist_ok=True)
     for off, size, fp in SPURS_JOBS:
-        open(os.path.join(PORT, 'spu_miss', f'spujob_{fp}_{size}.bin'), 'wb').write(raw[off:off + size])
-    run([py, os.path.join(ROOT, 'tools', 'lift_spurs_jobs.py'), PS3RECOMP, 'spu_miss', 'spu'], PORT,
-        os.path.join(logs, 'spu_jobs.log'))
+        open(os.path.join(stage, 'spu_miss', f'spujob_{fp}_{size}.bin'), 'wb').write(raw[off:off + size])
+    run([py, os.path.join(ROOT, 'tools', 'lift_spurs_jobs.py'), PS3RECOMP, 'spu_miss', 'spu'], stage,
+        os.path.join(logs, 'spu_jobs.log'), code='lift_failed')
+    progress.progress('lift', total, total, 'chunks', force=True)
+    progress.step('lift', 'done')
 
+    progress.step('patch', 'start')
     step(5, 'apply this port\'s edits to the recompiled code')
     n = 0
     for sub in ('recompiled', 'spu'):
-        for d, _, fs in os.walk(os.path.join(PORT, sub)):
+        for d, _, fs in os.walk(os.path.join(stage, sub)):
             for f in fs:
                 if f.endswith(('.c', '.cpp', '.h')):
                     p = os.path.join(d, f); b = open(p, 'rb').read()
@@ -868,13 +947,24 @@ def step_lift():
     patch = os.path.join(ROOT, 'patches', LIFTED_PATCH)
     # port/ sits inside this repo's checkout: keep git from finding that repo, or it would take the
     # patch's paths as relative to the checkout's top instead of port/
-    r = subprocess.run(['git', 'apply', '--whitespace=nowarn', '-p1', patch], cwd=PORT, capture_output=True,
+    r = subprocess.run(['git', 'apply', '--whitespace=nowarn', '-p1', patch], cwd=stage, capture_output=True,
                        text=True, env=dict(os.environ, GIT_CEILING_DIRECTORIES=ROOT))
     if r.returncode:
-        fail(f'patches/{LIFTED_PATCH} did not apply:\n{r.stdout}{r.stderr}')
+        shutil.rmtree(stage, ignore_errors=True)
+        fail(f'patches/{LIFTED_PATCH} did not apply:\n{r.stdout}{r.stderr}', 'patch_failed', patch=LIFTED_PATCH)
+    say('  keeping the files that did not change (the build compiles only the ones that did)...')
+    w = k = rm = 0
+    for sub in ('out', 'recompiled', 'spu', 'spu_miss'):
+        a_, b_, c_ = patch_sync.merge_tree(os.path.join(stage, sub), os.path.join(PORT, sub))
+        w += a_; k += b_; rm += c_
+    os.makedirs(os.path.join(PORT, 'game'), exist_ok=True)
+    w += patch_sync.merge_file(elf, os.path.join(PORT, 'game', 'EBOOT.ELF'))
+    shutil.rmtree(stage, ignore_errors=True)
+    say(f'  {w} file(s) changed, {k} unchanged' + (f', {rm} removed' if rm else ''))
     with open(patch, 'rb') as f:
         patch_sync.save_lifted_state(f.read(), lift_inputs())
     say('  done')
+    progress.step('patch', 'done')
 
 
 def long_path_warning():
@@ -892,12 +982,16 @@ def long_path_warning():
     say(f'  NOTE: this folder\'s path is long ({len(ROOT)} characters): {ROOT}')
     say('  Windows limits paths to 260 characters and the build goes ~130 deep, so it may fail partway.')
     say('  Moving the folder somewhere short (for example C:\\Games\\DemonsSouls) avoids that.')
+    if progress.gui():   # the launcher warned on its folder screen already
+        progress.msg(f'This folder\'s path is long ({len(ROOT)} characters) and Windows\' long paths are off: '
+                     'the build may fail partway.', 'warn', code='path_long')
+        return
     if ask('  Continue here anyway? [y/N] ').lower() != 'y':
         sys.exit(1)
 
 
 MOVED = os.path.join(ROOT, 'MOVED_TO.txt')   # where choose_folder copied this kit (DemonsSoulsLauncher.exe follows it)
-NEED_GB = 14                                 # README "What you need": the game files, the build, the tools
+NEED_GB = build.DEPS['need_gb']               # README "What you need" (setup/deps.json, the launcher's number too)
 KIT_NAME = 'DemonsSouls'                     # the folder made inside a chosen folder that has other things in it
 
 
@@ -908,7 +1002,10 @@ def is_kit(d):
 def start_setup_in(dest):
     """SETUP.bat in dest, in a window of its own, with this run's arguments (the disc image dragged in, say).
     'call' first: cmd /c keeps the quotes of a path with spaces then."""
-    subprocess.Popen(['cmd', '/c', 'call', os.path.join(dest, 'SETUP.bat')] + sys.argv[1:], cwd=dest,
+    argv = sys.argv[1:]
+    if os.path.basename(sys.argv[0]).lower() == 'run.py' and argv[:1] == ['install']:
+        argv = argv[1:]   # SETUP.bat adds run.py's op itself
+    subprocess.Popen(['cmd', '/c', 'call', os.path.join(dest, 'SETUP.bat')] + argv, cwd=dest,
                      creationflags=subprocess.CREATE_NEW_CONSOLE,
                      env=dict(os.environ, DS_INSTALL_HERE='1'))   # the copy there is fresh too: don't ask again
     say(f'\nSetup goes on in the new window, in {dest}.')
@@ -921,7 +1018,7 @@ def choose_folder():
     go in the kit's own folder, so another folder means copying the kit there (a few MB now, before anything is
     big) and going on with SETUP.bat there. Enter keeps this folder. True: it goes on elsewhere, stop here.
     DS_INSTALL_HERE=1 or DS_ASSUME_YES=1 (tests): no question (DS_ASK_FOLDER=1: asked even then)."""
-    if os.name != 'nt':
+    if os.name != 'nt' or progress.gui():   # the launcher chose the folder itself (run.py install --target)
         return False
     if os.path.isfile(MOVED):
         with open(MOVED, encoding='utf-8') as f:
@@ -974,6 +1071,23 @@ def choose_folder():
         if len(dest) > 100:
             say(f'  NOTE: a long path ({len(dest)} characters) may hit Windows\' 260-character limit in the build.')
         break
+    copy_kit(dest)
+    start_setup_in(dest)
+    return True
+
+
+def target_dir(t):
+    """choose_folder's rule for a chosen folder: a folder with other things in it gets a DemonsSouls folder."""
+    dest = os.path.abspath(os.path.expandvars(os.path.expanduser(t)))
+    # game.dkey alone is the launcher's "Remember the key", written there just before the install starts
+    if os.path.isdir(dest) and [n for n in os.listdir(dest) if n.lower() != 'game.dkey'] and not is_kit(dest):
+        dest = os.path.join(dest, KIT_NAME)   # D:\Games -> D:\Games\DemonsSouls
+    return dest
+
+
+def copy_kit(dest):
+    """The kit copied to dest (a few MB: nothing big is made yet), and MOVED_TO.txt here pointing there
+    (DemonsSoulsLauncher.exe follows it). run.py install --target does the same without a question."""
     if is_kit(dest):
         say(f'  {dest} has the port already: SETUP goes on there (nothing copied).')
     else:
@@ -986,18 +1100,13 @@ def choose_folder():
     with open(MOVED, 'w', encoding='utf-8') as f:
         f.write(dest + '\n\nSETUP.bat installed the game in the folder above (the first line), not here: '
                        'play from there. DemonsSoulsLauncher.exe in this folder opens the one there.\n')
-    start_setup_in(dest)
-    return True
+    return dest
 
 
-def main():
-    build.no_quickedit()   # a click in the window must not pause the setup
-    if sys.argv[1:] == ['--offer-update']:
-        sys.exit(offer_update())
-    if choose_folder():
-        return
-    long_path_warning()
-    args, a = {}, sys.argv[1:]
+def parse_args(a):
+    """SETUP.bat's arguments: [image] [--key HEX|file] [--rpcs3 exe] [--jobs N] [--update PKG|yes|no]
+    [--no-update] [--with-update]. --update yes / no are the launcher's switch (run.py)."""
+    args, a = {}, list(a)
     while a:
         x = a.pop(0)
         if x in ('--key', '--rpcs3', '--jobs', '--update') and a:
@@ -1007,23 +1116,90 @@ def main():
         elif x == '--with-update':
             args['with_update'] = True
         elif x in ('-h', '--help'):
-            say(__doc__); return
+            args['help'] = True
         else:
             args['image'] = x
+    u = (args.get('update') or '').lower()
+    if u in ('yes', 'no'):
+        args.pop('update')
+        args['with_update' if u == 'yes' else 'no_update'] = True
+    return args
+
+
+def fail_build():
+    """The build failed: why, as a protocol code (build.py remembers what the compiler said)."""
+    last = build.LAST_RUN
+    if last.get('disk_full'):
+        fail('the disk is full: the build could not finish', 'disk_space')
+    if last.get('blocked'):
+        fail('Windows blocked one of the build tools (Smart App Control or another app control policy)',
+             'app_control')
+    fail('the build failed -- see the messages above', 'build_failed', detail=last.get('first_error'),
+         log=last.get('log'))
+
+
+def install(args):
+    """The setup's steps, each a protocol step (run.py install, and SETUP.bat through it): game, decrypt, toolkit,
+    lift + patch, compiler, build, launcher, cleanup. Every step skips what is done already."""
     if shutil.which('git') is None:
         fail(f'git is not installed ({SETUP_NAME} normally checks this)')
     cfg = load_config()
     say("Demon's Souls (USA BLUS-30443 / Europe BLES-00932 / Asia BCAS-20071 / Japan BCJS-30022) -- ps3recomp PC port setup")
-    step_game(args, cfg)
-    step_decrypt(args, cfg)
-    step_ps3recomp()
-    step_lift()
+    with progress.stage('game', 'image_unreadable'):
+        step_game(args, cfg)
+    with progress.stage('decrypt', 'eboot_hash'):
+        step_decrypt(args, cfg)
+    with progress.stage('toolkit'):
+        step_ps3recomp()
+    try:
+        step_lift()
+    except SystemExit as e:
+        if e.code not in (0, None):
+            progress.step(progress.current_step() or 'lift', 'fail')
+        raise
+    except Exception as e:   # noqa: BLE001 -- the code for the step it happened in
+        sid = progress.current_step() or 'lift'
+        progress.step(sid, 'fail')
+        code, extra = progress.classify(e)
+        import traceback
+        traceback.print_exc(file=sys.stdout)
+        fail(f'{e.__class__.__name__}: {e}', code if code != 'internal' else
+             ('patch_failed' if sid == 'patch' else 'lift_failed'), **extra)
     step(6, 'build DemonsSoulsRecomp.exe (the first build takes a while: 10-30 minutes)')
     for d in ('hdd0', 'hdd1', 'no_flash', 'logs'):
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
-    if build.build(jobs=args.get('jobs')):
-        fail('the build failed -- see the messages above')
+    with progress.stage('compiler', 'compiler') as st:
+        have = build.ensure_compiler()
+        if have is None:
+            fail('the compiler could not be set up -- see the messages above', 'compiler')
+        if have == 'vs':
+            st.skip('Visual Studio 2022 + LLVM are installed')
+    with progress.stage('build', 'build_failed'):
+        if build.build(jobs=args.get('jobs')):
+            fail_build()
+    import update
+    with progress.stage('launcher') as st:
+        why = update.update_launcher()
+        if why:
+            st.skip(why)
+    say('\nCleaning up what only the setup needed (the compiler and what updates need stay):')
+    import cleanup
+    with progress.stage('cleanup'):
+        cleanup.safe_run(root=ROOT)
     say('\nAll done. ' + PLAY_HINT)
+
+
+def main():
+    build.no_quickedit()   # a click in the window must not pause the setup
+    if sys.argv[1:] == ['--offer-update']:
+        sys.exit(offer_update())
+    if choose_folder():
+        return
+    long_path_warning()
+    args = parse_args(sys.argv[1:])
+    if args.get('help'):
+        say(__doc__); return
+    install(args)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,779 @@
+//! `launcher.ini` next to PLAY.bat as the shared settings store on Windows (gui_design.md R3): the
+//! classic launcher (project/launcher/launcher.cpp), tools/kbm_icons.py and build.py read it, and
+//! update.py keeps it. This launcher
+//! - turns **every** key into Play's environment exactly as launcher.cpp's `game_env` does
+//!   (`game_env`; a variable the classic clears is cleared here too), so a choice made in the classic
+//!   window plays the same from here;
+//! - reads the keys its own UI has into its settings (`to_settings`), and writes back only the ones
+//!   the player changed here (`sync_changes`), so a value it cannot show (50 fps, Unlimited, HDR...)
+//!   is never overwritten by saving something else.
+//!
+//! The file is what WritePrivateProfileStringW writes: ANSI (or UTF-16 with a BOM), `[section]`,
+//! `key=value`. Lines this module does not touch stay as they are.
+
+use crate::Settings;
+use std::path::Path;
+
+/// launcher.cpp's ACTIONS: the [controls] names and their defaults (PAD_KEYS has the ones that differ).
+pub const ACTIONS: &[(&str, &str)] = &[
+    ("move_forward", "W"), ("move_back", "S"), ("move_left", "A"), ("move_right", "D"),
+    ("camera_up", "I"), ("camera_down", "K"), ("camera_left", "J"), ("camera_right", "L"),
+    ("attack", "LMB"), ("strong_attack", "SHIFT"), ("block", "RMB"), ("parry", "CTRL"),
+    ("roll", "SPACE"), ("interact", "E"), ("two_hand", "F"), ("use_item", "R"),
+    ("lock_on", "TAB+MMB"), ("l3", "C"), ("dpad_up", "UP"), ("dpad_down", "DOWN"),
+    ("dpad_left", "LEFT"), ("dpad_right", "RIGHT"), ("start", "ENTER"), ("select", "BACK"),
+];
+
+/// launcher.cpp's PICS: (ini key, variable, values with None = unset, default index).
+pub const PICS: &[(&str, &str, &[Option<&str>], usize)] = &[
+    ("pic_aa", "PS3_AA", &[None, Some("fxaa"), Some("smaa")], 0),
+    ("pic_sharpen", "PS3_SHARPEN", &[None, Some("0.25"), Some("0.50"), Some("0.75"), Some("1.00")], 0),
+    ("pic_vibrance", "PS3_VIBRANCE", &[Some("-0.50"), Some("-0.25"), None, Some("0.25"), Some("0.50")], 2),
+    ("pic_contrast", "PS3_CONTRAST", &[Some("0.90"), None, Some("1.10"), Some("1.20")], 1),
+    ("pic_grade", "PS3_LUT_PRESET", &[None, Some("warm"), Some("cool"), Some("film"), Some("vivid")], 0),
+    ("pic_vignette", "PS3_VIGNETTE", &[None, Some("0.25"), Some("0.50"), Some("0.75")], 0),
+    ("pic_grain", "PS3_GRAIN", &[None, Some("0.25"), Some("0.50"), Some("0.75")], 0),
+    ("pic_aniso", "PS3_ANISO", &[None, Some("2"), Some("4"), Some("8"), Some("16")], 0),
+    ("pic_hdr", "DES_HDR", &[None, Some("200"), Some("300"), Some("120")], 0),
+];
+
+/// Every variable game_env sets or clears (the test reads launcher.cpp and fails on one missing here).
+pub const ENV_NAMES: &[&str] = &[
+    "DES_FPS", "LD_RES_SCALE", "DES_RES_SCALE", "LD_RES_SCALE_SHADOW", "DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS",
+    "DES_FULLSCREEN", "DES_MOVIES", "DES_GOD", "DES_EASY", "DES_RECORD", "LD_TEX_DUMP", "PAD_KEYS_BY_LETTER", "PAD_KEYS",
+    "DES_AFFINITY", "PS3_AA", "PS3_SHARPEN", "PS3_VIBRANCE", "PS3_CONTRAST", "PS3_LUT_PRESET", "PS3_VIGNETTE", "PS3_GRAIN",
+    "PS3_ANISO", "DES_HDR", "DES_NO_REBUILD", "DES_SKIP_INTRO", "DES_OMNIROLL", "DES_MANA_REGEN", "DES_POWER_SAVE", "DES_VRR",
+    "LD_GPU_WARM", "DES_COOP", "DES_COOP_JOIN", "PS3_LANG", "DES_LAUNCHER",
+];
+
+const GAME_DIRS: &[&str] = &["game", "game_remaster", "game_mod", "game"];
+const BOSS_RUSH: i64 = 3;
+const RES_Q: &[i64] = &[4, 5, 6, 8, 12, 16];
+const RES_ENV: &[Option<&str>] = &[None, Some("1.25"), Some("1.5"), Some("2"), Some("3"), Some("4")];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Encoding {
+    Utf8,
+    Utf16,
+}
+
+/// The file's lines, kept as they are except the ones set.
+#[derive(Clone, Debug)]
+pub struct Ini {
+    lines: Vec<String>,
+    pub encoding: Encoding,
+}
+
+impl Default for Ini {
+    fn default() -> Self {
+        Ini { lines: Vec::new(), encoding: Encoding::Utf8 }
+    }
+}
+
+fn decode(b: &[u8]) -> (String, Encoding) {
+    if b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE {
+        let w: Vec<u16> = b[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        return (String::from_utf16_lossy(&w), Encoding::Utf16);
+    }
+    let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b);
+    match std::str::from_utf8(b) {
+        Ok(s) => (s.to_string(), Encoding::Utf8),
+        // ANSI (Windows-1252 for the Latin letters a join code or a path may have)
+        Err(_) => (b.iter().map(|&c| c as char).collect(), Encoding::Utf8),
+    }
+}
+
+impl Ini {
+    pub fn parse(text: &str) -> Ini {
+        Ini { lines: text.lines().map(String::from).collect(), encoding: Encoding::Utf8 }
+    }
+
+    pub fn load(path: &Path) -> Ini {
+        match std::fs::read(path) {
+            Ok(b) => {
+                let (t, enc) = decode(&b);
+                let mut i = Ini::parse(&t);
+                i.encoding = enc;
+                i
+            }
+            Err(_) => Ini::default(),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        let mut s = self.lines.join("\r\n");
+        s.push_str("\r\n");
+        s
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let t = self.text();
+        let bytes: Vec<u8> = match self.encoding {
+            Encoding::Utf16 => {
+                let mut v = vec![0xFF, 0xFE];
+                for u in t.encode_utf16() {
+                    v.extend_from_slice(&u.to_le_bytes());
+                }
+                v
+            }
+            Encoding::Utf8 => t.into_bytes(),
+        };
+        let tmp = path.with_extension("ini.tmp");
+        std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    fn section_of(line: &str) -> Option<String> {
+        let t = line.trim();
+        t.strip_prefix('[').and_then(|r| r.strip_suffix(']')).map(|s| s.trim().to_ascii_lowercase())
+    }
+
+    /// A value (GetPrivateProfileString: names case-insensitive, the first one wins).
+    pub fn get(&self, section: &str, key: &str) -> Option<String> {
+        let mut cur = String::new();
+        for l in &self.lines {
+            if let Some(s) = Self::section_of(l) {
+                cur = s;
+                continue;
+            }
+            if !cur.eq_ignore_ascii_case(section) {
+                continue;
+            }
+            if let Some((k, v)) = l.split_once('=') {
+                if k.trim().eq_ignore_ascii_case(key) {
+                    return Some(v.trim().to_string());
+                }
+            }
+        }
+        None
+    }
+
+    /// GetPrivateProfileInt: the leading number, else `def`.
+    pub fn int(&self, key: &str, def: i64) -> i64 {
+        let Some(v) = self.get("launcher", key) else { return def };
+        let v = v.trim();
+        let digits: String = v.chars().enumerate().take_while(|(i, c)| c.is_ascii_digit() || (*i == 0 && *c == '-')).map(|x| x.1).collect();
+        digits.parse().unwrap_or(def)
+    }
+
+    pub fn set(&mut self, section: &str, key: &str, value: &str) {
+        let mut cur = String::new();
+        let mut last_in_section: Option<usize> = None;
+        for i in 0..self.lines.len() {
+            if let Some(s) = Self::section_of(&self.lines[i]) {
+                cur = s;
+                if cur.eq_ignore_ascii_case(section) {
+                    last_in_section = Some(i);
+                }
+                continue;
+            }
+            if !cur.eq_ignore_ascii_case(section) {
+                continue;
+            }
+            if !self.lines[i].trim().is_empty() {
+                last_in_section = Some(i);
+            }
+            if let Some((k, _)) = self.lines[i].split_once('=') {
+                if k.trim().eq_ignore_ascii_case(key) {
+                    self.lines[i] = format!("{key}={value}");
+                    return;
+                }
+            }
+        }
+        match last_in_section {
+            Some(i) => self.lines.insert(i + 1, format!("{key}={value}")),
+            None => {
+                self.lines.push(format!("[{section}]"));
+                self.lines.push(format!("{key}={value}"));
+            }
+        }
+    }
+}
+
+/// "NAME=value NAME=value" (launcher.cpp parse_extra): names are letters, digits and _. None = a
+/// bad token (the classic refuses to play then; here the extra settings are left out).
+pub fn parse_extra(text: &str) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for tok in text.split_whitespace() {
+        let (k, v) = tok.split_once('=')?;
+        if k.is_empty() || !k.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        out.push((k.to_string(), v.to_string()));
+    }
+    Some(out)
+}
+
+/// launcher.cpp take_extra_gpu_warm: with no gpu_smoothing line yet, an `LD_GPU_WARM=2` token in the
+/// extra settings ticks the box and leaves the extra settings.
+fn gpu_warm_and_extra(ini: &Ini) -> (bool, String) {
+    let extra = ini.get("launcher", "extra").unwrap_or_default();
+    let warm = ini.int("gpu_smoothing", -1);
+    if warm >= 0 {
+        return (warm != 0, extra);
+    }
+    let toks: Vec<&str> = extra.split_whitespace().collect();
+    if let Some(i) = toks.iter().position(|t| t.len() == 13 && t[..12].eq_ignore_ascii_case("LD_GPU_WARM=") && t.ends_with('2')) {
+        let rest: Vec<&str> = toks.iter().enumerate().filter(|(j, _)| *j != i).map(|x| *x.1).collect();
+        return (true, rest.join(" "));
+    }
+    (false, extra)
+}
+
+/// The extra settings without an `LD_GPU_WARM=2` token (launcher.cpp take_extra_gpu_warm).
+fn gpu_warm_and_extra_tokens(extra: &str) -> String {
+    extra.split_whitespace().filter(|t| !(t.len() == 13 && t[..12].eq_ignore_ascii_case("LD_GPU_WARM=") && t.ends_with('2'))).collect::<Vec<_>>().join(" ")
+}
+
+/// The [controls] bindings that differ from the defaults (F7 is Easy mode's key: dropped).
+pub fn pad_keys(ini: &Ini) -> Option<String> {
+    let mut parts = Vec::new();
+    for (name, def) in ACTIONS {
+        let v = ini.get("controls", name).unwrap_or_else(|| def.to_string());
+        let mut keys: Vec<String> = v.splitn(2, '+').map(|k| k.to_string()).filter(|k| k != "F7").collect();
+        keys.retain(|k| !k.is_empty());
+        let joined = keys.join("+");
+        if joined != *def {
+            parts.push(format!("{name}={joined}"));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(";"))
+}
+
+/// The game folder the Game choice plays (for the language list).
+pub fn game_dir(ini: &Ini) -> &'static str {
+    GAME_DIRS[ini.int("game", 0).clamp(0, 3) as usize]
+}
+
+/// The language choice's id (translations.py), "en" by default.
+pub fn language(ini: &Ini) -> String {
+    ini.get("launcher", "language").filter(|v| !v.is_empty()).unwrap_or_else(|| "en".into())
+}
+
+/// launcher.cpp game_env: each variable set (Some) or cleared (None), in its order; the language's
+/// variables (`lang`, from translations.py) before the extra settings, which win.
+pub fn game_env(ini: &Ini, lang: &[(String, String)]) -> Vec<(String, Option<String>)> {
+    let mut env: Vec<(String, Option<String>)> = Vec::new();
+    let mut set = |k: &str, v: Option<String>| env.push((k.to_string(), v));
+    let on = |k: &str| ini.int(k, 0) != 0;
+    let fps = ini.int("fps", 0).clamp(0, 5);
+    let custom = ini.int("custom_fps", 72);
+    set("DES_FPS", match fps {
+        1 => Some("30".into()),
+        2 => Some("50".into()),
+        3 => Some("60".into()),
+        4 => Some("unlimited".into()),
+        5 => Some(custom.to_string()),
+        _ => None,
+    });
+    set("LD_RES_SCALE", None);
+    let q = ini.int("res_q", 4 * ini.int("res_scale", 1).clamp(1, 4));
+    let res = RES_Q.iter().rposition(|r| *r <= q).unwrap_or(0);
+    set("DES_RES_SCALE", RES_ENV[res].map(String::from));
+    set("LD_RES_SCALE_SHADOW", (res > 0 && on("shadow_scale")).then(|| "1".into()));
+    let game = ini.int("game", 0).clamp(0, 3);
+    set("DES_GAME", (game != BOSS_RUSH).then(|| GAME_DIRS[game as usize].into()));
+    set("DES_BOSS_RUSH", (game == BOSS_RUSH).then(|| "1".into()));
+    let souls = ini.int("boss_rush_souls", 2).clamp(1, 100);
+    set("DES_BR_SOULS", (game == BOSS_RUSH && souls > 1).then(|| souls.to_string()));
+    set("DES_FULLSCREEN", on("fullscreen").then(|| "1".into()));
+    set("DES_MOVIES", (ini.int("movies", 1) == 0).then(|| "0".into()));
+    set("DES_GOD", on("god_mode").then(|| "1".into()));
+    set("DES_EASY", on("easy_mode").then(|| "1".into()));
+    set("DES_RECORD", (ini.int("record", 1) == 0).then(|| "0".into()));
+    set("LD_TEX_DUMP", on("dump_textures").then(|| "1".into()));
+    set("PAD_KEYS_BY_LETTER", on("keys_by_letter").then(|| "1".into()));
+    set("PAD_KEYS", pad_keys(ini));
+    set("DES_AFFINITY", (ini.int("pin_cores", 1) == 0).then(|| "0".into()));
+    for (key, var, vals, def) in PICS {
+        let v = ini.get("launcher", key).unwrap_or_default();
+        let k = if v.is_empty() { *def } else { vals.iter().position(|x| x.unwrap_or("off").eq_ignore_ascii_case(&v)).unwrap_or(*def) };
+        set(var, vals[k].map(String::from));
+    }
+    set("DES_NO_REBUILD", on("no_rebuild").then(|| "1".into()));
+    set("DES_SKIP_INTRO", on("skip_intro").then(|| "1".into()));
+    set("DES_OMNIROLL", on("omniroll").then(|| "1".into()));
+    set("DES_MANA_REGEN", on("mana_regen").then(|| "1".into()));
+    set("DES_POWER_SAVE", on("power_save").then(|| "1".into()));
+    set("DES_VRR", on("vrr").then(|| "1".into()));
+    let (warm, extra) = gpu_warm_and_extra(ini);
+    set("LD_GPU_WARM", warm.then(|| "2".into()));
+    // co-op plays game_coop (made from game\), so never with boss rush
+    let coop = if game == BOSS_RUSH { 0 } else { ini.int("coop", 0).clamp(0, 2) };
+    set("DES_COOP", match coop {
+        1 => Some("host".into()),
+        2 => Some("join".into()),
+        _ => None,
+    });
+    let join = ini.get("launcher", "coop_join").unwrap_or_default();
+    set("DES_COOP_JOIN", (coop == 2 && !join.is_empty()).then_some(join));
+    set("PS3_LANG", None);
+    for (k, v) in lang {
+        set(k, Some(v.clone()));
+    }
+    for (k, v) in parse_extra(&extra).unwrap_or_default() {
+        set(&k, Some(v));
+    }
+    set("DES_LAUNCHER", Some("1".into()));
+    env
+}
+
+/// The ini's keys this launcher's own UI has, into its settings (Windows: the ini wins).
+pub fn to_settings(ini: &Ini, s: &mut Settings) {
+    let has = |k: &str| ini.get("launcher", k).is_some();
+    if let Some(f) = FPS.get(ini.int("fps", -1).clamp(-1, 5) as usize) {
+        s.fps = f.to_string();
+    }
+    if has("custom_fps") {
+        s.custom_fps = ini.int("custom_fps", 72).clamp(31, 240) as u32;
+    }
+    if has("movies") {
+        s.movies = ini.int("movies", 1) != 0;
+    }
+    if has("skip_intro") {
+        s.skip_intro = ini.int("skip_intro", 0) != 0;
+    }
+    if has("fullscreen") {
+        let fs = ini.int("fullscreen", 0) != 0;
+        if fs != matches!(s.window_mode.as_str(), "fullscreen" | "borderless") {
+            s.window_mode = if fs { "borderless".into() } else { "windowed".into() };
+        }
+    }
+    if has("res_q") || has("res_scale") {
+        let q = ini.int("res_q", 4 * ini.int("res_scale", 1).clamp(1, 4));
+        let i = RES_Q.iter().rposition(|r| *r <= q).unwrap_or(0);
+        s.res_scale = RES_ENV[i].unwrap_or("").to_string();
+    }
+    let flag = |k: &str, cur: bool| if has(k) { ini.int(k, 0) != 0 } else { cur };
+    s.god_mode = flag("god_mode", s.god_mode);
+    s.easy_mode = flag("easy_mode", s.easy_mode);
+    s.omniroll = flag("omniroll", s.omniroll);
+    s.mana_regen = flag("mana_regen", s.mana_regen);
+    if has("game") {
+        s.game_copy = ["game", "game_remaster", "game_mod", "bossrush"][ini.int("game", 0).clamp(0, 3) as usize].into();
+    }
+    if has("boss_rush_souls") {
+        s.br_souls = ini.int("boss_rush_souls", 2).clamp(1, 100).to_string();
+    }
+    if has("coop") {
+        s.coop = ["off", "host", "join"][ini.int("coop", 0).clamp(0, 2) as usize].into();
+    }
+    if let Some(j) = ini.get("launcher", "coop_join") {
+        s.coop_join = j;
+    }
+    let pic = |k: &str| ini.get("launcher", k).map(|v| if v.eq_ignore_ascii_case("off") { String::new() } else { v });
+    if let Some(v) = pic("pic_aa") {
+        s.aa = v;
+    }
+    if let Some(v) = pic("pic_sharpen") {
+        s.sharpen = v.parse().unwrap_or(0.0);
+    }
+    if let Some(v) = pic("pic_aniso") {
+        s.aniso = v.parse().unwrap_or(0);
+    }
+    if let Some(v) = pic("pic_vibrance") {
+        s.vibrance = v.parse().unwrap_or(0.0);
+    }
+    if let Some(v) = pic("pic_contrast") {
+        s.contrast = v.parse().unwrap_or(1.0);
+    }
+    if let Some(v) = pic("pic_vignette") {
+        s.vignette = v.parse().unwrap_or(0.0);
+    }
+    if let Some(v) = pic("pic_grain") {
+        s.grain = v.parse().unwrap_or(0.0);
+    }
+    if let Some(v) = pic("pic_grade") {
+        s.lut_preset = v;
+    }
+    // the classic's own choices (Windows: shown on the Play page, written back when changed)
+    s.vrr = flag("vrr", s.vrr);
+    s.power_save = flag("power_save", s.power_save);
+    s.shadow_scale = flag("shadow_scale", s.shadow_scale);
+    s.keys_by_letter = flag("keys_by_letter", s.keys_by_letter);
+    s.no_rebuild = flag("no_rebuild", s.no_rebuild);
+    s.tex_dump = flag("dump_textures", s.tex_dump);
+    if has("pin_cores") {
+        s.pin_cores = ini.int("pin_cores", 1) != 0;
+    }
+    if has("record") {
+        s.record = ini.int("record", 1) != 0;
+    }
+    if let Some(v) = pic("pic_hdr") {
+        s.hdr = if PICS.iter().find(|p| p.0 == "pic_hdr").unwrap().2.contains(&Some(v.as_str())) { v } else { String::new() };
+    }
+    let (warm, extra) = gpu_warm_and_extra(ini);
+    s.gpu_warm = warm;
+    if ini.get("launcher", "extra").is_some() {
+        s.extra_env = extra.split_whitespace().collect::<Vec<_>>().join("\n");
+    }
+}
+
+/// The classic's Frame rate list, in launcher.ini's order (fps=0..5).
+const FPS: &[&str] = &["auto", "30", "50", "60", "unlimited", "custom"];
+
+/// The nearest of a PICS option's values (the classic has steps, the Tauri UI sliders).
+fn snap(vals: &[Option<&str>], v: f32, off: f32) -> String {
+    let mut best = ("off".to_string(), (v - off).abs());
+    for x in vals.iter().flatten() {
+        if let Ok(f) = x.parse::<f32>() {
+            let d = (v - f).abs();
+            if d < best.1 {
+                best = (x.to_string(), d);
+            }
+        }
+    }
+    best.0
+}
+
+/// Write the settings the player changed here (`old` -> `new`) into the ini; nothing else.
+pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
+    // Smooth GPU power: gpu_smoothing, and an old LD_GPU_WARM=2 token in the extra settings (which
+    // ticked the box before there was a gpu_smoothing line) goes, so it cannot turn it on again
+    let mut extra_written = false;
+    let no_line = ini.int("gpu_smoothing", -1) < 0;
+    if old.gpu_warm != new.gpu_warm || (no_line && old.extra_env != new.extra_env) {
+        let had_token = no_line && gpu_warm_and_extra(ini).0;
+        ini.set("launcher", "gpu_smoothing", if new.gpu_warm { "1" } else { "0" });
+        if had_token && old.extra_env == new.extra_env {
+            let rest = gpu_warm_and_extra_tokens(&ini.get("launcher", "extra").unwrap_or_default());
+            ini.set("launcher", "extra", &rest);
+            extra_written = true;
+        }
+    }
+    let mut put = |k: &str, v: String| ini.set("launcher", k, &v);
+    let b = |x: bool| if x { "1".to_string() } else { "0".to_string() };
+    if old.fps != new.fps {
+        put("fps", FPS.iter().position(|f| *f == new.fps).unwrap_or(3).to_string());
+    }
+    if old.custom_fps != new.custom_fps {
+        put("custom_fps", new.custom_fps.clamp(31, 240).to_string());
+    }
+    for (k, o, n) in [
+        ("vrr", old.vrr, new.vrr),
+        ("power_save", old.power_save, new.power_save),
+        ("shadow_scale", old.shadow_scale, new.shadow_scale),
+        ("keys_by_letter", old.keys_by_letter, new.keys_by_letter),
+        ("no_rebuild", old.no_rebuild, new.no_rebuild),
+        ("dump_textures", old.tex_dump, new.tex_dump),
+        ("pin_cores", old.pin_cores, new.pin_cores),
+        ("record", old.record, new.record),
+    ] {
+        if o != n {
+            put(k, b(n));
+        }
+    }
+    if old.hdr != new.hdr {
+        put("pic_hdr", if new.hdr.is_empty() { "off".into() } else { new.hdr.clone() });
+    }
+    if old.movies != new.movies {
+        put("movies", b(new.movies));
+    }
+    if old.skip_intro != new.skip_intro {
+        put("skip_intro", b(new.skip_intro));
+    }
+    if old.window_mode != new.window_mode {
+        put("fullscreen", b(matches!(new.window_mode.as_str(), "fullscreen" | "borderless")));
+    }
+    if old.res_scale != new.res_scale {
+        let i = RES_ENV.iter().position(|r| r.unwrap_or("") == new.res_scale).unwrap_or(0);
+        put("res_q", RES_Q[i].to_string());
+        put("res_scale", (RES_Q[i] / 4).to_string());
+    }
+    for (k, o, n) in [("god_mode", old.god_mode, new.god_mode), ("easy_mode", old.easy_mode, new.easy_mode), ("omniroll", old.omniroll, new.omniroll), ("mana_regen", old.mana_regen, new.mana_regen)] {
+        if o != n {
+            put(k, b(n));
+        }
+    }
+    if old.game_copy != new.game_copy {
+        let i = ["game", "game_remaster", "game_mod", "bossrush"].iter().position(|g| *g == new.game_copy).unwrap_or(0);
+        put("game", i.to_string());
+    }
+    if old.br_souls != new.br_souls {
+        if let Ok(n) = new.br_souls.trim().parse::<i64>() {
+            put("boss_rush_souls", n.clamp(1, 100).to_string());
+        }
+    }
+    if old.coop != new.coop {
+        put("coop", match new.coop.as_str() {
+            "host" => "1",
+            "join" => "2",
+            _ => "0",
+        }
+        .into());
+    }
+    if old.coop_join != new.coop_join {
+        put("coop_join", new.coop_join.trim().to_string());
+    }
+    let pics = |k: &str| PICS.iter().find(|p| p.0 == k).unwrap().2;
+    if old.aa != new.aa {
+        put("pic_aa", if new.aa.is_empty() { "off".into() } else { new.aa.clone() });
+    }
+    if old.sharpen != new.sharpen {
+        put("pic_sharpen", snap(pics("pic_sharpen"), new.sharpen, 0.0));
+    }
+    if old.aniso != new.aniso {
+        put("pic_aniso", if new.aniso > 1 { new.aniso.min(16).to_string() } else { "off".into() });
+    }
+    if old.vibrance != new.vibrance {
+        put("pic_vibrance", snap(pics("pic_vibrance"), new.vibrance, 0.0));
+    }
+    if old.contrast != new.contrast {
+        put("pic_contrast", snap(pics("pic_contrast"), new.contrast, 1.0));
+    }
+    if old.vignette != new.vignette {
+        put("pic_vignette", snap(pics("pic_vignette"), new.vignette, 0.0));
+    }
+    if old.grain != new.grain {
+        put("pic_grain", snap(pics("pic_grain"), new.grain, 0.0));
+    }
+    if old.lut_preset != new.lut_preset {
+        put("pic_grade", if new.lut_preset.is_empty() { "off".into() } else { new.lut_preset.clone() });
+    }
+    if old.extra_env != new.extra_env && !extra_written {
+        // the classic's one line of NAME=value tokens; a value with a space cannot be written there
+        let toks: Vec<String> = crate::parse_env_lines(&new.extra_env).into_iter().filter(|(_, v)| !v.contains(char::is_whitespace)).map(|(k, v)| format!("{k}={v}")).collect();
+        put("extra", toks.join(" "));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn env_map(ini: &Ini, lang: &[(String, String)]) -> BTreeMap<String, Option<String>> {
+        // later entries win (the extra settings over the choices)
+        game_env(ini, lang).into_iter().collect()
+    }
+
+    /// The fixture ini a player with the classic launcher has.
+    const FIXTURE: &str = "[launcher]\r\nfps=5\r\ncustom_fps=90\r\nres_q=6\r\nres_scale=1\r\nshadow_scale=1\r\ngame=0\r\nfullscreen=1\r\nmovies=0\r\ngod_mode=1\r\neasy_mode=0\r\nrecord=0\r\ndump_textures=0\r\nkeys_by_letter=1\r\npin_cores=0\r\npic_aa=smaa\r\npic_sharpen=0.50\r\npic_vibrance=off\r\npic_contrast=1.10\r\npic_grade=film\r\npic_vignette=off\r\npic_grain=0.25\r\npic_aniso=16\r\npic_hdr=300\r\nno_rebuild=1\r\nskip_intro=1\r\nomniroll=1\r\nmana_regen=0\r\npower_save=1\r\nvrr=1\r\nboss_rush_souls=5\r\ngpu_smoothing=1\r\ncoop=2\r\ncoop_join=amber-castle-river-moon\r\nextra=PS3_LUT=C:\\luts\\a.png DES_FPS=144\r\nlanguage=fr\r\n[controls]\r\nmove_forward=Z\r\nattack=LMB\r\nroll=F7+SPACE\r\nlock_on=TAB+MMB\r\n";
+
+    #[test]
+    fn a_fixture_ini_gives_the_classic_s_environment() {
+        let ini = Ini::parse(FIXTURE);
+        let e = env_map(&ini, &[("PS3_LANG".into(), "fr".into())]);
+        let want: &[(&str, Option<&str>)] = &[
+            ("DES_FPS", Some("144")), // the extra settings win over the choice (90)
+            ("LD_RES_SCALE", None),
+            ("DES_RES_SCALE", Some("1.5")),
+            ("LD_RES_SCALE_SHADOW", Some("1")),
+            ("DES_GAME", Some("game")),
+            ("DES_BOSS_RUSH", None),
+            ("DES_BR_SOULS", None),
+            ("DES_FULLSCREEN", Some("1")),
+            ("DES_MOVIES", Some("0")),
+            ("DES_GOD", Some("1")),
+            ("DES_EASY", None),
+            ("DES_RECORD", Some("0")),
+            ("LD_TEX_DUMP", None),
+            ("PAD_KEYS_BY_LETTER", Some("1")),
+            ("PAD_KEYS", Some("move_forward=Z")),
+            ("DES_AFFINITY", Some("0")),
+            ("PS3_AA", Some("smaa")),
+            ("PS3_SHARPEN", Some("0.50")),
+            ("PS3_VIBRANCE", None),
+            ("PS3_CONTRAST", Some("1.10")),
+            ("PS3_LUT_PRESET", Some("film")),
+            ("PS3_VIGNETTE", None),
+            ("PS3_GRAIN", Some("0.25")),
+            ("PS3_ANISO", Some("16")),
+            ("DES_HDR", Some("300")),
+            ("DES_NO_REBUILD", Some("1")),
+            ("DES_SKIP_INTRO", Some("1")),
+            ("DES_OMNIROLL", Some("1")),
+            ("DES_MANA_REGEN", None),
+            ("DES_POWER_SAVE", Some("1")),
+            ("DES_VRR", Some("1")),
+            ("LD_GPU_WARM", Some("2")),
+            ("DES_COOP", Some("join")),
+            ("DES_COOP_JOIN", Some("amber-castle-river-moon")),
+            ("PS3_LANG", Some("fr")),
+            ("PS3_LUT", Some("C:\\luts\\a.png")),
+            ("DES_LAUNCHER", Some("1")),
+        ];
+        for (k, v) in want {
+            assert_eq!(e.get(*k).cloned().flatten().as_deref(), *v, "{k}");
+            assert!(e.contains_key(*k), "{k} is neither set nor cleared");
+        }
+        assert_eq!(e.len(), want.len());
+        assert_eq!(language(&ini), "fr");
+        assert_eq!(game_dir(&ini), "game");
+    }
+
+    #[test]
+    fn an_empty_ini_is_the_classic_s_defaults() {
+        let e = env_map(&Ini::default(), &[]);
+        let set: Vec<(&str, &str)> = e.iter().filter_map(|(k, v)| v.as_deref().map(|v| (k.as_str(), v))).collect();
+        // vibrance and contrast default to Off (unset); the game folder is game
+        assert_eq!(set, [("DES_GAME", "game"), ("DES_LAUNCHER", "1")]);
+    }
+
+    #[test]
+    fn boss_rush_turns_co_op_off_and_old_extra_warm_ticks_the_box() {
+        let ini = Ini::parse("[launcher]\ngame=3\nboss_rush_souls=10\ncoop=1\nextra=LD_GPU_WARM=2 FOO=1\n");
+        let e = env_map(&ini, &[]);
+        assert_eq!(e["DES_GAME"], None);
+        assert_eq!(e["DES_BOSS_RUSH"].as_deref(), Some("1"));
+        assert_eq!(e["DES_BR_SOULS"].as_deref(), Some("10"));
+        assert_eq!(e["DES_COOP"], None);
+        assert_eq!(e["LD_GPU_WARM"].as_deref(), Some("2"));
+        assert_eq!(e["FOO"].as_deref(), Some("1"));
+        // older launchers wrote only res_scale (whole numbers)
+        let e = env_map(&Ini::parse("[launcher]\nres_scale=2\n"), &[]);
+        assert_eq!(e["DES_RES_SCALE"].as_deref(), Some("2"));
+    }
+
+    /// Every DES_/LD_/PS3_/PAD_ name launcher.cpp's game_env sets is in ENV_NAMES (or PICS).
+    #[test]
+    fn every_classic_variable_is_mapped() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../project/launcher/launcher.cpp");
+        let Ok(text) = std::fs::read_to_string(&src) else { return };
+        let start = text.find("static wstring game_env(").expect("game_env in launcher.cpp");
+        let body = &text[start..start + text[start..].find("\n}\n").unwrap()];
+        let mut names = Vec::new();
+        for (i, _) in body.match_indices("L\"") {
+            let rest = &body[i + 2..];
+            let n: String = rest.chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
+            if ["DES_", "LD_", "PS3_", "PAD_"].iter().any(|p| n.starts_with(p)) && rest[n.len()..].starts_with('"') {
+                names.push(n);
+            }
+        }
+        assert!(names.len() > 25, "{names:?}");
+        for n in &names {
+            assert!(ENV_NAMES.contains(&n.as_str()), "launcher.cpp sets {n}, launcher_ini.rs does not");
+        }
+        // and the PICS table's variables
+        let pics_src = &text[text.find("static const PicOpt PICS").unwrap()..];
+        for (_, var, _, _) in PICS {
+            assert!(pics_src.contains(&format!("L\"{var}\"")), "{var}");
+            assert!(ENV_NAMES.contains(var));
+        }
+        // the [controls] names and defaults
+        for (name, def) in ACTIONS {
+            assert!(text.contains(&format!("{{L\"{name}\", L\"")) && text.contains(&format!("L\"{def}\"}}")), "{name}={def}");
+        }
+    }
+
+    #[test]
+    fn settings_round_trip_and_only_changes_are_written() {
+        let mut ini = Ini::parse(FIXTURE);
+        let mut s = Settings::default();
+        to_settings(&ini, &mut s);
+        assert_eq!((s.fps.as_str(), s.custom_fps), ("custom", 90), "the classic's Custom... rate is shown as it is");
+        assert!(s.vrr && s.power_save && s.shadow_scale && s.keys_by_letter && s.no_rebuild && s.gpu_warm);
+        assert!(!s.pin_cores && !s.record && !s.tex_dump);
+        assert_eq!(s.hdr, "300");
+        assert_eq!(s.res_scale, "1.5");
+        assert_eq!(s.window_mode, "borderless");
+        assert!(!s.movies && s.skip_intro && s.god_mode && s.omniroll && !s.mana_regen);
+        assert_eq!((s.coop.as_str(), s.coop_join.as_str()), ("join", "amber-castle-river-moon"));
+        assert_eq!((s.aa.as_str(), s.sharpen, s.aniso, s.lut_preset.as_str()), ("smaa", 0.5, 16, "film"));
+        assert_eq!(s.extra_env, "PS3_LUT=C:\\luts\\a.png\nDES_FPS=144");
+        // saving an unrelated change keeps fps=5 (custom) in the ini
+        let mut n = s.clone();
+        n.god_mode = false;
+        n.sharpen = 0.8;
+        n.contrast = 1.0;
+        sync_changes(&s, &n, &mut ini);
+        assert_eq!(ini.get("launcher", "fps").as_deref(), Some("5"));
+        assert_eq!(ini.get("launcher", "god_mode").as_deref(), Some("0"));
+        assert_eq!(ini.get("launcher", "pic_sharpen").as_deref(), Some("0.75"));
+        assert_eq!(ini.get("launcher", "pic_contrast").as_deref(), Some("off"));
+        assert_eq!(ini.get("controls", "move_forward").as_deref(), Some("Z"));
+        // a new key goes at the end of its section, before [controls]
+        let mut n2 = n.clone();
+        n2.fps = "30".into();
+        let mut fresh = Ini::parse("[launcher]\nmovies=1\n[controls]\nattack=LMB\n");
+        sync_changes(&n, &n2, &mut fresh);
+        assert_eq!(fresh.text(), "[launcher]\r\nmovies=1\r\nfps=1\r\n[controls]\r\nattack=LMB\r\n");
+    }
+
+    #[test]
+    fn encodings() {
+        let d = std::env::temp_dir().join(format!("ds-ini-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let p = d.join("launcher.ini");
+        let mut bytes = vec![0xFF, 0xFE];
+        for u in "[launcher]\r\ncoop_join=café\r\n".encode_utf16() {
+            bytes.extend_from_slice(&u.to_le_bytes());
+        }
+        std::fs::write(&p, &bytes).unwrap();
+        let mut ini = Ini::load(&p);
+        assert_eq!(ini.encoding, Encoding::Utf16);
+        assert_eq!(ini.get("launcher", "coop_join").as_deref(), Some("café"));
+        ini.set("launcher", "movies", "0");
+        ini.save(&p).unwrap();
+        let back = std::fs::read(&p).unwrap();
+        assert_eq!(&back[..2], &[0xFF, 0xFE]);
+        assert_eq!(Ini::load(&p).get("launcher", "movies").as_deref(), Some("0"));
+        // ANSI (cp1252) from WritePrivateProfileStringA-style files
+        std::fs::write(&p, b"[launcher]\r\ncoop_join=caf\xe9\r\n").unwrap();
+        assert_eq!(Ini::load(&p).get("launcher", "coop_join").as_deref(), Some("café"));
+    }
+
+    #[test]
+    fn extra_tokens() {
+        assert_eq!(parse_extra("A=1  B_2=x=y"), Some(vec![("A".into(), "1".into()), ("B_2".into(), "x=y".into())]));
+        assert_eq!(parse_extra("bad"), None);
+        assert_eq!(parse_extra("=1"), None);
+    }
+
+    #[test]
+    fn the_classic_only_choices_are_written_back_when_changed() {
+        let mut ini = Ini::parse("[launcher]\r\nfps=2\r\nmovies=1\r\n");
+        let mut s = Settings::default();
+        to_settings(&ini, &mut s);
+        assert_eq!(s.fps, "50");
+        assert!(s.pin_cores && s.record && !s.vrr && s.hdr.is_empty(), "the classic's defaults with no line");
+        let mut n = s.clone();
+        n.fps = "custom".into();
+        n.custom_fps = 500;
+        n.vrr = true;
+        n.pin_cores = false;
+        n.hdr = "120".into();
+        n.tex_dump = true;
+        sync_changes(&s, &n, &mut ini);
+        for (k, v) in [("fps", "5"), ("custom_fps", "240"), ("vrr", "1"), ("pin_cores", "0"), ("pic_hdr", "120"), ("dump_textures", "1")] {
+            assert_eq!(ini.get("launcher", k).as_deref(), Some(v), "{k}");
+        }
+        for k in ["power_save", "record", "shadow_scale", "keys_by_letter", "no_rebuild", "gpu_smoothing"] {
+            assert_eq!(ini.get("launcher", k), None, "{k} was not changed: not written");
+        }
+        let e = env_map(&ini, &[]);
+        assert_eq!(e["DES_FPS"].as_deref(), Some("240"));
+        assert_eq!(e["DES_VRR"].as_deref(), Some("1"));
+        assert_eq!(e["DES_AFFINITY"].as_deref(), Some("0"));
+        assert_eq!(e["DES_HDR"].as_deref(), Some("120"));
+        assert_eq!(e["LD_TEX_DUMP"].as_deref(), Some("1"));
+        // back to the list's own choices
+        let mut a = n.clone();
+        a.fps = "auto".into();
+        sync_changes(&n, &a, &mut ini);
+        assert_eq!(ini.get("launcher", "fps").as_deref(), Some("0"));
+        assert_eq!(env_map(&ini, &[])["DES_FPS"], None);
+    }
+
+    #[test]
+    fn an_old_gpu_warm_token_ticks_the_box_and_goes_when_it_is_unticked() {
+        let mut ini = Ini::parse("[launcher]\r\nextra=LD_GPU_WARM=2 LD_PSO_ASYNC=0\r\n");
+        let mut s = Settings::default();
+        to_settings(&ini, &mut s);
+        assert!(s.gpu_warm);
+        assert_eq!(s.extra_env, "LD_PSO_ASYNC=0", "the token is the box, not an extra setting");
+        // an unrelated change to the extra settings keeps the GPU warm
+        let mut n = s.clone();
+        n.extra_env = "LD_PSO_ASYNC=1".into();
+        sync_changes(&s, &n, &mut ini);
+        assert_eq!(ini.get("launcher", "gpu_smoothing").as_deref(), Some("1"));
+        assert_eq!(env_map(&ini, &[])["LD_GPU_WARM"].as_deref(), Some("2"));
+        // unticked: off, whatever the extra settings had
+        let mut ini2 = Ini::parse("[launcher]\r\nextra=LD_GPU_WARM=2 LD_PSO_ASYNC=0\r\n");
+        let mut off = s.clone();
+        off.gpu_warm = false;
+        sync_changes(&s, &off, &mut ini2);
+        assert_eq!(ini2.get("launcher", "extra").as_deref(), Some("LD_PSO_ASYNC=0"));
+        assert_eq!(env_map(&ini2, &[])["LD_GPU_WARM"], None);
+    }
+}

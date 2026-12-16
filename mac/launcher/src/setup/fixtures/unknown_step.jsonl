@@ -1,0 +1,10 @@
+@@DS {"v":1,"t":1797380000.0,"ev":"hello","op":"build","kit":"v2.0.0","pid":5,"python":"3.13.17","root":"D:\\Games\\DemonsSouls"}
+@@DS {"v":1,"t":1797380001.0,"ev":"plan","op":"build","steps":[{"id":"venv","title":"Python packages","weight":2,"state":"done"},{"id":"shaders","title":"Precompile shaders","weight":4,"state":"todo"},{"id":"build","title":"Build the game","weight":10,"state":"todo"}]}
+@@DS {"v":1,"t":1797380002.0,"ev":"step","id":"shaders","state":"start"}
+@@DS {"v":1,"t":1797380003.0,"ev":"progress","id":"shaders","done":5,"total":10,"unit":"files"}
+@@DS {"v":2,"t":1797380004,"ev":"sparkle","id":"shaders"}
+@@DS {"v":1,"t":1797380004.0,"ev":"step","id":"shaders","state":"done"}
+@@DS {"v":1,"t":1797380005.0,"ev":"step","id":"build","state":"start"}
+@@DS {"v":1,"t":1797380006.0,"ev":"step","id":"build","state":"done"}
+@@DS {"v":1,"t":1797380007.0,"ev":"done","ok":true,"exit":0}
+@@EXIT {"code": 0, "sawDone": true}

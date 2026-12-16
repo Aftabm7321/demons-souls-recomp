@@ -3,7 +3,8 @@
 Finds the tools by itself: Visual Studio 2022 (or its Build Tools) with the C++ workload for the
 Windows SDK and libraries, and clang-cl + lld-link from an LLVM install (LLVM_DIR, deps/llvm,
 C:\\Program Files\\LLVM, Visual Studio's own Clang component, or PATH). CMake and Ninja come from
-the Python environment SETUP.bat makes. Offers to install what is missing with winget.
+the Python environment SETUP.bat makes. Installs nothing on the PC: without Visual Studio's C++ tools or
+LLVM it offers the portable compiler (LLVM + xwin's Microsoft CRT/SDK, all in deps/, NOTES fixes 82 and 242).
 
 The configuration is the tested one: build type "Fast" (no CMake flag preset, so the project's own
 -O1 / -O2 apply) and the boot harness runner (DS_BOOT_HARNESS=ON).
@@ -24,6 +25,7 @@ usage: BUILD.bat [--jobs N] [ninja targets...]
 import glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import netcert                                                   # noqa: E402
+import progress                                                  # noqa: E402
 
 # Every Python tool this runs (the lifter, patch tools) reads and writes UTF-8, whatever the Windows code page:
 # with cp932 (Japanese) or similar the lift died writing an em dash (UnicodeEncodeError).
@@ -42,16 +44,22 @@ PATCHES = ('ps3recomp-local.patch', 'lifted-code.patch', 'lifted-code-eu.patch',
 MIN_CLANG = 17
 EXE = '.exe' if os.name == 'nt' else ''
 XWIN_DIR = os.environ.get('DS_XWIN_DIR') or os.path.join(ROOT, 'deps', 'xwin')
-XWIN_VERSION = '0.10.0'
-XWIN_URL = 'https://github.com/Jake-Shadle/xwin/releases/download/{v}/xwin-{v}-{t}.tar.gz'
-XWIN_LICENSE = 'https://go.microsoft.com/fwlink/?LinkId=2086102'
+
+def load_deps():
+    """setup/deps.json: every pinned portable download (the launcher and fetch.ps1 read the same file)."""
+    with open(os.path.join(ROOT, 'setup', 'deps.json'), encoding='utf-8') as f:
+        return json.load(f)
+
+
+DEPS = load_deps()
+XWIN_VERSION = DEPS['deps']['xwin']['version']
+XWIN_LICENSE = DEPS['deps']['xwin']['licence']
 # The portable compiler for a Windows PC without Visual Studio's C++ tools or LLVM: LLVM's own release
 # (only clang-cl, lld-link, llvm-lib, llvm-rc, llvm-mt and clang's headers are unpacked, ~250 MB) with
 # xwin's Microsoft CRT + SDK. Chosen once; deps/.portable_compiler remembers it (DS_XWIN=0 = Visual Studio).
-LLVM_WIN_VERSION = '23.1.4'
-LLVM_WIN_URL = ('https://github.com/llvm/llvm-project/releases/download/llvmorg-{v}/'
-                'clang+llvm-{v}-x86_64-pc-windows-msvc.tar.zst')
-LLVM_WIN_SHA256 = '1a3f2f998e230b5791cc4e2bfe11a1f7c07fe42c96ff44f227c9db0bedfaf091'
+LLVM_WIN_VERSION = DEPS['deps']['llvm']['version']
+LLVM_WIN_URL = DEPS['deps']['llvm']['url']
+LLVM_WIN_SHA256 = DEPS['deps']['llvm']['sha256']
 LLVM_WIN_TOOLS = ('clang-cl', 'lld-link', 'llvm-lib', 'llvm-rc', 'llvm-mt')
 PORTABLE_MARK = os.path.join(ROOT, 'deps', '.portable_compiler')
 
@@ -145,6 +153,8 @@ def say(msg=''):
 
 
 def ask(prompt):
+    if progress.gui():   # the launcher: no question is ever asked (every one has an option or an error code)
+        progress.fail('internal', f'the build needed an answer it cannot ask under the launcher: {prompt.strip()}')
     if os.environ.get('DS_ASSUME_YES') == '1' and '[Y/n]' in prompt:   # tests: take the default
         say(prompt + '(yes: DS_ASSUME_YES)')
         return ''
@@ -152,6 +162,39 @@ def ask(prompt):
         return input(prompt).strip().lower()
     except EOFError:
         return ''
+
+
+def kill_tree(p):
+    """Stop a tool and everything it started (ninja's compiles, the lifter's workers)."""
+    if p.poll() is not None:
+        return
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    else:
+        p.kill()
+    try:
+        p.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        p.kill()
+
+
+def wait_cancellable(p, watch=None):
+    """p.wait(), but the launcher's Cancel (logs/cancel.request) stops the tool and its children, and then this
+    run (progress.fail('cancelled'), exit 2). watch() is called twice a second (progress events)."""
+    while True:
+        try:
+            return p.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            pass
+        if watch:
+            try:
+                watch()
+            except Exception:   # noqa: BLE001 -- progress is an extra
+                pass
+        if progress.cancelled():
+            kill_tree(p)
+            progress.check_cancel()
 
 
 def fwd(p):
@@ -174,13 +217,20 @@ def find_vs():
     return None, None
 
 
-BLOCKED_WINERRORS = (4551, 1260)   # application control policy (Smart App Control / WDAC), group policy
+BLOCKED_WINERRORS = progress.BLOCKED_WINERRORS   # application control policy (Smart App Control / WDAC), group policy
+# What the last run_quiet saw: the first compiler error line, a full disk, a blocked tool (setup.fail_build's code)
+LAST_RUN = {}
 
 
 def blocked(e, what):
-    """True (and says why) when Windows refused to start `what` because of an application control policy."""
+    """True (and says why) when Windows refused to start `what` because of an application control policy.
+    Under the launcher: its error app_control (never a setting changed)."""
     if getattr(e, 'winerror', None) not in BLOCKED_WINERRORS:
         return False
+    LAST_RUN['blocked'] = True
+    if progress.gui():
+        progress.fail('app_control', f'Windows blocked {what}: Smart App Control (or another app control policy) does '
+                      'not let unsigned programs run', path=what)
     say(f'  Windows blocked {what}: Smart App Control (or another app control policy) does not let unsigned')
     say('  programs run, and this port is built on your PC, so its tools and the game are unsigned. Turn it off')
     say('  in Windows Security -> App & browser control -> Smart App Control (Windows cannot turn it back on')
@@ -222,15 +272,6 @@ def find_llvm(vs_path):
     return best
 
 
-def winget(pkg, extra=()):
-    if not shutil.which('winget'):
-        say('  winget is not available; install it by hand (see README.md).')
-        return False
-    say(f'  > winget install {pkg}')
-    return subprocess.run(['winget', 'install', '-e', '--id', pkg, '--accept-package-agreements',
-                           '--accept-source-agreements', *extra]).returncode == 0
-
-
 def offer_portable(why):
     """Windows without Visual Studio's C++ tools or LLVM: build with the portable compiler instead
     (nothing installed, no administrator rights). True = chosen, remembered in deps/.portable_compiler."""
@@ -240,7 +281,8 @@ def offer_portable(why):
     say('  This PC can build without installing anything: a portable LLVM (clang-cl; a 280 MB download,')
     say('  250 MB unpacked) and Microsoft\'s C runtime + Windows SDK (about 1 GB, downloaded from Microsoft')
     say(f'  by the open-source xwin tool; Microsoft\'s license applies: {XWIN_LICENSE}). It all stays in deps\\.')
-    if ask('  Use the portable compiler? [Y/n] ') == 'n':
+    # the launcher: always yes (its Ready screen lists the downloads and asks for the licence instead)
+    if not progress.gui() and ask('  Use the portable compiler? [Y/n] ') == 'n':
         return False
     os.makedirs(os.path.dirname(PORTABLE_MARK), exist_ok=True)
     with open(PORTABLE_MARK, 'w') as f:
@@ -249,19 +291,16 @@ def offer_portable(why):
 
 
 def tools():
+    """Visual Studio's C++ tools + LLVM when this PC has both; else the portable compiler (asked once). Nothing is
+    ever installed: a "no" to the portable compiler says what to install yourself."""
     vs_path, vcvars = find_vs()
     if not vcvars and offer_portable('Visual Studio 2022\'s C++ tools are not installed.'):
         return 'portable'
     if not vcvars:
-        say('  Visual Studio 2022 with "Desktop development with C++" (or the free Build Tools) is needed')
-        say('  for the Windows SDK and C++ libraries.')
-        if ask('  Install the Visual Studio 2022 Build Tools now with winget (about 3 GB)? [Y/n] ') != 'n':
-            winget('Microsoft.VisualStudio.2022.BuildTools',
-                   ['--override', '--wait --passive --add Microsoft.VisualStudio.Workload.VCTools '
-                                  '--includeRecommended'])
-            vs_path, vcvars = find_vs()
-        if not vcvars:
-            return None
+        say('  Then Visual Studio 2022 with "Desktop development with C++" (or its free Build Tools) and LLVM')
+        say(f'  {MIN_CLANG} or newer are needed: install them yourself and run this again, or run it again and')
+        say('  choose the portable compiler (this setup installs nothing on your PC).')
+        return None
     llvm = find_llvm(vs_path)
     if not llvm or llvm[0] < MIN_CLANG:
         if llvm:
@@ -270,11 +309,9 @@ def tools():
             say('  clang-cl (LLVM) is needed -- the recompiled code is built with it, not with MSVC.')
         if offer_portable('No suitable LLVM is installed.'):
             return 'portable'
-        if ask('  Install LLVM now with winget? [Y/n] ') != 'n':
-            winget('LLVM.LLVM')
-            llvm = find_llvm(vs_path)
-        if not llvm or llvm[0] < MIN_CLANG:
-            return None
+        say(f'  Then LLVM {MIN_CLANG} or newer is needed: install it yourself (https://github.com/llvm/llvm-project/'
+            'releases) or set LLVM_DIR, and run this again (this setup installs nothing on your PC).')
+        return None
     scripts = os.path.dirname(sys.executable)
     cmake = shutil.which('cmake', path=scripts) or shutil.which('cmake')
     ninja = shutil.which('ninja', path=scripts) or shutil.which('ninja')
@@ -341,25 +378,18 @@ def download_llvm():
     except ImportError:
         say('  the zstandard package is missing: run SETUP.bat (it installs it into .venv).')
         return False
-    url = LLVM_WIN_URL.format(v=LLVM_WIN_VERSION)
+    url = LLVM_WIN_URL
     say(f'  downloading LLVM {LLVM_WIN_VERSION} (open source, 280 MB): {url}')
     os.makedirs(os.path.join(ROOT, 'deps'), exist_ok=True)
-    part = os.path.join(ROOT, 'deps', 'llvm.tar.zst.part')
-    h = hashlib.sha256()
+    # deps/llvm.tar.zst through .part (resumed after a cut, setup/dl.py), deleted once unpacked
+    part = os.path.join(ROOT, 'deps', 'llvm.tar.zst')
+    import dl
     try:
-        with urllib.request.urlopen(url, timeout=120) as r, open(part, 'wb') as f:
-            while True:
-                b = r.read(1 << 20)
-                if not b:
-                    break
-                h.update(b)
-                f.write(b)
-    except OSError as e:
+        dl.fetch(url, part, LLVM_WIN_SHA256, f'LLVM {LLVM_WIN_VERSION}', 'compiler', timeout=120)
+    except progress.Failure as e:
+        if progress.gui():
+            progress.fail_from(e)
         say(f'  download failed: {e}')
-        return False
-    if h.hexdigest() != LLVM_WIN_SHA256:
-        os.remove(part)
-        say('  the LLVM download does not match its checksum; not using it')
         return False
     say('  unpacking clang-cl, lld-link, llvm-lib, llvm-rc, llvm-mt and clang\'s headers ...')
     # into deps/llvm.part, renamed to deps/llvm only when complete: a stopped run leaves nothing half
@@ -383,6 +413,7 @@ def download_llvm():
                     if '/finclude/' in rel:   # Fortran modules: unused, and the longest paths (MAX_PATH)
                         continue
                     out = os.path.join(dest, *parts)
+                    progress.check_cancel()
                     if m.isdir():
                         os.makedirs(out, exist_ok=True)
                     elif m.isfile():
@@ -395,6 +426,11 @@ def download_llvm():
         if isinstance(e, FileNotFoundError) and len(ROOT) > 90:
             say(f'  The folder path is long ({len(ROOT)} characters) and Windows limits paths to 260: move the')
             say('  folder somewhere short, such as C:\\Games\\DemonsSouls, and run the setup again.')
+            if progress.gui():
+                progress.fail('path_long', f'unpacking LLVM failed: the folder path is long ({len(ROOT)} characters)')
+        if progress.gui():
+            c = progress.classify(e)[0]
+            progress.fail(c if c != 'internal' else 'compiler', f'unpacking LLVM failed: {e}')
         return False
     finally:
         if os.path.isfile(part):
@@ -402,9 +438,12 @@ def download_llvm():
     got = {os.path.basename(p)[:-4] for p in glob.glob(os.path.join(dest, '*', 'bin', '*.exe'))}
     if not set(LLVM_WIN_TOOLS) <= got:
         say('  the LLVM download lacks ' + ', '.join(sorted(set(LLVM_WIN_TOOLS) - got)))
+        if progress.gui():   # unpacked complete a moment ago: an antivirus took them
+            progress.fail('quarantined', 'the LLVM tools ' + ', '.join(sorted(set(LLVM_WIN_TOOLS) - got)) +
+                          ' are gone right after unpacking')
         return False
     shutil.rmtree(final, ignore_errors=True)
-    os.replace(dest, final)
+    progress.replace_retry(dest, final)
     say(f'  LLVM {LLVM_WIN_VERSION}: {n} files in {final}')
     return True
 
@@ -433,17 +472,17 @@ def find_xwin():
 
 def download_xwin():
     """The xwin release for this OS from its GitHub page, checked against the release's sha256."""
-    target = 'x86_64-pc-windows-msvc' if os.name == 'nt' else 'x86_64-unknown-linux-musl'
-    url = XWIN_URL.format(v=XWIN_VERSION, t=target)
+    url = DEPS['deps']['xwin']['url' if os.name == 'nt' else 'url_linux']
     say(f'  downloading xwin {XWIN_VERSION} (open source, ~3 MB): {url}')
+    import dl
     try:
-        data = urllib.request.urlopen(url, timeout=120).read()
-        want = urllib.request.urlopen(url + '.sha256', timeout=60).read().decode().split()[0].lower()
-    except OSError as e:
-        say(f'  download failed: {e}')
-        return None
-    if hashlib.sha256(data).hexdigest() != want:
-        say('  xwin download does not match its sha256; not using it')
+        want = dl.fetch_bytes(url + '.sha256', name='xwin checksum').decode().split()[0].lower()
+        data = dl.fetch_bytes(url, want, f'xwin {XWIN_VERSION}', timeout=120)
+    except (progress.Failure, IndexError, UnicodeDecodeError) as e:
+        if progress.gui():
+            progress.fail_from(e)
+        say(f'  download failed: {e}' if not isinstance(e, progress.Failure) or e.code != 'download_hash'
+            else '  xwin download does not match its sha256; not using it')
         return None
     out = os.path.join(ROOT, 'deps', 'xwin-bin')
     os.makedirs(out, exist_ok=True)
@@ -459,7 +498,50 @@ def download_xwin():
         os.remove(tgz)
     exe = os.path.join(out, 'xwin' + EXE)
     os.chmod(exe, 0o755)
+    try:
+        progress.check_written(exe, 'xwin')
+    except progress.Failure as e:
+        if progress.gui():
+            progress.fail_from(e)
+        say(f'  {e}')
+        return None
     return exe
+
+
+VCRUNTIME_DLLS = ('vcruntime140.dll', 'vcruntime140_1.dll')
+
+
+def xwin_vcruntime(xwin):
+    """xwin.exe (Rust, built with Visual C++) needs VCRUNTIME140.dll, which a clean Windows lacks (Windows Sandbox:
+    "VCRUNTIME140.dll was not found"). Nothing is installed for it (NOTES fix 242): the copy that comes with the
+    setup's own Python (python.org ships Microsoft's redistributable DLLs next to python.exe) is put next to our
+    xwin.exe, where Windows looks first. False (and says why) when xwin cannot start for want of it."""
+    if os.name != 'nt':
+        return True
+    here = os.path.dirname(os.path.abspath(xwin))
+    ours = os.path.normcase(here) == os.path.normcase(os.path.join(ROOT, 'deps', 'xwin-bin'))
+    srcs = [sys.base_prefix, os.path.dirname(sys.executable), os.path.join(ROOT, 'deps', 'python', 'tools')]
+    for n in VCRUNTIME_DLLS:
+        if os.path.isfile(os.path.join(here, n)) or not ours:
+            continue
+        src = next((os.path.join(d, n) for d in srcs if os.path.isfile(os.path.join(d, n))), None)
+        if src:
+            try:
+                shutil.copyfile(src, os.path.join(here, n))
+            except OSError as e:
+                say(f'  could not copy {n} next to xwin.exe: {e}')
+    sysdir = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32')
+    if os.environ.get('DS_TEST_NO_VCRT') != '1' and os.path.isfile(os.path.join(sysdir, VCRUNTIME_DLLS[0])):
+        return True
+    if os.path.isfile(os.path.join(here, VCRUNTIME_DLLS[0])):
+        return True
+    say('  xwin.exe needs VCRUNTIME140.dll, which this PC does not have and which was not found next to the')
+    say(f'  setup\'s Python either. Put Microsoft\'s vcruntime140.dll next to {xwin} and run this again.')
+    if progress.gui():
+        progress.fail('compiler', 'xwin.exe needs VCRUNTIME140.dll, which is neither on this PC nor next to the '
+                      'setup\'s portable Python (deps\\python\\tools); nothing is installed for it',
+                      missing='vcruntime140.dll')
+    return False
 
 
 def xwin_paths(sdk):
@@ -479,9 +561,19 @@ def xwin_paths(sdk):
     return inc, lib, f'19.{m.group(1)}' if m else '19.40'
 
 
+def licence_accepted():
+    """The player accepted Microsoft's licence for the CRT + SDK: the launcher's tick (run.py
+    --accept-microsoft-license sets DS_ACCEPT_MS_LICENSE=1). Then xwin gets --accept-license and asks nothing."""
+    if os.environ.get('DS_ACCEPT_MS_LICENSE', '').strip() == '1':
+        return True
+    # accepted once already (xwin finished in this folder): "Remove everything but the game" deletes deps/xwin,
+    # and the next update's build fetches it again without a licence screen to tick (runstate.LICENCE_MARK)
+    return os.path.isfile(os.path.join(ROOT, 'deps', '.ms_licence_accepted'))
+
+
 def xwin_sdk():
     """The Microsoft CRT + Windows SDK in deps/xwin, fetched once by xwin (about 1 GB to download,
-    700 MB on disk). xwin itself asks you to accept Microsoft's license."""
+    700 MB on disk). xwin itself asks you to accept Microsoft's license (the launcher asks with its tick)."""
     mark = os.path.join(XWIN_DIR, '.ds_done')
     if os.path.isfile(mark):
         return XWIN_DIR
@@ -495,6 +587,10 @@ def xwin_sdk():
     say('  The exe is built against Microsoft\'s C runtime and Windows SDK. They are not part of this')
     say('  repo: xwin (an open-source tool) downloads them from Microsoft to this PC, once. Microsoft')
     say(f'  allows that under its license ({XWIN_LICENSE}); xwin asks you to accept it.')
+    accepted = licence_accepted()
+    if progress.gui() and not accepted:   # before anything is downloaded from Microsoft
+        progress.fail('licence_needed', 'Microsoft\'s licence for its C runtime and Windows SDK was not accepted',
+                      url=XWIN_LICENSE)
     xwin = find_xwin() or download_xwin()
     if not xwin:
         say('  xwin is needed: get it from https://github.com/Jake-Shadle/xwin/releases and put it in')
@@ -503,27 +599,34 @@ def xwin_sdk():
     cache = os.path.join(ROOT, 'deps', 'xwin-cache')
     # the Visual Studio folder layout on every OS; xwin's symlinks fix the case of header names that
     # Microsoft's own headers spell differently (Linux), and need rights Windows does not give by default
-    cmd = [xwin, '--cache-dir', cache, '--arch', 'x86_64', '--variant', 'desktop', '--http-retry', '3',
+    cmd = [xwin] + (['--accept-license'] if accepted else []) + [
+           '--cache-dir', cache, '--arch', 'x86_64', '--variant', 'desktop', '--http-retry', '3',
            'splat', '--output', XWIN_DIR, '--use-winsysroot-style', '--preserve-ms-arch-notation']
     if os.name == 'nt':
         cmd.append('--disable-symlinks')
-    if os.name == 'nt':
-        # xwin.exe needs the Visual C++ runtime (VCRUNTIME140.dll); setup.py installs it for RPCS3 in step 2, but a
-        # setup whose EBOOT.elf was already there skips that (Windows Sandbox test: "VCRUNTIME140.dll was not found")
-        import setup as _setup   # setup.py imports this module too; by now both are loaded
-        if not _setup.vc_runtime_ok('xwin (it downloads the C runtime + Windows SDK)'):
-            return None
+    if not xwin_vcruntime(xwin):
+        return None
     shutil.rmtree(XWIN_DIR, ignore_errors=True)
     say('  > xwin splat (downloading the Microsoft CRT + SDK, a few minutes)')
+    progress.msg('Downloading Microsoft\'s C runtime + Windows SDK with xwin (about 1 GB; a few minutes)',
+                 phase='xwin')
     try:
-        rc = subprocess.run(cmd).returncode
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL if progress.gui() else None)
+        rc = wait_cancellable(p)
     except OSError as e:
         if not blocked(e, xwin):
             say(f'  could not run {xwin}: {e}')
+            if progress.gui():
+                progress.fail('quarantined' if isinstance(e, FileNotFoundError) else 'compiler',
+                              f'could not run {xwin}: {e}')
         return None
     if rc:
         say('  xwin failed (see above); run the setup again to retry.')
+        if progress.gui():
+            progress.fail('network', 'xwin could not download Microsoft\'s C runtime + Windows SDK (see the log)',
+                          host='download.visualstudio.microsoft.com', exit=rc)
         return None
+    progress.msg('Microsoft\'s C runtime + Windows SDK are in deps/xwin', phase='xwin')
     shutil.rmtree(cache, ignore_errors=True)   # the downloaded packages, no longer needed
     inc, lib, _ = xwin_paths(XWIN_DIR)
     missing = [p for p in inc + lib if not os.path.isdir(p)]
@@ -532,6 +635,11 @@ def xwin_sdk():
         return None
     with open(mark, 'w') as f:
         f.write(f'xwin {XWIN_VERSION}\n')
+    try:   # xwin ran to its end: the player accepted the licence (the tick, or xwin's own question)
+        with open(os.path.join(ROOT, 'deps', '.ms_licence_accepted'), 'w', encoding='utf-8') as f:
+            f.write(f'{XWIN_LICENSE}\n')
+    except OSError:
+        pass
     return XWIN_DIR
 
 
@@ -586,7 +694,34 @@ def default_jobs():
     return min(n, cap) if cap else n
 
 
-def build_xwin(jobs=None, targets=(), runtime_only=False):
+def ensure_compiler():
+    """The protocol's 'compiler' step on its own: 'vs' (Visual Studio 2022 + LLVM are installed and used),
+    'portable' (LLVM + xwin's CRT/SDK in deps/, downloaded now when missing) or None (could not; said why).
+    build() checks the same again and finds it all there."""
+    if not use_xwin():
+        t = tools()
+        if t is None:
+            return None
+        if t != 'portable':
+            return 'vs'
+    llvm = find_llvm_cross()
+    if (not llvm or llvm[0] < MIN_CLANG) and os.name == 'nt':
+        if progress.gui():   # under the launcher: the licence before the first byte from anywhere (LLVM is 280 MB)
+            if not licence_accepted() and not os.path.isfile(os.path.join(XWIN_DIR, '.ds_done')):
+                progress.fail('licence_needed', 'Microsoft\'s licence for its C runtime and Windows SDK was not '
+                              'accepted', url=XWIN_LICENSE)
+        if not download_llvm():
+            return None
+        llvm = find_llvm_cross()
+    if not llvm or llvm[0] < MIN_CLANG:
+        return None
+    if not pip_tool('cmake') or not pip_tool('ninja'):
+        say('  CMake / Ninja missing: pip install cmake ninja (the setup normally does).')
+        return None
+    return 'portable' if xwin_sdk() else None
+
+
+def build_xwin(jobs=None, targets=(), runtime_only=False, plan_only=False):
     """runtime_only: just ps3recomp's runtime library (deps/ps3recomp on its own, port/build_runtime),
     no game code -- a quick check of the toolchain that needs no disc (the Linux CI job runs it)."""
     llvm = find_llvm_cross()
@@ -595,8 +730,8 @@ def build_xwin(jobs=None, targets=(), runtime_only=False):
     if not llvm or llvm[0] < MIN_CLANG:
         if os.name == 'nt':
             say(f'  clang-cl + lld-link (LLVM {MIN_CLANG} or newer) are needed. Run SETUP.bat again to retry the')
-            say('  portable compiler download (check the internet connection), or install Visual Studio 2022 with')
-            say('  "Desktop development with C++" + LLVM (winget install LLVM.LLVM), or set DS_LLVM_DIR.')
+            say('  portable compiler download (check the internet connection), or set DS_LLVM_DIR to an LLVM you')
+            say('  have (or DS_XWIN=0 with Visual Studio 2022\'s C++ tools + LLVM).')
             return 1
         say(f'  clang-cl + lld-link (LLVM {MIN_CLANG} or newer) are needed. The Linux AppImage brings them;')
         say('  from a git checkout install your distribution\'s clang and lld packages (Debian/Ubuntu:')
@@ -635,6 +770,7 @@ def build_xwin(jobs=None, targets=(), runtime_only=False):
     if not avx2 and not runtime_only:
         say('  CPU without AVX2 (or DS_AVX2=0): building the SPU code without it')
     ps3recomp = fwd(os.path.join(ROOT, 'deps', 'ps3recomp'))
+    first = not os.path.isfile(os.path.join(bdir, 'DemonsSoulsRecomp' + EXE))   # no program yet: the first build
     if not os.path.isfile(os.path.join(bdir, 'build.ninja')):
         cfg = [cmake, '-S', ps3recomp if runtime_only else fwd(os.path.join(ROOT, 'project')),
                '-B', fwd(bdir), '-G', 'Ninja',
@@ -655,6 +791,10 @@ def build_xwin(jobs=None, targets=(), runtime_only=False):
         return 5
     if runtime_only:
         targets = targets or ['ps3recomp_runtime']
+    else:
+        show_plan(ninja, bdir, env, targets, jobs, first, always=plan_only)
+        if plan_only:
+            return 0
     rc = run_quiet([ninja, '-C', bdir, '-j', str(jobs), *targets], env=env)
     if runtime_only:
         say('\n  runtime library built' if rc == 0 else '\n  runtime library build FAILED')
@@ -692,16 +832,24 @@ def run_quiet(cmd, env=None, what='compiling'):
     """Run a build command showing one progress line ("compiling 47/322 (15%) - 3:12", from ninja's [n/N] lines)
     instead of the compiler's warnings, which are harmless but scare people. A failed step (ninja's FAILED:, or an
     error line) is shown in full. Everything goes to logs/build_last.txt. DS_BUILD_VERBOSE=1: the old full output."""
-    if os.environ.get('DS_BUILD_VERBOSE') == '1':
+    LAST_RUN.clear()
+    if os.environ.get('DS_BUILD_VERBOSE') == '1' and not progress.jsonl():
         cpu_ramp()
         return subprocess.run(cmd, env=env).returncode
     os.makedirs(os.path.join(ROOT, 'logs'), exist_ok=True)
     logp = os.path.join(ROOT, 'logs', 'build_last.txt')
+    LAST_RUN['log'] = logp
     t0 = time.time()
     state = {'line': f'  {what} ...', 'shown': False}
     lock = threading.Lock()
+    # under the launcher: no \r progress line (it would arrive as one line per tick); ninja's [n/N] become
+    # progress events of the current step ('build') instead, and the error lines stay plain lines
+    events = progress.jsonl()
+    sid = progress.current_step() or 'build'
 
     def show(final=False):
+        if events:
+            return
         el = int(time.time() - t0)
         text = f"{state['line']}  -  {el // 60}:{el % 60:02d}"
         sys.stdout.write('\r' + text.ljust(78) + ('\n' if final else ''))
@@ -710,6 +858,10 @@ def run_quiet(cmd, env=None, what='compiling'):
 
     def above(text):   # a line of its own, then the progress line again under it
         with lock:
+            if events:
+                sys.stdout.write(text.rstrip('\n') + '\n')
+                sys.stdout.flush()
+                return
             if state['shown']:
                 sys.stdout.write('\r' + ' ' * 79 + '\r')
             sys.stdout.write(text.rstrip('\n') + '\n')
@@ -721,10 +873,14 @@ def run_quiet(cmd, env=None, what='compiling'):
         while not done.wait(1.0):
             with lock:
                 show()
+            if progress.cancelled() and not state.get('killed'):   # the launcher's Cancel: stop ninja + compiles
+                state['killed'] = True
+                kill_tree(p)
 
     cpu_ramp()   # the compiles start on a few cores, all of them a few seconds later
     try:
-        p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL if progress.gui() else None)
     except OSError as e:
         if not blocked(e, cmd[0]):
             say(f'  could not run {cmd[0]}: {e}')
@@ -743,13 +899,20 @@ def run_quiet(cmd, env=None, what='compiling'):
             if m:
                 loud = False
                 n, total = int(m.group(1)), int(m.group(2))
+                if events and what == 'compiling':
+                    progress.progress(sid, n, total, 'objects')
                 with lock:
                     state['line'] = f'  {what} {n}/{total} ({100 * n // max(total, 1)}%)'
                     show()
                 continue
+            if progress.classify_text(line) == 'disk_space':
+                LAST_RUN['disk_full'] = True
             if line.startswith('FAILED:') or line.startswith('ninja: error') or line.startswith('CMake Error'):
                 loud = True
-            if loud or re.search(r'(?:^|[\s:)])(?:fatal )?error(?: [A-Z]+\d+)?:', line):
+            is_err = re.search(r'(?:^|[\s:)])(?:fatal )?error(?: [A-Z]+\d+)?:', line)
+            if is_err and 'first_error' not in LAST_RUN:
+                LAST_RUN['first_error'] = line.strip()[:500]
+            if loud or is_err:
                 errors += 1
                 above('  ' + line)
     rc = p.wait()
@@ -757,6 +920,8 @@ def run_quiet(cmd, env=None, what='compiling'):
     th.join()
     with lock:
         show(final=True)
+    if state.get('killed'):
+        progress.check_cancel()   # exits 2 with the 'cancelled' error
     if rc and not errors:   # failed without an error line we recognised: show the end of the output
         for l in tail[-25:]:
             say('  ' + l)
@@ -765,13 +930,14 @@ def run_quiet(cmd, env=None, what='compiling'):
     return rc
 
 
-def build(jobs=None, targets=()):
+def build(jobs=None, targets=(), plan_only=False):
+    """plan_only: configure and say what the build would compile (the buildplan event), compile nothing."""
     fix_future_times()
     if use_xwin():
-        return build_xwin(jobs, targets)
+        return build_xwin(jobs, targets, plan_only=plan_only)
     t = tools()
     if t == 'portable':
-        return build_xwin(jobs, targets)
+        return build_xwin(jobs, targets, plan_only=plan_only)
     if not t:
         say('  Missing build tools -- see README.md, "What you need".')
         return 1
@@ -806,23 +972,109 @@ def build(jobs=None, targets=()):
         lines.append(f'"{cmake}" {flag} "{fwd(BUILD)}" >nul || exit /b 5')
     if not avx2:
         say('  CPU without AVX2 (or DS_AVX2=0): building the SPU code without it')
-    lines.append(f'"{ninja}" -C "{BUILD}" -j {jobs} {" ".join(targets)}')
-    lines.append('exit /b %errorlevel%')
+    # two runs of the same environment: CMake (so that ninja's plan is the one the build will follow), then the
+    # plan shown to the person waiting (ninja -n: big updates are announced before they start), then ninja
+    prelude = lines[:3]
+    first = not os.path.isfile(os.path.join(BUILD, 'DemonsSoulsRecomp' + EXE))
+    rc = run_bat(lines + ['exit /b 0'], 'configuring')
+    if rc:
+        return finish(rc, avx2, full=not targets)
+    show_plan(ninja, BUILD, None, targets, jobs, first, always=plan_only)
+    if plan_only:
+        return 0
+    rc = run_bat(prelude + [f'"{ninja}" -C "{BUILD}" -j {jobs} {" ".join(targets)}', 'exit /b %errorlevel%'])
+    return finish(rc, avx2, full=not targets)
+
+
+def run_bat(lines, what='compiling'):
+    """The lines as a temporary .bat (the Visual Studio environment is set by one of them), run like any build step."""
     fd, bat = tempfile.mkstemp(suffix='.bat', prefix='ds_build_')
     with os.fdopen(fd, 'w') as f:
         f.write('\r\n'.join(lines) + '\r\n')
     try:
-        rc = run_quiet(['cmd', '/d', '/c', bat])
+        return run_quiet(['cmd', '/d', '/c', bat], what=what)
     finally:
         os.remove(bat)
-    return finish(rc, avx2, full=not targets)
+
+
+def ninja_plan_text(ninja, bdir, targets=(), env=None):
+    """What "ninja -n" says for this build folder, as text ('' when it cannot be asked).
+    A plain "ninja -n" is useless here: the project's CMake globs its sources (CONFIGURE_DEPENDS), which adds an
+    always-dirty "re-check the globs" step, and a dry run then stops after "re-running CMake" without listing a
+    single compile. A copy of the manifest under another name has no such rule (ninja rebuilds only the file it
+    was told to read), so the dry run walks the real graph. CMake has just run (the configure step before this),
+    so the copy is current."""
+    plan = os.path.join(bdir, 'plan.ninja')
+    try:
+        shutil.copyfile(os.path.join(bdir, 'build.ninja'), plan)
+        r = subprocess.run([ninja, '-C', bdir, '-n', '-f', 'plan.ninja', *targets], env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=180, stdin=subprocess.DEVNULL)
+        return r.stdout.decode('utf-8', 'replace') if r.returncode == 0 else ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    finally:
+        try:
+            os.remove(plan)
+        except OSError:
+            pass
+
+
+def plan_event(plan, lines, jobs, first, total_chunks=None):
+    """The protocol's buildplan event from build_plan's numbers (the launcher's "this build compiles ..." line)."""
+    import build_plan
+    return progress.emit('buildplan', compiles=plan['compiles'], chunks=plan['chunks'], spu=plan['spu'],
+                         steps=plan['steps'], total_chunks=total_chunks,
+                         minutes=int(round(build_plan.minutes(plan, jobs))), jobs=int(jobs),
+                         big=build_plan.is_big(plan, jobs), first=bool(first),
+                         text='\n'.join(l.strip() for l in lines))
+
+
+def show_plan(ninja, bdir, env, targets, jobs, first, always=False):
+    """What this build will compile, said before it starts (setup/build_plan.py), and the buildplan event. A big
+    build gets a warning with a time guess. Only informs: any trouble here (an old ninja, a slow disk) is silent,
+    and DS_BUILD_PLAN=0 turns it off (not for --plan-only, whose whole point it is: always)."""
+    if os.environ.get('DS_BUILD_PLAN') == '0' and not always:
+        return
+    try:
+        import build_plan
+        text = ninja_plan_text(ninja, bdir, targets, env)
+        if not text:
+            if always:
+                progress.emit('buildplan', compiles=None, text='The build plan could not be read (ninja -n).')
+            return
+        recomp = os.path.join(ROOT, 'port', 'recompiled')
+        plan, lines = build_plan.preview(text, recomp, jobs, first)
+        for l in lines:
+            say(l)
+        plan_event(plan, lines, jobs, first, build_plan.count_chunks(recomp))
+    except Exception:   # noqa: BLE001 -- an extra, never a reason to stop the build
+        if always:
+            progress.emit('buildplan', compiles=None, text='The build plan could not be read.')
 
 
 def finish(rc, avx2, full=True):
+    if rc == 0:   # linked a moment ago: an antivirus may have taken it (protocol code quarantined)
+        exe = os.path.join(BUILD, 'DemonsSoulsRecomp' + EXE)
+        if os.path.exists(os.path.dirname(exe)) and full:
+            try:
+                progress.check_written(exe, 'DemonsSoulsRecomp' + EXE)
+            except progress.Failure as e:
+                if progress.gui():
+                    progress.fail_from(e)
+                say(f'  {e}')
+                return 1
     if rc == 0 and full:   # only a whole build: "BUILD.bat <target>" may leave the exe as it was
         os.makedirs(BUILT, exist_ok=True)
         for n in PATCHES:
             shutil.copyfile(os.path.join(ROOT, 'patches', n), os.path.join(BUILT, n))
+        # which release the build was made from (run.py status: "built")
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import runstate
+            with open(os.path.join(BUILT, 'VERSION'), 'w', encoding='utf-8') as f:
+                f.write(runstate.kit_version(ROOT) + '\n')
+        except OSError:
+            pass
     if rc == 0:
         marker = os.path.join(BUILD, 'no_avx2.txt')
         if avx2:
@@ -850,7 +1102,8 @@ def kbm_icons():
             import PIL  # noqa: F401
         except ImportError:   # a setup from before fix 91 (setup/requirements.txt has it now)
             say('  installing Pillow (draws the keyboard / mouse button icons) ...')
-            subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '-q', 'Pillow>=10'],
+            subprocess.run([sys.executable, '-m', 'pip', 'install', '--no-cache-dir', '--disable-pip-version-check',
+                            '-q', 'Pillow>=10'],
                            check=True, stdin=subprocess.DEVNULL)
         sys.path.insert(0, os.path.join(ROOT, 'tools'))
         import kbm_icons as k
@@ -903,6 +1156,12 @@ if __name__ == '__main__':
     if '--runtime-only' in a:   # toolchain check without the game (cross toolchain only)
         a.remove('--runtime-only')
         sys.exit(build_xwin(jobs, a, runtime_only=True))
+    if '--sync-only' in a:   # run.py update --install: the new patches applied by the new code, no build
+        sys.exit(0 if sync_patches() else 1)
     if not sync_patches():
         sys.exit(1)
-    sys.exit(build(jobs, a))
+    rc = build(jobs, a)
+    if rc == 0 and not a:   # a whole build (BUILD.bat, and so every update): what only the setup needed goes
+        import cleanup
+        cleanup.safe_run(root=ROOT)
+    sys.exit(rc)
