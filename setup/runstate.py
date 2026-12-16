@@ -218,13 +218,30 @@ def pid_alive(pid, start=None):
             return False
     try:
         os.kill(pid, 0)
-        return True
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        pass
     except OSError:
         return False
+    if start:
+        created = _linux_proc_start(pid)
+        if created is not None and created > float(start) + 2:
+            return False   # created after the lock: the pid was reused
+    return True
+
+
+def _linux_proc_start(pid):
+    """When the process was created (epoch seconds, from /proc), None where /proc does not say (macOS)."""
+    try:
+        with open(f'/proc/{pid}/stat') as f:
+            stat = f.read()
+        ticks = int(stat[stat.rindex(')') + 2:].split()[19])   # field 22; the name (field 2) may hold spaces
+        with open('/proc/stat') as f:
+            btime = next(int(l.split()[1]) for l in f if l.startswith('btime '))
+        return btime + ticks / os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
 
 
 def _win_exe_paths(name):
