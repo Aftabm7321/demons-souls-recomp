@@ -166,7 +166,7 @@ fi
 step "The game library ($JOBS at a time; about 12 minutes on a Snapdragon 8 Gen 2)"
 build=$root/port/build_termux
 # as android/build_so.sh, with Termux's clang in place of the NDK toolchain; -g0: the phone's storage
-flags="--target=aarch64-linux-android29 -ffp-contract=off -g0"
+flags="--target=aarch64-linux-android29 -ffp-contract=off -g0 -w"   # -w: progress lines, not screens of warnings
 cmake -S "$root/project" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
       -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
       -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_FIND_ROOT_PATH="$prefix" -DSDL2_DIR="$prefix/lib/cmake/SDL2" \
