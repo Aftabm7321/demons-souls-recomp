@@ -119,7 +119,8 @@ def probe(path):
     return True, lambda key: dec_sector(key, first, lba)[:4] == b'SCE\0'
 
 
-def extract(path, out_dir, wanted, key=None):
+def extract(path, out_dir, wanted, key=None, on_file=None):
+    """on_file(done, total, name) after each file (the setup's progress events and Cancel)."""
     f = open_image(path)
     meta, HEAD = read_meta(f)
     plain = regions(meta)
@@ -147,6 +148,8 @@ def extract(path, out_dir, wanted, key=None):
                 if not is_plain(l): s = dec_sector(key, s, l)
                 o.write(s[:min(SECT, left)]); left -= SECT
         done += 1
+        if on_file:
+            on_file(done, len(targets), name)
         if len(targets) < 20 or done % 500 == 0 or done == len(targets):
             print(f'  [{done}/{len(targets)}] {name}', flush=True)
 

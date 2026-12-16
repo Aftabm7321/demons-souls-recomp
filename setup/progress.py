@@ -107,7 +107,7 @@ def _write_stdout(text):
 def emit(ev, **fields):
     """One event: '@@DS {json}' on stdout (jsonl mode) and a line in logs/setup_events.jsonl (always)."""
     obj = {'v': VERSION, 't': round(time.time(), 3), 'ev': ev}
-    obj.update({k: v for k, v in fields.items() if v is not None or k in ('lock',)})
+    obj.update(fields)   # None stays: JSON null (status 'lock': null, 'built': null)
     line = json.dumps(obj, ensure_ascii=False, separators=(',', ':'), default=str)
     with _lock:
         try:
