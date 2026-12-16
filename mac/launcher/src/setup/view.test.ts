@@ -337,12 +337,15 @@ describe("the update: three processes", () => {
     api.fixtures["build:plan"] = planOnly;
     api.fixtures.build = buildAfter;
     await c.open();
+    await c.query("status", []); // a query before: the heading must still be the update's
     const u = c.update();
+    expect(root.querySelector("h2")!.textContent).toBe("Update now");
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5));
     await u;
     expect(c.screen).toBe("plancard");
     expect(root.querySelector(".setup-plan")!.textContent).toBe("This update recompiles 3 files, about 2 minutes.");
     const b = c.build();
+    expect(root.querySelector("h2")!.textContent).toBe("Building the game");
     await new Promise((r) => setTimeout(r, 5));
     await b;
     expect(api.starts.map((s) => [s.op, ...s.args])).toEqual([["update", "--install"], ["build", "--plan-only"], ["build", "--jobs", "8"]]);

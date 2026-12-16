@@ -284,8 +284,10 @@ export class SetupController {
   /** Run with the Progress screen, then Finished or Error. */
   async runAndShow(req: StartRequest): Promise<RunState> {
     this.progressBox = null;
+    // startRun sets this.run to the new op first, so the Progress heading is this run's, not the last one's
+    const started = this.startRun(req);
     this.go("progress");
-    const s = await this.startRun(req);
+    const s = await started;
     const next = afterRun(s);
     if (next === "finished") this.go("finished");
     else if (next === "error" || next === "cancelled") this.go("error");
@@ -580,7 +582,7 @@ export class SetupController {
 
   private renderProgress(b: HTMLElement) {
     const top = el("div", "row");
-    top.append(el("h2", "grow", this.run.op === "update" ? st("upd.install") : st("setup.working")));
+    top.append(el("h2", "grow", this.run.op === "update" ? st("upd.install") : this.run.op === "build" ? st("setup.workingBuild") : this.run.op === "cleanup" ? st("setup.workingCleanup") : st("setup.working")));
     const pct = el("span", "setup-pct");
     const eta = el("span", "small muted setup-eta");
     top.append(eta, pct);
