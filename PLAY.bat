@@ -368,10 +368,12 @@ echo if it asks for it, or pick "Game: Normal" in the launcher to play the norma
 if not defined DES_LAUNCHER pause
 exit /b 1
 rem LOCKED=<pid> when logs\setup.lock's owner is still running ({"op":"build","pid":N,...}: the pid is the 4th token).
+rem The owner is always a python.exe (setup\run.py): a setup window closed with X leaves the lock behind, and Windows
+rem soon gives its pid to another program, which must not stop the game from starting.
 :lock_live
 set "LOCKED="
 for /f "usebackq tokens=4 delims=:,}" %%A in ("%D%\logs\setup.lock") do (
-  tasklist /FI "PID eq %%A" /NH 2>nul | findstr /c:" %%A " >nul && set "LOCKED=%%A"
+  tasklist /FI "PID eq %%A" /FI "IMAGENAME eq python.exe" /NH 2>nul | findstr /c:" %%A " >nul && set "LOCKED=%%A"
 )
 exit /b 0
 :locked

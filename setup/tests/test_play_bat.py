@@ -95,6 +95,17 @@ class PlayBat(unittest.TestCase):
         rc, out = self.run_bat(DES_BUILD_CHECKED='1')
         self.assertEqual((rc, out.strip()), (0, 'PLAY'))
 
+    def test_lock_with_a_reused_pid_is_ignored(self):
+        # a setup window closed with X left its lock; the pid now belongs to another program (not python.exe)
+        p = subprocess.Popen(['ping', '-n', '60', '127.0.0.1'], stdout=subprocess.DEVNULL)
+        try:
+            self.lock(p.pid)
+            rc, out = self.run_bat(DES_BUILD_CHECKED='1')
+            self.assertEqual((rc, out.strip()), (0, 'PLAY'))
+        finally:
+            p.kill()
+            p.wait()
+
     def test_runstate_writes_what_play_bat_reads(self):
         sys.path.insert(0, os.path.join(REPO, 'setup'))
         import runstate
