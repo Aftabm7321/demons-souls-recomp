@@ -22,7 +22,7 @@ const answers: Record<string, unknown> = {
   get_settings: settings,
   get_status: status,
   random_runs: { runs: [{ number: 1, mode: "items", hp: "" }, { number: 2, mode: "items", hp: "" }], last: 1 },
-  win_keys: [["roll", "Space"]],
+  win_keys: { actions: [["roll", ["SPACE", ""]]], byLetter: false, moved: null, editable: true },
   saves_overview: { port: [slot], rpcs3: [], rpcs3Users: [], rpcs3User: "", backups: [], portDir: "", rpcs3Dir: "", backupsDir: "", gameRunning: false, rpcs3Running: false, run: 2, runNew: false },
   list_trophies: { commId: "", title: "", trophies: [], run: 2 },
   saves_backup: null,

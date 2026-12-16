@@ -132,28 +132,28 @@ function wireAdvanced() {
   show($("win-setup-card"), true);
   $("win-setup-title").textContent = st("adv.setup");
   $("win-setup-text").textContent = st("adv.setupText");
-  $("win-setup-go").textContent = st("adv.setup");
+  $("win-setup-go").textContent = st("adv.setupGo");
   $("win-setup-go").onclick = () => void openSetup();
-  $("win-check-title").textContent = st("upd.check");
+  $("win-check-title").textContent = st("upd.title");
   $("win-check-go").textContent = st("upd.check");
   $("win-check-go").onclick = () => void checkUpdates(false);
   $("win-deep-title").textContent = st("adv.deep");
   $("win-deep-text").textContent = st("adv.deepText");
-  $("win-deep-go").textContent = st("adv.deep");
+  $("win-deep-go").textContent = st("adv.deepGo");
   $("win-deep-go").onclick = async () => {
     if (!ctl) return;
     if (hooks.gameRunning()) {
       $("win-check-msg").textContent = st("err.game_running.do");
       return;
     }
-    if (!(await tauriApi.confirm(st("adv.deepAsk"), st("adv.deep"), st("play.cancel")))) return;
+    if (!(await tauriApi.confirm(st("adv.deepAsk"), st("adv.deepGo"), st("play.cancel")))) return;
     hooks.showView("setup");
     await ctl.runAndShow({ op: "cleanup", args: ["--deep"] });
   };
   show($("win-classic-row"), !!info?.classic);
   $("win-classic-title").textContent = st("adv.classic");
   $("win-classic-text").textContent = st("adv.classicText");
-  $("win-classic-go").textContent = st("adv.classic");
+  $("win-classic-go").textContent = st("adv.classicGo");
   $("win-classic-go").onclick = () => void invoke("open_classic").catch((e) => ($("win-check-msg").textContent = String(e)));
 }
 

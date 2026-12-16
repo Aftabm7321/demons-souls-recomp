@@ -1601,11 +1601,71 @@ async fn prepare_language(app: AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// The Controls page on Windows: each action and its keys, as launcher.ini has them.
+/// The Controls page on Windows: each action and its keys (launcher.ini [controls], the classic
+/// window's rules: launcher_ini.rs).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WinKeys {
+    actions: Vec<(&'static str, launcher_ini::Keys)>,
+    /// keys_by_letter: letters name the key with that letter, else the place on a US keyboard.
+    by_letter: bool,
+    /// The action a key was just taken from.
+    moved: Option<&'static str>,
+    /// false: no game folder, so no launcher.ini to write.
+    editable: bool,
+}
+
+fn win_keys_view(ini: &launcher_ini::Ini, moved: Option<usize>, editable: bool) -> WinKeys {
+    WinKeys {
+        actions: launcher_ini::ACTIONS.iter().map(|a| a.0).zip(launcher_ini::load_keys(ini)).collect(),
+        by_letter: ini.int("keys_by_letter", 0) != 0,
+        moved: moved.map(|a| launcher_ini::ACTIONS[a].0),
+        editable,
+    }
+}
+
 #[tauri::command]
-fn win_keys() -> Vec<(String, String)> {
-    let ini = port_root(&load_settings_file()).map(|r| launcher_ini::Ini::load(&r.join("launcher.ini"))).unwrap_or_default();
-    launcher_ini::ACTIONS.iter().map(|(n, d)| (n.to_string(), ini.get("controls", n).unwrap_or_else(|| d.to_string()))).collect()
+fn win_keys() -> WinKeys {
+    match shared_ini(&load_settings_file()) {
+        Some(p) => win_keys_view(&launcher_ini::Ini::load(&p), None, true),
+        None => win_keys_view(&launcher_ini::Ini::default(), None, false),
+    }
+}
+
+fn edit_win_keys(edit: impl FnOnce(&mut Vec<launcher_ini::Keys>) -> Result<Option<usize>, String>) -> Result<WinKeys, String> {
+    let path = shared_ini(&load_settings_file()).ok_or("no port folder yet")?;
+    let mut ini = launcher_ini::Ini::load(&path);
+    let mut keys = launcher_ini::load_keys(&ini);
+    let moved = edit(&mut keys)?;
+    launcher_ini::save_keys(&mut ini, &keys);
+    ini.save(&path)?;
+    Ok(win_keys_view(&ini, moved, true))
+}
+
+/// Slot `slot` (0 or 1) of `action` takes `key`, or is cleared (None).
+#[tauri::command]
+fn win_set_key(action: String, slot: usize, key: Option<String>) -> Result<WinKeys, String> {
+    let a = launcher_ini::ACTIONS.iter().position(|x| x.0 == action).filter(|_| slot < 2).ok_or("no such control")?;
+    if key.as_deref().is_some_and(|k| !launcher_ini::is_key_name(k)) {
+        return Err("not a key the game takes".into());
+    }
+    edit_win_keys(|keys| {
+        Ok(match key {
+            Some(k) => launcher_ini::bind_key(keys, a, slot, &k),
+            None => {
+                launcher_ini::clear_key(keys, a, slot);
+                None
+            }
+        })
+    })
+}
+
+#[tauri::command]
+fn win_reset_keys() -> Result<WinKeys, String> {
+    edit_win_keys(|keys| {
+        *keys = launcher_ini::default_keys();
+        Ok(None)
+    })
 }
 
 /// The kit's folders the player puts files in (Windows: mod archives, replacement textures).
@@ -3474,6 +3534,8 @@ pub fn run() {
             prepare_language,
             run_report,
             win_keys,
+            win_set_key,
+            win_reset_keys,
             open_kit_folder,
             get_status,
             find_port_dirs,

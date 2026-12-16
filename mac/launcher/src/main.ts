@@ -14,6 +14,8 @@ import { createSaver } from "./saver";
 import { numberSteps } from "./steps";
 import { Runs, isRandom, restoreRun, runEntries, selectRun } from "./runs";
 import { showCredits } from "./credits";
+import { initWinKeys, renderWinKeys } from "./winkeys";
+import { scheduleFit, watchFit } from "./fit";
 import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, relabelWindowsSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
 import { RebuildOutcome, compileFraction, outcomeOf, renderRebuildResult } from "./rebuildResult";
 import { resolveGo, withOpen } from "./nav";
@@ -249,6 +251,7 @@ function showView(view: string) {
     refreshTrophies();
   }
   showControls(view === "controls");
+  if (view === "controls" && currentOs() === "windows") void renderWinKeys();
   if (view === "updates") {
     renderUpdates();
     refreshPrereqs();
@@ -338,6 +341,8 @@ function compactTooltips() {
     if (ids.length) control.setAttribute("aria-describedby", ids.join(" "));
     else control.removeAttribute("aria-describedby");
   });
+  // the words or values in the cards just changed
+  scheduleFit();
 }
 
 document.querySelectorAll<HTMLElement>(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view!)));
@@ -406,6 +411,7 @@ const fpsRates = () => (currentOs() === "windows" ? FPS_RATES_WIN : FPS_RATES);
 /** The rate as the header says it. */
 function fpsLabel(): string {
   if (settings.fps === "custom") return `${settings.customFps || 72} fps`;
+  if (settings.fps === "auto" && currentOs() === "windows") return t("settings.fpsAutoMeta");
   return t(fpsRates()[settings.fps] ?? "settings.fps60");
 }
 
@@ -429,17 +435,6 @@ async function refreshWinLangs() {
   winLangs = got?.choices ?? [];
   fillFixedSelects();
   syncAll();
-}
-
-/** Windows: the keys in use (launcher.ini [controls], else the defaults), read only. */
-async function renderWinKeys() {
-  if (currentOs() !== "windows") return;
-  const keys = await invoke<[string, string][]>("win_keys").catch(() => []);
-  $("win-keys").replaceChildren(...keys.map(([name, value]) => {
-    const tr = document.createElement("tr");
-    tr.append(el("th", "", t(`winkey.${name}` as Key)), el("td", "", value.replace("+", " / ") || "-"));
-    return tr;
-  }));
 }
 
 function fillFixedSelects() {
@@ -851,6 +846,7 @@ const DEFAULTS: Partial<Settings> = {
 };
 
 function syncDependent() {
+  scheduleFit();
   $<HTMLInputElement>("gamma").disabled = !settings.gammaOverride;
   for (const id of ["mouse-sens", "mouse-invert", "mouse-invert-x", "mouse-dz", "mouse-capture"]) $<HTMLInputElement>(id).disabled = !settings.mouse;
   $<HTMLInputElement>("rumble-strength").disabled = !settings.rumble;
@@ -974,6 +970,7 @@ function renderRuns() {
     }),
   );
   sel.value = String(chosenRun || selectRun(randomRuns, 0));
+  scheduleFit();
 }
 
 /** Reads the runs again, keeping the chosen one. A port folder seen for the first time (the
@@ -1302,7 +1299,8 @@ for (const [btn, folder] of [["mods-open-win", "mods"], ["textures-open-win", "t
   $(btn).addEventListener("click", () => void invoke("open_kit_folder", { folder }).catch((e) => ($("mods-win-msg").textContent = String(e))));
 }
 $("report-win").addEventListener("click", () => void invoke("run_report").catch((e) => ($("report-win-msg").textContent = String(e))));
-$("win-keys-change").addEventListener("click", () => void invoke("open_classic").catch((e) => ($("win-keys-msg").textContent = String(e))));
+initWinKeys();
+watchFit();
 // the classic window may have changed them while this one was open
 window.addEventListener("focus", () => void renderWinKeys());
 
