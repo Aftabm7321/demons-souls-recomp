@@ -252,6 +252,9 @@ def disc_key(args, image, needs_key, check):
             cands.append(stem + ext)
     d = os.path.dirname(image)
     cands += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.lower().endswith('.dkey')]
+    # the launcher's "Remember the key" (setup_remember_key): game.dkey in this folder
+    if os.path.isfile(os.path.join(ROOT, 'game.dkey')):
+        cands.append(os.path.join(ROOT, 'game.dkey'))
     for c in cands:
         try:
             k = iso_extract.parse_key(c)

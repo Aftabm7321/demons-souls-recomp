@@ -101,6 +101,28 @@ class Questions(Gui):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(setup.disc_key({'key': '00' * 16}, img, True, lambda k: True), b'k' * 16)
 
+    def test_remembered_key_is_read(self):
+        # the launcher's "Remember the key" writes <kit>/game.dkey; a later run (Continue) finds it there
+        img_dir = os.path.join(self.tmp.name, 'images')
+        kit = os.path.join(self.tmp.name, 'kit')
+        os.makedirs(img_dir)
+        os.makedirs(kit)
+        img = os.path.join(img_dir, 'Demon.iso')
+        open(img, 'wb').close()
+        with open(os.path.join(kit, 'game.dkey'), 'w') as f:
+            f.write('AB' * 16 + '\n')
+        seen = []
+        def parse(t):
+            seen.append(t)
+            return b'k' * 16
+        with mock.patch.dict(sys.modules, {'iso_extract': mock.MagicMock(parse_key=parse)}), \
+                mock.patch.object(setup, 'ROOT', kit), redirect_stdout(io.StringIO()):
+            self.assertEqual(setup.disc_key({}, img, True, lambda k: True), b'k' * 16)
+        self.assertEqual(seen, [os.path.join(kit, 'game.dkey')])
+        with mock.patch.dict(sys.modules, {'iso_extract': mock.MagicMock(parse_key=parse)}):
+            self.assertEqual(setup_checks.key_beside(img, None, (kit,)), 'beside')
+            self.assertEqual(setup_checks.key_beside(img, None, ()), 'none')
+
     def test_unknown_disc(self):
         c, e = self.code_of(setup.use_release, 'BLES09999')
         self.assertEqual((c, e['title_id']), ('not_demons_souls', 'BLES09999'))

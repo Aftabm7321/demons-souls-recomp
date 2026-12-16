@@ -148,7 +148,7 @@ def target(dest, root):
 
 # --- run.py check -------------------------------------------------------------------------------------------------
 
-def image_info(image):
+def image_info(image, kits=()):
     """{kind, title_id, region, serial, name, supported, encrypted, key_found, update_104}; raises progress.Failure
     (image_missing / image_unreadable)."""
     import region
@@ -183,13 +183,14 @@ def image_info(image):
         r = region.REGIONS[key]
         info.update(region={'US': 'US', 'EU': 'EU', 'ASIA': 'ASIA', 'JAPAN': 'JP'}.get(key, key), serial=r['serial'],
                     name=r['name'], update_104=bool(r.get('update')), redump_page=r['redump_page'])
-    info['key_found'] = key_beside(image, check) if info.get('encrypted') else 'none'
+    info['key_found'] = key_beside(image, check, kits) if info.get('encrypted') else 'none'
     return info
 
 
-def key_beside(image, check=None):
-    """'beside' when a key file next to the image (<name>.dkey / .key / .txt, or any .dkey there) fits it; when it
-    cannot be tried here (no cryptography package before .venv) a .dkey beside it counts as found."""
+def key_beside(image, check=None, kits=()):
+    """'beside' when a key file next to the image (<name>.dkey / .key / .txt, or any .dkey there) fits it, or the
+    launcher's remembered key (game.dkey in the kit or the install folder, which setup.py reads too); when it
+    cannot be tried here (no cryptography package before .venv) a .dkey counts as found."""
     stem = os.path.splitext(image)[0]
     d = os.path.dirname(os.path.abspath(image))
     cands = [stem + e for e in ('.dkey', '.key', '.txt') if os.path.isfile(stem + e)]
@@ -197,6 +198,7 @@ def key_beside(image, check=None):
         cands += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.lower().endswith('.dkey')]
     except OSError:
         pass
+    cands += [os.path.join(k, 'game.dkey') for k in kits if k and os.path.isfile(os.path.join(k, 'game.dkey'))]
     if not cands:
         return 'none'
     try:
@@ -242,7 +244,7 @@ def check(a, root):
     payload['image'] = None
     if image:
         try:
-            payload['image'] = image_info(image)
+            payload['image'] = image_info(image, (root, a.target))
             if not payload['image']['supported']:
                 err = ('not_demons_souls', 'This is not a Demon\'s Souls disc this port supports: '
                        f'{payload["image"].get("title_id") or "not recognised"}', {'title_id': payload['image'].get('title_id')})
