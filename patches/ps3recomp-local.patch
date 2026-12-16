@@ -37479,7 +37479,7 @@ index 4b7df8c5..e74674e3 100644
  
  #endif /* PS3_LOG_H */
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 5fc5020..1a2e6d3 100644
+index 5fc5020..b39878f 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -12,7 +12,14 @@
@@ -38626,7 +38626,7 @@ index 5fc5020..1a2e6d3 100644
      WakeAllConditionVariable((CONDITION_VARIABLE*)&ctx->ch_wait_cv);
  }
  
-@@ -1217,6 +1689,360 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
+@@ -1217,6 +1689,561 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
      ctx->status = SPU_STATUS_RUNNING;
  }
  
@@ -38742,9 +38742,10 @@ index 5fc5020..1a2e6d3 100644
 +    return memcmp(vm_base + ctx->resv_ea, ctx->resv_line, 128) != 0;
 +}
 +
-+/* Stats per site (0-3 = images 6-9, 4 = the command dispatcher's idle poll, fix 145). how: 0 ended
-+ * while spinning, 1 notify, 2 re-poll saw the line change (a writer that bypasses the notifier), 3 cap / stop. */
-+enum { LRW_SITES = 5, LRW_BUCKETS = 7 };
++/* Stats per site (0-3 = images 6-9, 4 = the command dispatcher's idle poll, fix 145, 5-8 = images 6-9's
++ * ticket-lock poll, fix 245). how: 0 ended while spinning, 1 notify, 2 re-poll saw the line change (a writer
++ * that bypasses the notifier), 3 cap / stop. */
++enum { LRW_SITES = 9, LRW_BUCKETS = 7 };
 +static const uint64_t s_lrw_edge_us[LRW_BUCKETS - 1] = { 10, 50, 200, 1000, 5000, 16000 };
 +static volatile long long s_lrw_n[LRW_SITES][4], s_lrw_hist[LRW_SITES][LRW_BUCKETS];
 +static volatile long long s_lrw_lat_n[LRW_SITES], s_lrw_lat_ns[LRW_SITES], s_lrw_lat_hi[LRW_SITES];
@@ -38778,7 +38779,7 @@ index 5fc5020..1a2e6d3 100644
 +        fprintf(stderr, "[lr-wait] %s%d: %.0f waits/s, ended spinning %.0f / notify %.0f / re-poll %.0f / cap %.0f; "
 +                "length <10us %lld <50 %lld <200 %lld <1ms %lld <5ms %lld <16ms %lld more %lld; "
 +                "wake latency mean %.0f us, %lld over 200 us\n",
-+                i < 4 ? "img" : "dispq img", i < 4 ? i + 6 : 1, tot / s, n[0] / s, n[1] / s, n[2] / s, n[3] / s,
++                i < 4 ? "img" : i == 4 ? "dispq img" : "poll img", i < 4 ? i + 6 : i == 4 ? 1 : i + 1, tot / s, n[0] / s, n[1] / s, n[2] / s, n[3] / s,
 +                h[0], h[1], h[2], h[3], h[4], h[5], h[6], ln ? (double)lt / 1000.0 / (double)ln : 0.0, lh);
 +    }
 +}
@@ -38984,10 +38985,210 @@ index 5fc5020..1a2e6d3 100644
 +    return spu_rdch(ctx, SPU_RdEventStat);   /* unchanged: the guest reads what it read before */
 +}
 +
++/* ===========================================================================
++ * Demon's Souls NOTES fix 245: Havok's SPU ticket lock sleeps instead of spinning.
++ * Images 6 / 7 / 8 / 9 (hkpIntegrate / hkpCollide / hkpCollisionQuery / hkaSpu) link the same Havok SPU
++ * runtime, whose job-queue lock is a 16/16 ticket lock: take a ticket with a GETLLAR / PUTLLC CAS, then
++ *   loop: GETLLAR the line ; rdch MFC_RdAtomicStat ; now_serving = BE halfword at the lock word ;
++ *         ceqh with my ticket (r14) ; not equal -> loop
++ * (image 6 0x17A0C, 7 0x11E0C, 8 0x1412C, 9 0xB68C). No event wait: a pure GETLLAR poll. On a PS3 a
++ * spinning SPU costs nothing; here every waiting task is a host thread, and on an 8-core phone they took
++ * the cores the lock holder needed: in the worst Boletaria frames (75-106 ms) spu_coh_reserve_fast +
++ * GETLLAR + these loops were ~1.7 cores. A ticket lock is also the worst lock under preemption: the next
++ * ticket's thread, descheduled by the other spinners, blocks everyone behind it.
++ * The lifted not-equal back edge calls this before it loops (patches/lifted-code.patch). It never touches
++ * guest state: it returns, and the guest loop re-runs its GETLLAR and compare. Per host thread it tracks
++ * one wait episode (same context, line, ticket; back edges less than 1 ms apart). The first
++ * SPU_POLL_SPIN_US (20) of an episode it returns at once (the plain spin: no wake latency on a short
++ * hold). The waiter whose ticket is next (ticket - now_serving == 1 in the GETLLAR copy) spins
++ * SPU_POLL_SPIN_NEXT_US (100) from the moment it became next, so a hand-off rarely waits for a wake.
++ * After that each back edge sleeps on lr_seq until its place in the queue changes in a way that
++ * matters: now_serving reaches its ticket, it becomes next (from further back), or the lock word goes
++ * somewhere a ticket lock cannot (dist grew: re-initialised, the line reused) -- 1 ms re-poll, 16 ms cap
++ * (SPU_LR_WAIT_POLL_MS / _MAX_MS). It does NOT sleep as a reservation holder (lr_waiting stays 0): fix
++ * 144/145's holder wake would wake every sleeper on every write to the line -- three per lock cycle
++ * (take-ticket, the acquirer's post-loop PUTLLC, the release), each a futex wake per sleeper made under
++ * the global lock-line lock, almost all of them for waiters that then go straight back to sleep. Instead
++ * it adds a spu_coh_watch on the line (fix 90's WAIT_SIGNAL hook: called under that lock for every
++ * coherent write); the callback reads the live lock word and wakes this waiter only when the rule above
++ * says so, so a release wakes at most the new owner and the new next, and take-ticket / post-acquire
++ * writes wake nobody. Lost-wake proof: the watch is added under the lock-line lock, which every writer
++ * holds while it stores the line and runs the watches; a write before the add is seen by the predicate
++ * read after it, a write after it runs the callback, which bumps lr_seq after the store (seq_cst), and the
++ * waiter reads lr_seq before the predicate. Costs two lock-line acquisitions per sleep (add / remove).
++ * A ticket distance of 0 or >= 64 in the GETLLAR copy means the lock is not the shape assumed: no sleep.
++ * SPU_POLL_WAIT=1 on, =0 off (old spin); unset = on on Android only (measured there: an 8-core,
++ * thermally limited phone, where the spinners take the holder's core), opt-in elsewhere until a desktop
++ * A/B exists (fix 145 / GitHub #59: sleeping cost fps on a 5800X with spare cores; fix 144 keeps image
++ * 9 opt-in because HighGraphics waits on it every frame). SPU_POLL_WAIT_SKIP=9 (or "6,9", ...) leaves
++ * those images spinning. Off under SPU_LOCKSTEP. Stats: SPU_LR_WAIT_STATS=1, "[lr-wait] poll imgN" lines
++ * (waits = sleeps + episodes that ended inside the spin, the latter counted when the thread's next
++ * episode starts; notify = woken by the watch).
++ * ===========================================================================*/
++static volatile int s_pw_state;                /* 0 = not read yet, 1 = off, 2 = on, 3 = being read */
++static uint64_t s_pw_spin_ns, s_pw_next_ns;
++static uint32_t s_pw_skip;                     /* bit n set = image n keeps spinning */
++
++static SPU_NOINLINE_COLD void spu_pw_cfg(void)
++{
++    const char* e = getenv("SPU_POLL_WAIT");
++#ifdef __ANDROID__
++    const int on = !(e && e[0] == '0');
++#else
++    const int on = e && e[0] == '1';   /* measured on Android only: opt-in elsewhere */
++#endif
++    e = getenv("SPU_POLL_SPIN_US");
++    int us = e ? atoi(e) : 20;
++    if (us < 0) us = 0;
++    if ((uint64_t)us * 1000u > s_lrw_max_ns) us = (int)(s_lrw_max_ns / 1000u);
++    e = getenv("SPU_POLL_SPIN_NEXT_US");
++    int nx = e ? atoi(e) : 100;
++    if (nx < 0) nx = 0;
++    if ((uint64_t)nx * 1000u > s_lrw_max_ns) nx = (int)(s_lrw_max_ns / 1000u);
++    s_pw_spin_ns = (uint64_t)us * 1000u;
++    s_pw_next_ns = (uint64_t)nx * 1000u;
++    uint32_t skip = 0;
++    for (const char* p = getenv("SPU_POLL_WAIT_SKIP"); p && *p; ) {
++        if (*p >= '0' && *p <= '9') {
++            char* q;
++            const long n = strtol(p, &q, 10);
++            if (n >= 0 && n < 32) skip |= 1u << n;
++            p = q;
++        } else p++;
++    }
++    s_pw_skip = skip;
++    fprintf(stderr, "[poll-wait] fix 245 %s: spin %d us, next in line %d us, images 6-9 skip mask 0x%X\n",
++            on ? "on" : "off (SPU_POLL_WAIT=1 turns it on)", us, nx, (unsigned)skip);
++    __atomic_store_n(&s_pw_state, on ? 2 : 1, __ATOMIC_RELEASE);
++}
++
++/* A sleeping waiter, on its stack for the watch's lifetime. */
++typedef struct {
++    spu_context*   ctx;
++    const uint8_t* lock;                       /* the live lock word (now_serving, BE halfword) */
++    uint32_t       ticket, dist;               /* dist = ticket - now_serving when it went to sleep */
++    volatile long  woke;                       /* the watch decided to wake it (stats) */
++} spu_pw_sleeper;
++
++/* Would this lock word let the sleeper make progress, or tell it something new? */
++static inline int spu_pw_relevant(const spu_pw_sleeper* s)
++{
++    const uint32_t serving = ((uint32_t)__atomic_load_n(&s->lock[0], __ATOMIC_RELAXED) << 8) |
++                             __atomic_load_n(&s->lock[1], __ATOMIC_RELAXED);
++    const uint32_t d = (s->ticket - serving) & 0xFFFFu;
++    return d == 0 || d > s->dist || (d == 1 && s->dist != 1);
++}
++
++/* spu_coh_watch callback: runs under the lock-line lock after every coherent write to the line. */
++static void spu_pw_watch_wake(void* opaque)
++{
++    spu_pw_sleeper* const s = (spu_pw_sleeper*)opaque;
++    if (!spu_pw_relevant(s) || __atomic_load_n(&s->woke, __ATOMIC_RELAXED)) return;
++    __atomic_store_n(&s->woke, 1, __ATOMIC_RELAXED);
++    __atomic_store_n(&s->ctx->lr_notify_ns, spu_host_ns(), __ATOMIC_RELAXED);
++    __atomic_fetch_add(&s->ctx->lr_seq, 1, __ATOMIC_SEQ_CST);
++    WakeByAddressAll((void*)&s->ctx->lr_seq);
++}
++
++/* One wait episode per host thread: the back edges of one lock acquisition. */
++typedef struct {
++    const spu_context* ctx;
++    uint32_t ea, ticket, dist;
++    int      site, slept;                      /* site: stats index, 0 = no episode yet */
++    uint64_t t0, next0, last;
++} spu_pw_episode;
++static SPU_TLS spu_pw_episode t_pw;
++
++/* img = the lifted image (6-9), ticket = r14's preferred halfword, lock_ls = r7 (the lock word's LS
++ * address inside the GETLLAR copy: its line offset is lock_ls & 0x7C). */
++void spu_getllar_poll_wait(spu_context* ctx, int img, uint32_t ticket, uint32_t lock_ls);
++void spu_getllar_poll_wait(spu_context* ctx, int img, uint32_t ticket, uint32_t lock_ls)
++{
++    int st = __atomic_load_n(&s_pw_state, __ATOMIC_ACQUIRE);
++    if (st == 0 || st == 3) {
++        int expect = 0;
++        if (st == 0 && __atomic_compare_exchange_n(&s_pw_state, &expect, 3, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++            int lst = __atomic_load_n(&s_lrw_state, __ATOMIC_ACQUIRE), x = 0;   /* fix 144's poll / cap / stats */
++            if (lst == 0 && __atomic_compare_exchange_n(&s_lrw_state, &x, 3, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
++                spu_lrw_cfg();
++            while ((lst = __atomic_load_n(&s_lrw_state, __ATOMIC_ACQUIRE)) == 0 || lst == 3) YieldProcessor();
++            spu_pw_cfg();
++        }
++        while ((st = __atomic_load_n(&s_pw_state, __ATOMIC_ACQUIRE)) == 0 || st == 3) YieldProcessor();
++    }
++    if (st != 2 || img < 6 || img > 9 || ((s_pw_skip >> img) & 1u)) return;
++    const int site = 5 + (img - 6);
++    const uint64_t now = spu_host_ns();
++    spu_pw_episode* const ep = &t_pw;
++    ticket &= 0xFFFFu;
++    if (ep->ctx != ctx || ep->ea != ctx->resv_ea || ep->ticket != ticket || ep->site != site ||
++        now - ep->last > 1000000u) {   /* a new episode */
++        if (s_lrw_stats && ep->site && !ep->slept) spu_lrw_note(ep->site, 0, ep->last - ep->t0, -1);
++        ep->ctx = ctx; ep->ea = ctx->resv_ea; ep->ticket = ticket; ep->site = site;
++        ep->slept = 0; ep->dist = 0; ep->t0 = ep->next0 = now;
++    }
++    ep->last = now;
++    if (yz_lockstep_enabled() || !vm_base || !ctx->resv_ea || !ctx->resv_valid) return;
++    /* now_serving: the big-endian halfword at the lock word, in the copy this compare used */
++    const uint32_t off = lock_ls & 0x7Cu;
++    const uint32_t serving = ((uint32_t)ctx->resv_line[off] << 8) | ctx->resv_line[off + 1];
++    const uint32_t dist = (ticket - serving) & 0xFFFFu;
++    if (dist == 1) {   /* next in line: spin a while longer from the moment it became next */
++        if (ep->dist != 1) ep->next0 = now;
++        ep->dist = 1;
++        if (now - ep->next0 < s_pw_next_ns) return;
++    } else {
++        ep->dist = dist;
++        if (now - ep->t0 < s_pw_spin_ns) return;
++    }
++    if (dist == 0 || dist >= 64) return;   /* not the ticket lock assumed: keep spinning */
++    if (spu_dqw_done(ctx)) return;          /* already changed: re-GETLLAR now */
++
++    /* sleep until the lock word moves in a way that matters to this waiter (see above) */
++    const uint64_t ft_t0 = PS3_FT_ON() ? ps3_ft_now() : 0;
++    spu_pw_sleeper sl;
++    sl.ctx = ctx; sl.lock = vm_base + (ctx->resv_ea & ~127u) + off; sl.ticket = ticket; sl.dist = dist; sl.woke = 0;
++    spu_coh_watch watch;
++    spu_lockline_lock();
++    spu_coh_watch_add(&watch, ctx->resv_ea, spu_pw_watch_wake, &sl);
++    spu_lockline_unlock();
++    int bumped = 0, rel = 0;
++    uint64_t ts = 0;
++    for (;;) {
++        const long seq = __atomic_load_n(&ctx->lr_seq, __ATOMIC_SEQ_CST);
++        if ((rel = spu_pw_relevant(&sl)) != 0 || ctx->stop_request) break;
++        if (spu_host_ns() - now >= s_lrw_max_ns) break;
++        ts = spu_host_ns();
++        WaitOnAddress((volatile void*)&ctx->lr_seq, (void*)&seq, sizeof seq, s_lrw_poll_ms);
++        bumped = __atomic_load_n(&ctx->lr_seq, __ATOMIC_SEQ_CST) != seq;
++    }
++    spu_lockline_lock();
++    spu_coh_watch_remove(&watch);
++    spu_lockline_unlock();
++    const uint64_t end = spu_host_ns();
++    if (s_lrw_stats) {
++        int64_t lat = -1;
++        int how;
++        const uint64_t nt = __atomic_load_n(&ctx->lr_notify_ns, __ATOMIC_ACQUIRE);
++        if (rel && bumped && sl.woke) {
++            how = 1;
++            if (nt >= ts && nt <= end) lat = (int64_t)(end - nt);
++        } else how = rel ? 2 : 3;
++        spu_lrw_note(site, how, end - now, lat);
++    }
++    if (ft_t0) {
++        const uint64_t ft_t1 = ps3_ft_now();
++        if (ft_t1 - ft_t0 >= ps3_ft_min_ns())
++            ps3_ft_span(PS3_FT_SPU_WAIT, ctx->spu_id, MFC_RdAtomicStat, ctx->pc & SPU_LS_MASK, ft_t0, ft_t1);
++    }
++    ep->slept = 1;
++    ep->last = end;
++}
++
  /* ===========================================================================
   * Channel read (returns value in the preferred word slot)
   * ===========================================================================*/
-@@ -1234,6 +2060,40 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
+@@ -1234,6 +2261,40 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
       * raise above), but only block it when the SPU has actually enabled events
       * (event_mask != 0) -- a masked-off read must return 0 immediately, not
       * park forever. RdInMbox/RdSigNotify park on their PPU producers. */
@@ -39028,7 +39229,7 @@ index 5fc5020..1a2e6d3 100644
      if (channel == SPU_RdInMbox || channel == SPU_RdSigNotify1 || channel == SPU_RdSigNotify2)
          spu_ch_wait(ctx, channel, "rdch");
      else if (channel == SPU_RdEventStat && ctx->event_mask != 0)
-@@ -1298,7 +2158,21 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
+@@ -1298,7 +2359,21 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
          break;
      }
      case SPU_RdEventMask:   v = ctx->event_mask;                        break;
@@ -39051,7 +39252,7 @@ index 5fc5020..1a2e6d3 100644
      /* CBEA 9.8: numeric bit 0 is interrupt-enable, independent of run status.
       * This runtime models nonisolated SPUs, so the isolation bit stays clear. */
      case SPU_RdMachStat:    v = ctx->int_enable & 1u; break;
-@@ -1887,14 +2761,35 @@ static int spu_ovl_ea_known(uint32_t ea)
+@@ -1887,14 +2962,35 @@ static int spu_ovl_ea_known(uint32_t ea)
      return 1;   /* full (cannot happen): never filter */
  }
  
@@ -39088,7 +39289,7 @@ index 5fc5020..1a2e6d3 100644
      }
  }
  
-@@ -2067,11 +2962,13 @@ static int spu_taskset_resident_image(const spu_context* ctx)
+@@ -2067,11 +3163,13 @@ static int spu_taskset_resident_image(const spu_context* ctx)
  void spu_overlay_register_sig(const uint8_t sig[16], int image_id)
  {
      if (s_ovl_src_count < SPU_OVL_SRC_MAX) {
@@ -39103,7 +39304,7 @@ index 5fc5020..1a2e6d3 100644
      }
  }
  
-@@ -2083,13 +2980,14 @@ void spu_overlay_register_sig(const uint8_t sig[16], int image_id)
+@@ -2083,13 +3181,14 @@ void spu_overlay_register_sig(const uint8_t sig[16], int image_id)
   * keeps in its own data can be lifted. A body larger than one DMA arrives as
   * consecutive GETs (contiguous EA and LS); those are appended to the same
   * file. One file per source EA: ovl_<ea>.bin. */
@@ -39122,7 +39323,7 @@ index 5fc5020..1a2e6d3 100644
      static uint32_t s_seen[256]; static unsigned s_n;
      static SPU_TLS uint32_t t_src, t_next_ea, t_next_lsa;
      FILE* f = NULL; char path[512];
-@@ -2115,7 +3013,9 @@ static void spu_ovl_dump(spu_context* ctx, uint32_t ea, uint32_t lsa, const uint
+@@ -2115,7 +3214,9 @@ static void spu_ovl_dump(spu_context* ctx, uint32_t ea, uint32_t lsa, const uint
  void spu_lockguard_check(spu_context* ctx, uint32_t ea, const uint8_t* src, uint32_t size, const char* what)
  {
      static int64_t s_g = -2;
@@ -39133,7 +39334,7 @@ index 5fc5020..1a2e6d3 100644
      if (s_g < 0 || !vm_base) return;
      uint32_t g = (uint32_t)s_g;
      if (g < ea || g + 4 > ea + size) return;
-@@ -2148,6 +3048,7 @@ void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint
+@@ -2148,6 +3249,7 @@ void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint
          }
      }
      int nsrc = __atomic_load_n(&s_ovl_src_count, __ATOMIC_ACQUIRE);
@@ -39141,7 +39342,7 @@ index 5fc5020..1a2e6d3 100644
      if (size < 512 && !spu_ovl_ea_known(ea)) return;
      for (int i = 0; i < nsrc; i++) {
          const spu_ovl_src* o = &s_ovl_src[i];
-@@ -2275,9 +3176,8 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2275,9 +3377,8 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
       * the real task entry -- so image 22 cannot halt on the first one. But a task
       * that has since done work and calls EXIT again means it: returning there makes
       * it re-enter and spin (observed: 6x num=0 from link 0x26E18 once the task is
@@ -39153,7 +39354,7 @@ index 5fc5020..1a2e6d3 100644
      if (num == 0 && ctx->image_id == 22 && !getenv("YDKJ_CRI_EXIT_HALT")) {
          if (s_exit_seen++ == 0) { ctx->gpr[3]._u32[0] = 0; return; }   /* bootstrap */
          { static int _n = 0; if (PS3_LOG_FIRST(_n, 8))
-@@ -2372,6 +3272,27 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2372,6 +3473,27 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
          ctx->gpr[3]._u32[0] = 0;
          return;
      }
@@ -39181,7 +39382,7 @@ index 5fc5020..1a2e6d3 100644
      /* EXIT(0, cri bootstrap)/YIELD(1)/POLL(3)/RECV_WKL_FLAG(4):
       * report success and resume (return -> lifted caller continues at its link). */
      ctx->gpr[3]._u32[0] = 0;
-@@ -3316,4 +4237,15 @@ void spu_trace_rt(spu_context* ctx, uint32_t rt)
+@@ -3316,4 +4438,15 @@ void spu_trace_rt(spu_context* ctx, uint32_t rt)
  
  #ifdef __cplusplus
  }

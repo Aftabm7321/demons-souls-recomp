@@ -5321,6 +5321,19 @@ diff -ruN a/spu/spu_0006_at_017B0300/spu_recomp.c b/spu/spu_0006_at_017B0300/spu
          spu_wrch(ctx, SPU_WrEventAck, ctx->gpr[28]);
          { SPU_DIRECT(ctx, 0x1781C, spu_0006_at_017B0300_spu_func_0001781C); }
  }
+@@ -24119,7 +24121,11 @@
+         ctx->gpr[33] = spu_ai(ctx->gpr[7], 14);
+         ctx->gpr[31] = spu_rotqby(ctx->gpr[32], ctx->gpr[33]);
+         ctx->gpr[30] = spu_ceqh(ctx->gpr[31], ctx->gpr[14]);
+-        if (ctx->gpr[30]._u16[0] == 0) goto loc_00017A0C;
++        if (ctx->gpr[30]._u16[0] == 0) {   /* DeS fix 245: Havok ticket lock -- sleep once the wait is long */
++            extern void spu_getllar_poll_wait(spu_context*, int, uint32_t, uint32_t);
++            spu_getllar_poll_wait(ctx, 6, ctx->gpr[14]._u16[0], ctx->gpr[7]._u32[0]);
++            goto loc_00017A0C;
++        }
+         spu_arch_fence();
+         ctx->gpr[40] = spu_il(1);
+         if ((int32_t)ctx->gpr[40]._u32[0] == (int32_t)(0)) { extern void spu_halt(spu_context*); fprintf(stderr, "[spu] HALT-ASSERT heqi pc=0x17A48 img=%d\n", ctx->image_id); ctx->status = SPU_STATUS_STOPPED_BY_HALT; spu_halt(ctx); return; }
 diff -ruN a/spu/spu_0007_at_017C7A00/spu_recomp.c b/spu/spu_0007_at_017C7A00/spu_recomp.c
 --- a/spu/spu_0007_at_017C7A00/spu_recomp.c
 +++ b/spu/spu_0007_at_017C7A00/spu_recomp.c
@@ -5335,6 +5348,19 @@ diff -ruN a/spu/spu_0007_at_017C7A00/spu_recomp.c b/spu/spu_0007_at_017C7A00/spu
          spu_wrch(ctx, SPU_WrEventAck, ctx->gpr[28]);
          { SPU_DIRECT(ctx, 0x11B5C, spu_0007_at_017C7A00_spu_func_00011B5C); }
  }
+@@ -17786,7 +17788,11 @@
+         ctx->gpr[33] = spu_ai(ctx->gpr[7], 14);
+         ctx->gpr[31] = spu_rotqby(ctx->gpr[32], ctx->gpr[33]);
+         ctx->gpr[30] = spu_ceqh(ctx->gpr[31], ctx->gpr[14]);
+-        if (ctx->gpr[30]._u16[0] == 0) goto loc_00011E0C;
++        if (ctx->gpr[30]._u16[0] == 0) {   /* DeS fix 245: Havok ticket lock -- sleep once the wait is long */
++            extern void spu_getllar_poll_wait(spu_context*, int, uint32_t, uint32_t);
++            spu_getllar_poll_wait(ctx, 7, ctx->gpr[14]._u16[0], ctx->gpr[7]._u32[0]);
++            goto loc_00011E0C;
++        }
+         spu_arch_fence();
+         ctx->gpr[40] = spu_il(1);
+         if ((int32_t)ctx->gpr[40]._u32[0] == (int32_t)(0)) { extern void spu_halt(spu_context*); fprintf(stderr, "[spu] HALT-ASSERT heqi pc=0x11E48 img=%d\n", ctx->image_id); ctx->status = SPU_STATUS_STOPPED_BY_HALT; spu_halt(ctx); return; }
 diff -ruN a/spu/spu_0008_at_017EBB00/spu_recomp.c b/spu/spu_0008_at_017EBB00/spu_recomp.c
 --- a/spu/spu_0008_at_017EBB00/spu_recomp.c
 +++ b/spu/spu_0008_at_017EBB00/spu_recomp.c
@@ -5349,6 +5375,19 @@ diff -ruN a/spu/spu_0008_at_017EBB00/spu_recomp.c b/spu/spu_0008_at_017EBB00/spu
          spu_wrch(ctx, SPU_WrEventAck, ctx->gpr[28]);
          { SPU_DIRECT(ctx, 0x13E7C, spu_0008_at_017EBB00_spu_func_00013E7C); }
  }
+@@ -20193,7 +20195,11 @@
+         ctx->gpr[33] = spu_ai(ctx->gpr[7], 14);
+         ctx->gpr[31] = spu_rotqby(ctx->gpr[32], ctx->gpr[33]);
+         ctx->gpr[30] = spu_ceqh(ctx->gpr[31], ctx->gpr[14]);
+-        if (ctx->gpr[30]._u16[0] == 0) goto loc_0001412C;
++        if (ctx->gpr[30]._u16[0] == 0) {   /* DeS fix 245: Havok ticket lock -- sleep once the wait is long */
++            extern void spu_getllar_poll_wait(spu_context*, int, uint32_t, uint32_t);
++            spu_getllar_poll_wait(ctx, 8, ctx->gpr[14]._u16[0], ctx->gpr[7]._u32[0]);
++            goto loc_0001412C;
++        }
+         spu_arch_fence();
+         ctx->gpr[40] = spu_il(1);
+         if ((int32_t)ctx->gpr[40]._u32[0] == (int32_t)(0)) { extern void spu_halt(spu_context*); fprintf(stderr, "[spu] HALT-ASSERT heqi pc=0x14168 img=%d\n", ctx->image_id); ctx->status = SPU_STATUS_STOPPED_BY_HALT; spu_halt(ctx); return; }
 diff -ruN a/spu/spu_0009_at_0180E700/spu_recomp.c b/spu/spu_0009_at_0180E700/spu_recomp.c
 --- a/spu/spu_0009_at_0180E700/spu_recomp.c
 +++ b/spu/spu_0009_at_0180E700/spu_recomp.c
@@ -5363,6 +5402,19 @@ diff -ruN a/spu/spu_0009_at_0180E700/spu_recomp.c b/spu/spu_0009_at_0180E700/spu
          spu_wrch(ctx, SPU_WrEventAck, ctx->gpr[28]);
          { SPU_DIRECT(ctx, 0xB49C, spu_0009_at_0180E700_spu_func_0000B49C); }
  }
+@@ -10218,7 +10220,11 @@
+         ctx->gpr[33] = spu_ai(ctx->gpr[7], 14);
+         ctx->gpr[31] = spu_rotqby(ctx->gpr[32], ctx->gpr[33]);
+         ctx->gpr[30] = spu_ceqh(ctx->gpr[31], ctx->gpr[14]);
+-        if (ctx->gpr[30]._u16[0] == 0) goto loc_0000B68C;
++        if (ctx->gpr[30]._u16[0] == 0) {   /* DeS fix 245: Havok ticket lock -- sleep once the wait is long */
++            extern void spu_getllar_poll_wait(spu_context*, int, uint32_t, uint32_t);
++            spu_getllar_poll_wait(ctx, 9, ctx->gpr[14]._u16[0], ctx->gpr[7]._u32[0]);
++            goto loc_0000B68C;
++        }
+         spu_arch_fence();
+         ctx->gpr[40] = spu_il(1);
+         if ((int32_t)ctx->gpr[40]._u32[0] == (int32_t)(0)) { extern void spu_halt(spu_context*); fprintf(stderr, "[spu] HALT-ASSERT heqi pc=0x0B6C8 img=%d\n", ctx->image_id); ctx->status = SPU_STATUS_STOPPED_BY_HALT; spu_halt(ctx); return; }
 diff -ruN a/spu/spu_0010_at_0181A180/spu_recomp.c b/spu/spu_0010_at_0181A180/spu_recomp.c
 --- a/spu/spu_0010_at_0181A180/spu_recomp.c
 +++ b/spu/spu_0010_at_0181A180/spu_recomp.c

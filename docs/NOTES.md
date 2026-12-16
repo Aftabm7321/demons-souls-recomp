@@ -4877,6 +4877,69 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       with the shared runtime changes (descriptor layouts, rsx_dispatch, SPU channels, coherency, ppu_loader): build
       and play-test them before this goes to main. PGO profile: make a new one after these changes (docs/ANDROID.md).
 
+245. **Havok's SPU ticket lock sleeps instead of spinning (2026-12-15, Android, Snapdragon 8 Gen 2; draft):**
+    - Measured (simpleperf, walking Boletaria 1-1 up the stairs to the portcullis): the worst frames (75-106 ms) are the
+      "spu job" threads spinning. In those frames spu_coh_reserve_fast 55% of a core, spu_wrch_mfc_getllar 48%, image 9
+      func 0xB68C 35%, image 7 func 0x11E0C 21%, spu_ls_read128 8% (normal frames \~2 / 2 / 0.5 / 0.3%); image 6
+      0x17A0C 1.5%.
+    - What it is (agent survey, read-only, checked by hand): images 6 / 7 / 8 / 9 (hkpIntegrate / hkpCollide /
+      hkpCollisionQuery / hkaSpu) link the same Havok SPU runtime, whose job-queue lock (the queue whose semaphore at
+      +0x74 is fix 144's) is a 16/16 ticket lock: one big-endian word, now_serving in the high halfword, next_ticket in
+      the low one. Take a ticket with a GETLLAR / PUTLLC CAS, then wait: GETLLAR, rdch MFC_RdAtomicStat, compare
+      now_serving with my ticket (r14), loop -- a pure GETLLAR poll, no event wait (image 6 0x17A0C, 7 0x11E0C,
+      8 0x1412C, 9 0xB68C, identical code). Release = PUTLLC with now_serving + 1. On a PS3 the spin costs nothing;
+      here each waiter is a host thread that takes a core from the lock holder (8 cores, held by heat), and a ticket
+      lock is the worst lock under preemption: a descheduled next ticket blocks everyone behind it, so waits convoy.
+      No other pure GETLLAR poll in the 12 images + 2 job images (the rest are PUTLLC retry loops, one-pass
+      "until RdAtomicStat & 4" loops, or fix 144 / 145 sites).
+    - Fix (runtime/spu/spu_channels.c spu_getllar_poll_wait, called on the not-equal back edge of the four loops via
+      lifted-code.patch, before the goto): it never touches guest state -- it returns and the guest re-runs its GETLLAR
+      and compare. Per host thread it tracks one wait episode (same context, line and ticket, back edges under 1 ms
+      apart). The first SPU_POLL_SPIN_US (20) of an episode it returns at once (plain spin, no wake latency on a short
+      hold); the waiter whose ticket is next (ticket - now_serving == 1, read from the GETLLAR copy) spins
+      SPU_POLL_SPIN_NEXT_US (100) from the moment it became next, so most hand-offs need no wake. After that each back
+      edge sleeps on lr_seq until its place in the queue changes in a way that matters: now_serving reaches its
+      ticket, it becomes next from further back, or the distance grows (a lock word a ticket lock cannot produce:
+      re-initialised, line reused); 1 ms re-poll and 16 ms cap (SPU_LR_WAIT_POLL_MS / _MAX_MS). A distance of 0 or
+      >= 64 in the GETLLAR copy (not the lock assumed) never sleeps. Off under SPU_LOCKSTEP.
+    - The wake: the first draft slept as a reservation holder (lr_waiting = 1, fix 145's predicate), so every write to
+      the line woke every sleeper -- three per lock cycle (take-ticket CAS, the acquirer's PUTLLC right after the loop,
+      the release), each a futex wake per sleeper made inside spu_coh_notify_walk under the global lock-line lock,
+      and nearly all for waiters that then sleep again (review). Now the waiter keeps lr_waiting = 0 and adds a
+      spu_coh_watch on the line for the sleep (fix 90's WAIT_SIGNAL hook, run under the lock-line lock after every
+      coherent write); its callback reads the live now_serving and bumps lr_seq / wakes only by the rule above. A
+      release wakes at most the new owner and the new next; take-ticket and post-acquire writes wake nobody. Lost-wake
+      proof: the watch is added under the lock-line lock, which every writer holds while it stores and runs the
+      watches; a write before the add is seen by the predicate (read after it), a write after it runs the callback,
+      which bumps lr_seq after the store, and the waiter reads lr_seq before the predicate. Cost: two lock-line
+      acquisitions per sleep (add / remove). Its first write still ends the sleeper's reservation through the holder
+      walk, as for any holder (a condvar broadcast, no lr_seq wake).
+    - Switches: SPU_POLL_WAIT=1 on / =0 old spin; unset = on on Android only (image 9 included there: its spin is the
+      largest share of the bad frames on the phone, so spinning already costs HighGraphics' critical path), opt-in on
+      Windows / Linux / Mac until a desktop A/B exists -- fixes 144 and 145 are the argument: sleeping cost fps where
+      the spinners had spare cores (GitHub #59, Latria on a 5800X 63.7 -> 59.3 with fix 145 always on), and fix 144
+      keeps image 9 opt-in because HighGraphics waits on it every frame. On a desktop test try SPU_POLL_WAIT=1 with
+      and without SPU_POLL_WAIT_SKIP=9. SPU_POLL_WAIT_SKIP=9
+      (or "6,9", ...) leaves those images spinning; SPU_POLL_SPIN_US / SPU_POLL_SPIN_NEXT_US. Stats with
+      SPU_LR_WAIT_STATS=1: "[lr-wait] poll img6..9" lines every 5 s (waits = sleeps + episodes that ended inside the
+      spin, the latter counted when that thread's next episode starts; how they ended, length histogram, wake
+      latency). Startup line "[poll-wait] fix 245 on: ...".
+    - Known costs: the one or two wakes per release still run under the lock-line lock (spu_coh_watch callbacks
+      run there), and off-Windows WaitOnAddress is win32_compat.c's condvar parking lot, so a wake is a futex round
+      trip, possibly onto a little core. Moving every spu_ch_wake / watch wake out of the lock (collect, wake after
+      unlock) would help fixes 144 / 145 too, but transient stack contexts (spu_coh_unregister) make a wake after
+      unlock a use-after-free risk: not done. Watch SPU_COH_STATS=1 and the "[lr-wait] poll" notify counts.
+    - Patches: the four hunks are in lifted-code.patch and, folder renamed only (the SPU images are byte-identical),
+      in lifted-code-eu / -asia / -asia104 / -japan / -japan104.patch, each checked with git apply -R / --check on
+      copies of the four lifted files. The region patches' sha256 header lines were already behind lifted-code.patch
+      and were not touched (port_patch_eu.py --check still says stale). ps3recomp-local.patch: only its
+      spu_channels.c section regenerated (git diff --abbrev=7 under core.autocrlf=true); the whole patch applies to a
+      clean ps3recomp HEAD and gives the same spu_channels.c. NDK clang -fsyntax-only clean on spu_channels.c and the
+      four images; clang-cl (Windows) not checked.
+    - Result (AYN Thor, Boletaria stairs walk, 3 runs off / 3 on): frames >= 60 ms per run 4.0 -> 2.3, >= 80 ms 3.3 -> 2.0,
+      >= 40 ms 12.7 -> 10.0, mean fps unchanged (57.3 / 56.7). Small sample; the on runs started hotter. The 200+ ms
+      hitch at the Boletaria arrival (texture uploads) is there with and without it. Windows unmeasured (off there).
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:
