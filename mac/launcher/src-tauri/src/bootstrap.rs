@@ -375,6 +375,15 @@ pub fn ensure(root: &Path, id: &str, pin: &Pin, ctx: &Ctx) -> Result<bool, BootE
     if pin.unpack != "zip" {
         return Err(BootError::new("internal", format!("{}: unpack {} is not supported by the launcher", pin.name, pin.unpack)));
     }
+    // what the launcher runs before anything else checks it: never a download without its SHA-256, and
+    // never a folder outside deps\ (unpack_zip replaces it whole)
+    if pin.sha256.as_deref().is_none_or(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Err(BootError::new("internal", format!("{}: setup/deps.json has no SHA-256 for it", pin.name)));
+    }
+    let under_deps = safe_rel(&pin.dest.replace('\\', "/")).is_some_and(|r| r.starts_with("deps") && r.components().count() >= 2);
+    if !under_deps {
+        return Err(BootError::new("internal", format!("{}: setup/deps.json's dest {} is not a folder in deps", pin.name, pin.dest)));
+    }
     let dest = root.join(&pin.dest);
     let file = download_file(&dest);
     download(&pin.url, &file, pin.sha256.as_deref(), id, &pin.name, ctx)?;
@@ -606,6 +615,22 @@ mod tests {
     fn zip_with(path: &Path, files: &[(&str, &[u8])]) {
         let entries: Vec<crate::zipfile::Entry> = files.iter().map(|(n, d)| crate::zipfile::Entry { name: n.to_string(), data: d.to_vec(), mtime: 0 }).collect();
         crate::zipfile::write(path, &entries).unwrap();
+    }
+
+    #[test]
+    fn ensure_refuses_a_pin_without_a_hash_or_outside_deps() {
+        let root = std::env::temp_dir().join(format!("ds_boot_pin_{}", std::process::id()));
+        let _ = fs::create_dir_all(&root);
+        let noop = |_v: Value| {};
+        let never = || false;
+        let ctx = Ctx { emit: &noop, cancelled: &never, proxy: None, retry_wait: Duration::from_millis(1) };
+        let good = "0".repeat(64);
+        for (sha, dest) in [(None, "deps/python"), (Some("abc".to_string()), "deps/python"), (Some(good.clone()), ".."), (Some(good.clone()), "deps"), (Some(good.clone()), "")] {
+            let pin = Pin { name: "P".into(), url: "http://127.0.0.1:9/x".into(), sha256: sha, size_mb: None, unpack: "zip".into(), dest: dest.into(), exe: Some("deps/python/tools/python.exe".into()) };
+            let e = ensure(&root, "python", &pin, &ctx).unwrap_err();
+            assert_eq!(e.code, "internal", "{dest}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
