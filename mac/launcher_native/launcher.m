@@ -979,6 +979,12 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
 }
 - (void)changed:(id)sender { [self updateHint]; [self updateCoop]; [self readControls]; save_settings(); }
 - (void)gameChosen:(NSButton*)sender {
+    // switched to the Randomiser (g_set.game: the choice before): Game stands, the selected run's enemy HP comes back
+    if (game_random((int)sender.tag) && !game_random(g_set.game)) {
+        int game = (int)sender.tag, hp = _randHp.indexOfSelectedItem == 1;
+        restore_run((int)_runPop.selectedItem.tag, &game, &hp);
+        [_randHp selectItemAtIndex:hp];
+    }
     for (NSButton* b in _games) b.state = b == sender ? NSControlStateValueOn : NSControlStateValueOff;
     _brSouls.enabled = sender.tag == GAME_BOSS_RUSH;
     [self showRandomRow:(int)sender.tag];
@@ -990,9 +996,10 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
     _brSouls.hidden = _brSoulsLabel.hidden = game_random(game);
     _randHp.hidden = _randHpLabel.hidden = !game_random_enemies(game);
 }
-- (void)fillRuns {   // selects the last played run
+- (void)fillRuns {   // keeps the run chosen in the box; the first time, the last played one
     NSMutableIndexSet* runs = [NSMutableIndexSet indexSet];
-    int sel = scan_runs(runs);
+    int last = scan_runs(runs);
+    int chosen = (int)_runPop.selectedItem.tag;   // 0 = nothing yet
     [_runPop removeAllItems];
     [runs enumerateIndexesUsingBlock:^(NSUInteger n, BOOL* stop) {
         NSString* mode = run_setting((int)n, @"mode");
@@ -1006,7 +1013,8 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
         [_runPop addItemWithTitle:[NSString stringWithFormat:@"New run (%d)", next]];
         _runPop.lastItem.tag = next;
     }
-    [_runPop selectItemWithTag:sel];
+    // a run that failed to build is not last.txt's: going back to that one would give it the new run's choices
+    if (![_runPop selectItemWithTag:chosen] || !chosen) [_runPop selectItemWithTag:last];
 }
 - (void)runChosen:(id)sender {
     int game = 0, hp = _randHp.indexOfSelectedItem == 1;

@@ -572,6 +572,23 @@ def free_run(runs):
     return n
 
 
+def move_save(src, dst):
+    """src -> dst by renaming. A relative link (saves kept elsewhere) would point somewhere else from the run's folder:
+    dst gets a link of its own to the same place, and the old one is renamed to <name>.link."""
+    if os.path.islink(src) and not os.path.isabs(os.readlink(src)):
+        real = os.path.realpath(src)
+        if not os.path.lexists(dst):
+            try:
+                target = os.path.relpath(real, os.path.realpath(os.path.dirname(dst)))
+            except ValueError:               # another drive
+                target = real
+            os.symlink(target, dst, target_is_directory=not os.path.isfile(real))
+        if os.path.realpath(dst) == real:
+            os.rename(src, src + '.link')
+    elif not os.path.lexists(dst):
+        os.rename(src, dst)
+
+
 def migrate(state):
     """random/seed.txt and random/gamedata (one world for every character) become a run: run 1, or the first free
     number. Renames only, through random/runs/moving, so nothing is ever copied, overwritten or deleted, and a move
@@ -586,9 +603,8 @@ def migrate(state):
                 return
             os.makedirs(stage)
         for src, name in ((old_save, 'gamedata'), (old_seed, 'seed.txt')):
-            dst = os.path.join(stage, name)
-            if os.path.lexists(src) and not os.path.lexists(dst):
-                os.rename(src, dst)
+            if os.path.lexists(src):
+                move_save(src, os.path.join(stage, name))
         n = free_run(runs)
         os.rename(stage, os.path.join(runs, str(n)))
         write_text(os.path.join(state, 'last.txt'), '%d\n' % n)
@@ -596,15 +612,22 @@ def migrate(state):
 
 
 def pick_run(state, want):
-    """The run to play: the one asked for, else the last played, else 1."""
+    """The run to play: the one asked for, else the last played, else 1 (or, run 1 being gone, the lowest there is).
+    The launchers' scan_runs picks the same."""
     if (want or '').strip():
         n = run_number(want)
         if n is None:
             sys.exit('DES_RANDOM_RUN / --run must be a run number (1 to 9999)')
         return n
     p = os.path.join(state, 'last.txt')
-    n = run_number(rd(p).decode('utf-8', 'replace')) if os.path.isfile(p) else None
-    return n if n and os.path.isdir(os.path.join(state, 'runs', str(n))) else 1
+    last = run_number(rd(p).decode('utf-8', 'replace')) if os.path.isfile(p) else None
+    try:
+        names = os.listdir(os.path.join(state, 'runs'))
+    except OSError:
+        names = []
+    runs = {int(x) for x in names if run_number(x) and str(int(x)) == x
+            and os.path.isdir(os.path.join(state, 'runs', x))}
+    return last if last in runs else 1 if 1 in runs or not runs else min(runs)
 
 
 def read_seed(state, want):
@@ -651,7 +674,10 @@ def main():
                  'the random folder, then try again. Nothing was deleted.' % e)
     n = pick_run(a.state, a.run)
     run = os.path.join(a.state, 'runs', str(n))
-    os.makedirs(os.path.join(run, 'gamedata'), exist_ok=True)
+    try:
+        os.makedirs(os.path.join(run, 'gamedata'), exist_ok=True)
+    except OSError as e:
+        sys.exit('no save folder for run %d (%s). If it is a link, make sure the folder it points to is there.' % (n, e))
     seed = read_seed(run, a.seed)
     log('randomiser run %d' % n)
     build(a.game, a.out, a.mode, seed, hp_match=a.hp == 'match')

@@ -817,9 +817,9 @@ static int run_sel() {
     const int i = (int)SendMessageW(item(ID_RUN), CB_GETCURSEL, 0, 0);
     return i >= 0 && i < (int)g_runs.size() ? g_runs[i] : 0;
 }
-static void fill_runs() {   // selects the last played run
+static void fill_runs() {   // keeps the run chosen in the box; the first time, the last played one
     std::set<int> runs;
-    const int sel = scan_runs(runs);
+    const int last = scan_runs(runs), chosen = run_sel();
     HWND c = item(ID_RUN);
     SendMessageW(c, CB_RESETCONTENT, 0, 0);
     g_runs.clear();
@@ -837,9 +837,12 @@ static void fill_runs() {   // selects the last played run
         g_runs.push_back(next);
         SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)(L"New run (" + std::to_wstring(next) + L")").c_str());
     }
+    // a run that failed to build is not last.txt's: going back to that one would give it the new run's choices
     int i = 0;
     for (int k = 0; k < (int)g_runs.size(); k++)
-        if (g_runs[k] == sel) i = k;
+        if (g_runs[k] == last) i = k;
+    for (int k = 0; k < (int)g_runs.size(); k++)
+        if (g_runs[k] == chosen) i = k;
     SendMessageW(c, CB_SETCURSEL, i, 0);
 }
 static void on_run_picked() {
@@ -849,6 +852,13 @@ static void on_run_picked() {
     SendMessageW(item(ID_RHP), CB_SETCURSEL, hp, 0);
     g_game_last = g;
     sync_brsouls(g);
+}
+
+// Game switched to the Randomiser: the Game choice stands, the selected run's enemy HP comes back.
+static void restore_run_hp() {
+    int g = game_sel(), hp = (int)SendMessageW(item(ID_RHP), CB_GETCURSEL, 0, 0);
+    restore_run(run_sel(), g, hp);
+    SendMessageW(item(ID_RHP), CB_SETCURSEL, hp, 0);
 }
 
 // Auto's frame rate on a screen of R Hz without G-Sync / FreeSync, as PLAY.bat's :auto_fps: 60 when R (or R + 1:
@@ -3222,6 +3232,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
                 SendMessageW(item(ID_GAME0), CB_SETCURSEL, g, 0);
             }
             if (g != g_game_last) {
+                if (random_game(g) && !random_game(g_game_last)) restore_run_hp();
                 g_game_last = g;
                 sync_brsouls(g);
                 update_coop();    // Co-op is off (greyed out) with Boss rush

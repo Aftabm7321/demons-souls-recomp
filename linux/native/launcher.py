@@ -1047,8 +1047,9 @@ def main_window(steam=False):
     run_box.grid(row=row, column=1, sticky='w')
     run_numbers = {}   # shown text -> number
 
-    def runs_fill():   # the last played run selected
-        runs, sel = scan_runs()
+    def runs_fill():   # keeps the run chosen in the box; the first time, the last played one
+        runs, last = scan_runs()
+        chosen = run_numbers.get(run_label.get())
         run_numbers.clear()
         for n in runs:
             mode = {'items': 'items', 'enemies': 'enemies', 'both': 'items + enemies'}.get(run_settings(n).get('mode'))
@@ -1057,6 +1058,8 @@ def main_window(steam=False):
         if new <= 9999:
             run_numbers['New run (%d)' % new] = new
         run_box.configure(values=list(run_numbers))
+        # a run that failed to build is not last.txt's: going back to that one would give it the new run's choices
+        sel = chosen if chosen in run_numbers.values() else last
         run_label.set(next((t for t, n in run_numbers.items() if n == sel), list(run_numbers)[-1]))
 
     def run_picked(_e=None):
@@ -1066,7 +1069,15 @@ def main_window(steam=False):
         v['game'].set(c['game'])
     run_box.bind('<<ComboboxSelected>>', run_picked)
 
+    game_before = [v['game'].get()]
+
     def run_show(*_):
+        game = v['game'].get()
+        if game in RANDOM_GAMES and game_before[0] not in RANDOM_GAMES:   # Game stands, the run's enemy HP comes back
+            c = {'game': game, 'random_hp': v['random_hp'].get()}
+            restore_run(c, run_numbers[run_label.get()])
+            v['random_hp'].set(c['random_hp'])
+        game_before[0] = game
         for w in (run_name, run_box):
             if v['game'].get() in RANDOM_GAMES:
                 w.grid()

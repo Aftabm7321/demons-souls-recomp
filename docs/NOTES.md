@@ -5025,8 +5025,13 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     - The old seed.txt + gamedata are renamed into run 1 (or the first free number) through random/runs/moving:
       nothing is copied or deleted, a move cut short is finished on the next run.
     - Launchers (Windows, Linux, macOS): a Run box with the runs and "New run" (highest + 1). Picking a run restores
-      its mode and enemy HP, and so does starting the launcher (or --play) with the Randomiser chosen. The Tauri
-      launcher (mac/launcher) is not done yet.
+      its mode and enemy HP, and so does starting the launcher (or --play) with the Randomiser chosen. Switching
+      Game to the Randomiser brings back the selected run's enemy HP (the Game choice stands). The box keeps its
+      choice after the game exits, so a new run that failed to build is not swapped for the last played one. The
+      Tauri launcher (mac/launcher) is not done yet.
+    - With no usable last.txt the script and the launchers both take run 1, else the lowest run there is.
+    - A random/gamedata that is a relative link is not moved as it is (it would break two folders deeper): the run
+      gets a new link to the same folder and the old one is renamed gamedata.link. Tested with pretend links only.
     - game_random stays one built copy; its stamp (mode, seed, HP, tool, translation) rebuilds it on a change of run.
     - Checked (Windows): run and move logic on fake folders, including a cut at each rename; game_random built from
       the real game/ for two runs and back (rebuilt each change, "up to date" otherwise, game/ unchanged); the
