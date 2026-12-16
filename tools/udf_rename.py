@@ -202,6 +202,9 @@ for lba, ipath in iso.items():
     if dry:
         if renamed < 15: print(f'  {ipath} -> {os.path.basename(real)}')
     else:
-        os.replace(src, dst)        # also fixes case-only differences
+        if os.path.basename(src).lower() == os.path.basename(dst).lower():
+            os.replace(src, src + '.~case')   # Android's shared storage keeps the old case on a direct rename
+            src += '.~case'
+        os.replace(src, dst)
     renamed += 1
 print(f'renamed {renamed}, unchanged {same}, no UDF match {missing}')
