@@ -411,7 +411,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .rebuild-result p { margin: 4px 0; }
 .rebuild-result .progress { margin-top: 10px; }
 .rebuild-result .progress > div { height: 100%; background: linear-gradient(90deg, var(--accent-deep), var(--accent)); transition: width 0.3s; }
-.rebuild-result .rebuild-tail { max-height: 220px; overflow: auto; margin: 8px 0 0; white-space: pre-wrap; }
+.rebuild-result pre.rebuild-tail { height: auto; min-height: 0; max-height: 220px; overflow: auto; margin: 8px 0 0; white-space: pre-wrap; }
 .rebuild-ok { border-left-color: var(--ok); }
 .rebuild-ok .card-title { color: var(--ok); }
 .rebuild-running { border-left-color: var(--accent); }
