@@ -231,6 +231,13 @@ class Cleanup(unittest.TestCase):
         for r in ('deps/llvm', 'deps/xwin', 'port/build_opt/obj'):
             self.assertFalse(exists(self.root, r), 'left behind: ' + r)
 
+    def test_deep_remembers_the_licence_of_an_older_setup(self):
+        make(self.root, ['deps/xwin/.ds_done'])
+        self.assertFalse(exists(self.root, 'deps/.ms_licence_accepted'))
+        self.run_cleanup(deep=True)
+        self.assertFalse(exists(self.root, 'deps/xwin'))
+        self.assertTrue(exists(self.root, 'deps/.ms_licence_accepted'))
+
     def test_recorded_key_file_named_by_the_player_stays(self):
         # setup.py records fetch_keys.py's path; with DES_SELF_KEYS that is the player's own file
         sys.path.insert(0, os.path.join(REPO, 'setup'))

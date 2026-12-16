@@ -353,6 +353,13 @@ def run(root=ROOT, android=False, dry_run=False, keys_file=None, env=None, deep=
     root_n = os.path.normcase(os.path.abspath(root)) + os.sep
     kf = (recorded_keys_file(root) or default_keys_file(env)) if keys_file is None else keys_file
     other = runstate.lock_held_by_other(root)   # another run's downloads may be in progress: their .part stay
+    xwin_done = os.path.join(root, 'deps', 'xwin', '.ds_done')
+    if deep and not dry_run and os.path.isfile(xwin_done):   # a folder set up before build.py wrote the mark
+        try:
+            with open(os.path.join(root, *runstate.LICENCE_MARK), 'a', encoding='utf-8'):
+                pass
+        except OSError:
+            pass
     freed, done, failed, items = 0, [], [], []
     for path, reason in plan(root, android, kf, env, partial=not other, deep=deep):
         ap = os.path.abspath(path)
