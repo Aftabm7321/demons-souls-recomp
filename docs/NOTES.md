@@ -5857,6 +5857,28 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
        the mod menu's Items page reports a missing list there.
      Not built or run as a game.
 
+260. **Randomiser runs: a world and saves per playthrough (tools/make_random.py; 2026-12-16):**
+    - Before: one random/seed.txt and one random/gamedata, so every randomiser character shared one world.
+    - Now random/runs/<n>/ = seed.txt, gamedata/ (PS3_GAMEDATA_ROOT), settings.txt (`mode=items|enemies|both`,
+      `hp=match|own`, written after a good build); random/last.txt = the run built last. DES_RANDOM_RUN=<n> (digits,
+      1..9999, anything else stops) picks one, default the last played, else 1. DES_RANDOM_SEED applies to that run.
+    - PLAY.bat and the three play.sh read random/last.txt after make_random.py and set PS3_GAMEDATA_ROOT from it.
+    - The old seed.txt + gamedata are renamed into run 1 (or the first free number) through random/runs/moving:
+      nothing is copied or deleted, a move cut short is finished on the next run.
+    - Launchers (Windows, Linux, macOS): a Run box with the runs and "New run" (highest + 1). Picking a run restores
+      its mode and enemy HP, and so does starting the launcher (or --play) with the Randomiser chosen. Switching
+      Game to the Randomiser brings back the selected run's enemy HP (the Game choice stands). The box keeps its
+      choice after the game exits, so a new run that failed to build is not swapped for the last played one. The
+      Tauri launcher (mac/launcher) is not done yet.
+    - With no usable last.txt the script and the launchers both take run 1, else the lowest run there is.
+    - A random/gamedata that is a relative link is not moved as it is (it would break two folders deeper): the run
+      gets a new link to the same folder and the old one is renamed gamedata.link. Tested with pretend links only.
+    - game_random stays one built copy; its stamp (mode, seed, HP, tool, translation) rebuilds it on a change of run.
+    - Checked (Windows): run and move logic on fake folders, including a cut at each rename; game_random built from
+      the real game/ for two runs and back (rebuilt each change, "up to date" otherwise, game/ unchanged); the
+      classic launcher compiles. Not checked: any launcher window, a playthrough, Linux, macOS (launcher.m not
+      compiled).
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

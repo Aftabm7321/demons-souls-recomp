@@ -122,6 +122,61 @@ enum { GAME_BOSS_RUSH = 3, GAME_RANDOM_ITEMS = 4, GAME_RANDOM_ENEMIES = 5, GAME_
 static BOOL game_random(int g) { return g >= GAME_RANDOM_ITEMS && g <= GAME_RANDOM_BOTH; }
 static BOOL game_random_enemies(int g) { return g == GAME_RANDOM_ENEMIES || g == GAME_RANDOM_BOTH; }
 static NSString* const RANDOM_ENV[3] = {@"items", @"enemies", @"both"};
+
+// The Randomiser's runs, random/runs/<n>/ (tools/make_random.py): one world (seed) and its saves each.
+static int run_number(NSString* t) {   // 1..9999, else 0
+    t = [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (t.length < 1 || t.length > 4) return 0;
+    for (NSUInteger i = 0; i < t.length; i++)
+        if ([t characterAtIndex:i] < '0' || [t characterAtIndex:i] > '9') return 0;
+    return t.intValue;
+}
+static NSString* run_file(NSString* rel) {
+    return [NSString stringWithContentsOfFile:[at(@"random") stringByAppendingPathComponent:rel]
+                                     encoding:NSUTF8StringEncoding error:nil] ?: @"";
+}
+// The runs there are (into runs), and the one played when none is picked: the last played, else 1. The single seed
+// and saves of older versions are counted as the run make_random.py will move them to (the first free number).
+static int scan_runs(NSMutableIndexSet* runs) {
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSString* state = at(@"random");
+    NSString* dir = [state stringByAppendingPathComponent:@"runs"];
+    [runs removeAllIndexes];
+    for (NSString* name in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+        int n = run_number(name);
+        BOOL isDir = NO;
+        if (n && [name isEqualToString:[NSString stringWithFormat:@"%d", n]] &&
+            [fm fileExistsAtPath:[dir stringByAppendingPathComponent:name] isDirectory:&isDir] && isDir)
+            [runs addIndex:n];
+    }
+    if ([fm fileExistsAtPath:[state stringByAppendingPathComponent:@"seed.txt"]] ||
+        [fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"moving"]] ||
+        [fm contentsOfDirectoryAtPath:[state stringByAppendingPathComponent:@"gamedata"] error:nil].count) {
+        int n = 1;
+        while ([runs containsIndex:n]) n++;
+        [runs addIndex:n];
+        return n;
+    }
+    int last = run_number(run_file(@"last.txt"));
+    if (last && [runs containsIndex:last]) return last;
+    return !runs.count || [runs containsIndex:1] ? 1 : (int)runs.firstIndex;
+}
+static NSString* run_setting(int n, NSString* key) {   // from the run's settings.txt (nil = not there)
+    NSString* prefix = [key stringByAppendingString:@"="];
+    for (NSString* line in [run_file([NSString stringWithFormat:@"runs/%d/settings.txt", n])
+                               componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+        if ([line hasPrefix:prefix]) return [line substringFromIndex:prefix.length];
+    return nil;
+}
+// Picking a run there is brings back the mode and enemy HP it was last played with.
+static void restore_run(int n, int* game, int* random_hp) {
+    NSString* mode = run_setting(n, @"mode");
+    for (int i = 0; i < 3; i++)
+        if ([mode isEqualToString:RANDOM_ENV[i]]) {
+            *game = GAME_RANDOM_ITEMS + i;
+            if (game_random_enemies(*game)) *random_hp = [run_setting(n, @"hp") isEqualToString:@"own"];
+        }
+}
 static const int BR_SOULS[] = {1, 2, 3, 5, 10};   // DES_BR_SOULS: the boss rush souls multiplier
 enum { BR_SOULS_N = 5 };
 static NSString* const SIZES[] = {@"1280x720", @"1600x900", @"1920x1080", @"2560x1440", @"fit"};
@@ -137,6 +192,7 @@ enum { COOP_OFF = 0, COOP_HOST = 1, COOP_JOIN = 2 };
 
 typedef struct {
     int fps, fps_custom, size, res, game, input, br_souls, coop, random_hp;
+    int random_run;   // DES_RANDOM_RUN: the Run box's choice; 0 = the last played (not kept in launcher.ini)
     BOOL movies, god, easy, skip_intro, omniroll, mana, log;
 } Settings;
 static Settings g_set;
@@ -253,6 +309,9 @@ static void load_settings(void) {
     s->game = MAX(0, MIN(GAME_COUNT - 1, ini_int(@"game", 0)));
     s->br_souls = MAX(1, MIN(100, ini_int(@"boss_rush_souls", 2)));   // 2x unless chosen, as the Windows launcher
     s->random_hp = ini_int(@"random_hp", 0) != 0;   // 0 Matched (the replaced enemy's HP), 1 Their own
+    s->random_run = 0;
+    if (game_random(s->game))   // the run that would be played says how it was last played (--play too)
+        restore_run(scan_runs([NSMutableIndexSet indexSet]), &s->game, &s->random_hp);
     s->movies = ini_int(@"movies", 1) != 0;
     s->god = ini_int(@"god_mode", 0) != 0;
     s->easy = ini_int(@"easy_mode", 0) != 0;
@@ -433,6 +492,8 @@ static NSDictionary<NSString*, NSString*>* game_env(const Settings* s) {
     }
     if (game_random(s->game)) e[@"DES_RANDOM"] = RANDOM_ENV[s->game - GAME_RANDOM_ITEMS]; else [e removeObjectForKey:@"DES_RANDOM"];
     if (game_random_enemies(s->game) && s->random_hp) e[@"DES_RANDOM_HP"] = @"own"; else [e removeObjectForKey:@"DES_RANDOM_HP"];
+    if (game_random(s->game) && s->random_run > 0) e[@"DES_RANDOM_RUN"] = [NSString stringWithFormat:@"%d", s->random_run];
+    else [e removeObjectForKey:@"DES_RANDOM_RUN"];
     if (s->movies) [e removeObjectForKey:@"DES_MOVIES"]; else e[@"DES_MOVIES"] = @"0";   // on = when FFmpeg is found
     if (s->god) e[@"DES_GOD"] = @"1"; else [e removeObjectForKey:@"DES_GOD"];
     if (s->easy) e[@"DES_EASY"] = @"1"; else [e removeObjectForKey:@"DES_EASY"];
@@ -603,8 +664,8 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
 
 @interface App : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate>
 @property NSWindow* window;
-@property NSPopUpButton* fps, *size, *res, *input, *brSouls, *coop, *randHp;
-@property NSTextField* randHpLabel;
+@property NSPopUpButton* fps, *size, *res, *input, *brSouls, *coop, *randHp, *runPop;
+@property NSTextField* randHpLabel, *runLabel, *brSoulsLabel;
 @property NSButton* coopCopy;  // Host: copies the join code
 @property NSString* coopCode;  // the join code shown, nil = none
 @property NSTextField* fpsHint, *status, *name, *extra, *keysStatus, *coopJoin, *coopInfo, *coopWan, *coopHint;
@@ -720,9 +781,17 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
         [_games addObject:b];
     }
     y += 56;
-    [self label:@"Boss rush souls" x:L y:y + 4 w:96 h:20 in:v].font = [NSFont systemFontOfSize:12];
+    _brSoulsLabel = [self label:@"Boss rush souls" x:L y:y + 4 w:96 h:20 in:v];
+    _brSoulsLabel.font = [NSFont systemFontOfSize:12];
     _brSouls = [self popup:@[@"1x (the game's own)", @"2x", @"3x", @"5x", @"10x"] x:X y:y w:160
                        tip:@"Boss rush only: every enemy and boss gives this many times its souls. The timer shows it when it is not 1x, for videos and runs." in:v];
+    // the Randomiser's Run, in Boss rush souls' place
+    _runLabel = [self label:@"Run" x:L y:y + 4 w:96 h:20 in:v];
+    _runLabel.font = [NSFont systemFontOfSize:12];
+    _runPop = [self popup:@[] x:X y:y w:160
+                   tip:@"Randomiser: each run is its own world (seed) with its own saves. Pick one to go on with it: its mode and "
+                       @"enemy HP come back with it. New run: a fresh world, made when you press PLAY (start a new character)." in:v];
+    _runPop.action = @selector(runChosen:);
     // Enemy HP, on the same row: only with the Randomiser's two choices that have random enemies
     _randHpLabel = [self label:@"Enemy HP" x:X + 168 y:y + 4 w:72 h:20 in:v];
     _randHpLabel.font = [NSFont systemFontOfSize:12];
@@ -867,7 +936,8 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
     [_brSouls selectItemAtIndex:sel];
     _brSouls.enabled = game == GAME_BOSS_RUSH;
     [_randHp selectItemAtIndex:s->random_hp ? 1 : 0];
-    _randHp.hidden = _randHpLabel.hidden = !game_random_enemies(game);
+    [self fillRuns];
+    [self showRandomRow:game];
     [_coop selectItemAtIndex:s->coop];
     _coopJoin.stringValue = g_coop_join;
     [self updateCoop];
@@ -893,6 +963,7 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
         if (_games[g].state == NSControlStateValueOn) s->game = g;
     s->br_souls = BR_SOULS[MAX(0, MIN(BR_SOULS_N - 1, (int)_brSouls.indexOfSelectedItem))];
     s->random_hp = _randHp.indexOfSelectedItem == 1;
+    s->random_run = (int)_runPop.selectedItem.tag;
     s->movies = _movies.state == NSControlStateValueOn;
     s->god = _god.state == NSControlStateValueOn;
     s->easy = _easy.state == NSControlStateValueOn;
@@ -908,9 +979,51 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
 }
 - (void)changed:(id)sender { [self updateHint]; [self updateCoop]; [self readControls]; save_settings(); }
 - (void)gameChosen:(NSButton*)sender {
+    // switched to the Randomiser (g_set.game: the choice before): Game stands, the selected run's enemy HP comes back
+    if (game_random((int)sender.tag) && !game_random(g_set.game)) {
+        int game = (int)sender.tag, hp = _randHp.indexOfSelectedItem == 1;
+        restore_run((int)_runPop.selectedItem.tag, &game, &hp);
+        [_randHp selectItemAtIndex:hp];
+    }
     for (NSButton* b in _games) b.state = b == sender ? NSControlStateValueOn : NSControlStateValueOff;
     _brSouls.enabled = sender.tag == GAME_BOSS_RUSH;
-    _randHp.hidden = _randHpLabel.hidden = !game_random_enemies((int)sender.tag);
+    [self showRandomRow:(int)sender.tag];
+    [self changed:sender];
+}
+// Under Game: Boss rush souls, or with the Randomiser its Run (and Enemy HP with random enemies).
+- (void)showRandomRow:(int)game {
+    _runPop.hidden = _runLabel.hidden = !game_random(game);
+    _brSouls.hidden = _brSoulsLabel.hidden = game_random(game);
+    _randHp.hidden = _randHpLabel.hidden = !game_random_enemies(game);
+}
+- (void)fillRuns {   // keeps the run chosen in the box; the first time, the last played one
+    NSMutableIndexSet* runs = [NSMutableIndexSet indexSet];
+    int last = scan_runs(runs);
+    int chosen = (int)_runPop.selectedItem.tag;   // 0 = nothing yet
+    [_runPop removeAllItems];
+    [runs enumerateIndexesUsingBlock:^(NSUInteger n, BOOL* stop) {
+        NSString* mode = run_setting((int)n, @"mode");
+        if ([mode isEqualToString:@"both"]) mode = @"items + enemies";
+        [self->_runPop addItemWithTitle:mode.length ? [NSString stringWithFormat:@"Run %lu (%@)", (unsigned long)n, mode]
+                                                 : [NSString stringWithFormat:@"Run %lu", (unsigned long)n]];
+        self->_runPop.lastItem.tag = n;
+    }];
+    int next = runs.count ? (int)runs.lastIndex + 1 : 1;
+    if (next <= 9999) {
+        [_runPop addItemWithTitle:[NSString stringWithFormat:@"New run (%d)", next]];
+        _runPop.lastItem.tag = next;
+    }
+    // a run that failed to build is not last.txt's: going back to that one would give it the new run's choices
+    if (![_runPop selectItemWithTag:chosen] || !chosen) [_runPop selectItemWithTag:last];
+}
+- (void)runChosen:(id)sender {
+    int game = 0, hp = _randHp.indexOfSelectedItem == 1;
+    for (int g = 0; g < GAME_COUNT; g++)
+        if (_games[g].state == NSControlStateValueOn) game = g;
+    restore_run((int)_runPop.selectedItem.tag, &game, &hp);   // a new run has no settings: the choices stay
+    for (NSButton* b in _games) b.state = b.tag == game ? NSControlStateValueOn : NSControlStateValueOff;
+    [_randHp selectItemAtIndex:hp];
+    [self showRandomRow:game];
     [self changed:sender];
 }
 - (void)controlTextDidEndEditing:(NSNotification*)n { [self readControls]; save_settings(); }
@@ -1106,6 +1219,7 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
 }
 - (void)gameDone:(int)code {
     _game = nil;
+    [self fillRuns];   // a new run is one of them now
     _play.enabled = YES;
     _update.enabled = YES;
     _play.title = @"PLAY";

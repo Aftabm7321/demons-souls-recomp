@@ -72,17 +72,19 @@ if [ "${DES_BOSS_RUSH:-}" = 1 ]; then
     die "Boss rush: game_bossrush could not be made from your game files (the messages above say why)."
 fi
 # DES_RANDOM=items|enemies|both: the Randomiser, as in PLAY.bat (NOTES fix 167, 168; DES_RANDOM_HP=own: enemies keep their own HP) -- game_random, made from game/ by
-# tools/make_random.py (hard links) with the items in the world shuffled; the seed kept in random/seed.txt
-# (DES_RANDOM_SEED=<text> or new for another), its own saves in random/gamedata. Not with boss rush.
+# tools/make_random.py (hard links) with the items in the world shuffled. Each playthrough is a run,
+# random/runs/<n>/: its own seed (DES_RANDOM_SEED=<text> or new for another) and saves. DES_RANDOM_RUN=<n> picks it
+# (default: the last played, else 1); make_random.py leaves the number it built in random/last.txt. Not with boss rush.
 case "${DES_RANDOM:-}" in items|enemies|both) ;; *) unset DES_RANDOM ;; esac
 if [ -n "${DES_RANDOM:-}" ] && [ "${DES_BOSS_RUSH:-}" != 1 ]; then
   DES_GAME=game_random
-  mkdir -p "$D/random/gamedata"
-  export PS3_GAMEDATA_ROOT="$D/random/gamedata"
   RD_PY="$D/.venv/bin/python"
   [ -x "$RD_PY" ] || RD_PY=python3
   "$RD_PY" "$D/tools/make_random.py" --mode "$DES_RANDOM" ||
     die "Randomiser: game_random could not be made from your game files (the messages above say why)."
+  RD_RUN=$(tr -cd '0-9' < "$D/random/last.txt")
+  [ -n "$RD_RUN" ] || die "Randomiser: random/last.txt has no run number."
+  export PS3_GAMEDATA_ROOT="$D/random/runs/$RD_RUN/gamedata"
 fi
 # DES_COOP=host|join: seamless co-op, as in PLAY.bat / linux/play.sh (docs/COOP.md) -- game_coop, made from
 # game/ by tools/make_coop.py (hard links), and saves of its own in coop/gamedata, a copy of your normal saves the

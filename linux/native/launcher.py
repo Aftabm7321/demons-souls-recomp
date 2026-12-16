@@ -128,6 +128,54 @@ for _p in VIDEO:
 STEPS = ['deps', 'venv', 'game', 'decrypt', 'toolkit', 'lift', 'build']
 
 
+# The Randomiser's runs, random/runs/<n>/ (tools/make_random.py): one world (seed) and its saves each.
+RANDOM_GAMES = {'random': 'items', 'random_enemies': 'enemies', 'random_both': 'both'}   # game -> DES_RANDOM
+
+
+def scan_runs(root=ROOT):
+    """(the runs there are, the one played when none is picked: the last played, else 1). The single seed and saves
+    of older versions are counted as the run make_random.py will move them to (the first free number)."""
+    state = os.path.join(root, 'random')
+    try:
+        names = os.listdir(os.path.join(state, 'runs'))
+    except OSError:
+        names = []
+    runs = {int(x) for x in names if x.isascii() and x.isdigit() and str(int(x)) == x and 0 < int(x) <= 9999
+            and os.path.isdir(os.path.join(state, 'runs', x))}
+    saves = os.path.join(state, 'gamedata')
+    if (os.path.exists(os.path.join(state, 'seed.txt')) or os.path.isdir(os.path.join(state, 'runs', 'moving'))
+            or (os.path.isdir(saves) and os.listdir(saves))):
+        n = 1
+        while n in runs:
+            n += 1
+        return sorted(runs | {n}), n
+    try:
+        with open(os.path.join(state, 'last.txt')) as f:
+            last = int(f.read(16).strip())
+    except (OSError, ValueError):
+        last = 0
+    return sorted(runs), last if last in runs else 1 if 1 in runs or not runs else min(runs)
+
+
+def run_settings(n, root=ROOT):
+    """The run's settings.txt: {'mode': ..., 'hp': ...}, empty when it has none."""
+    try:
+        with open(os.path.join(root, 'random', 'runs', str(n), 'settings.txt')) as f:
+            return dict(line.strip().split('=', 1) for line in f if '=' in line)
+    except (OSError, ValueError):
+        return {}
+
+
+def restore_run(c, n, root=ROOT):
+    """Picking a run there is brings back the mode and enemy HP it was last played with."""
+    s = run_settings(n, root)
+    game = next((g for g, mode in RANDOM_GAMES.items() if mode == s.get('mode')), None)
+    if game:
+        c['game'] = game
+        if game != 'random' and s.get('hp') in ('match', 'own'):
+            c['random_hp'] = s['hp']
+
+
 def load_conf():
     c = dict(DEFAULTS)
     try:
@@ -135,6 +183,8 @@ def load_conf():
             c.update({k: v for k, v in json.load(f).items() if k in DEFAULTS})
     except (OSError, ValueError):
         pass
+    if c['game'] in RANDOM_GAMES:   # the run that would be played says how it was last played (--play too)
+        restore_run(c, scan_runs()[1])
     return c
 
 
@@ -482,15 +532,18 @@ def play_env(c, lang_env=None):
     e['DES_FULLSCREEN'] = '1' if c['fullscreen'] else '0'
     e['DES_MOVIES'] = '1' if c['movies'] else '0'
     e['DES_ASYNC_SHADERS'] = '1' if c['async_shaders'] else '0'
-    for k in ('DES_GAME', 'DES_BOSS_RUSH', 'DES_BR_SOULS', 'DES_RANDOM', 'DES_RANDOM_HP', 'DES_SKIP_INTRO', 'DES_GOD', 'DES_EASY', 'DES_OMNIROLL', 'DES_MANA_REGEN',
+    for k in ('DES_GAME', 'DES_BOSS_RUSH', 'DES_BR_SOULS', 'DES_RANDOM', 'DES_RANDOM_HP', 'DES_RANDOM_RUN',
+              'DES_SKIP_INTRO', 'DES_GOD', 'DES_EASY', 'DES_OMNIROLL', 'DES_MANA_REGEN',
               'DES_COOP', 'DES_COOP_JOIN'):
         e.pop(k, None)
     if c['game'] == 'bossrush':
         e['DES_BOSS_RUSH'] = '1'
         if c['br_souls'] != '1':
             e['DES_BR_SOULS'] = c['br_souls']
-    elif c['game'] in ('random', 'random_enemies', 'random_both'):   # tools/make_random.py, NOTES fix 167 / 168
-        e['DES_RANDOM'] = {'random': 'items', 'random_enemies': 'enemies', 'random_both': 'both'}[c['game']]
+    elif c['game'] in RANDOM_GAMES:   # tools/make_random.py, NOTES fix 167 / 168 / 260
+        e['DES_RANDOM'] = RANDOM_GAMES[c['game']]
+        if c.get('random_run'):   # not a saved setting: unset = the last played
+            e['DES_RANDOM_RUN'] = str(c['random_run'])
         if c['game'] != 'random' and c.get('random_hp') == 'own':
             e['DES_RANDOM_HP'] = 'own'
     elif c['game'] != 'game':
@@ -1008,6 +1061,55 @@ def main_window(steam=False):
         threading.Thread(target=work, daemon=True).start()
     v['game'].trace_add('write', lang_load)
     row += 1
+    # Randomiser: its run (world + saves), shown with the Randomiser only. Not a saved setting: the box starts on the
+    # last played one.
+    run_label = tk.StringVar()
+    run_name = ttk.Label(opts, text='Randomiser run')
+    run_name.grid(row=row, column=0, sticky='w', pady=2)
+    run_box = ttk.Combobox(opts, textvariable=run_label, width=28, state='readonly')
+    run_box.grid(row=row, column=1, sticky='w')
+    run_numbers = {}   # shown text -> number
+
+    def runs_fill():   # keeps the run chosen in the box; the first time, the last played one
+        runs, last = scan_runs()
+        chosen = run_numbers.get(run_label.get())
+        run_numbers.clear()
+        for n in runs:
+            mode = {'items': 'items', 'enemies': 'enemies', 'both': 'items + enemies'}.get(run_settings(n).get('mode'))
+            run_numbers['Run %d%s' % (n, '  (%s)' % mode if mode else '')] = n
+        new = max(runs, default=0) + 1
+        if new <= 9999:
+            run_numbers['New run (%d)' % new] = new
+        run_box.configure(values=list(run_numbers))
+        # a run that failed to build is not last.txt's: going back to that one would give it the new run's choices
+        sel = chosen if chosen in run_numbers.values() else last
+        run_label.set(next((t for t, n in run_numbers.items() if n == sel), list(run_numbers)[-1]))
+
+    def run_picked(_e=None):
+        c = {'game': v['game'].get(), 'random_hp': v['random_hp'].get()}
+        restore_run(c, run_numbers[run_label.get()])   # a new run has no settings: the choices stay
+        v['random_hp'].set(c['random_hp'])
+        v['game'].set(c['game'])
+    run_box.bind('<<ComboboxSelected>>', run_picked)
+
+    game_before = [v['game'].get()]
+
+    def run_show(*_):
+        game = v['game'].get()
+        if game in RANDOM_GAMES and game_before[0] not in RANDOM_GAMES:   # Game stands, the run's enemy HP comes back
+            c = {'game': game, 'random_hp': v['random_hp'].get()}
+            restore_run(c, run_numbers[run_label.get()])
+            v['random_hp'].set(c['random_hp'])
+        game_before[0] = game
+        for w in (run_name, run_box):
+            if v['game'].get() in RANDOM_GAMES:
+                w.grid()
+            else:
+                w.grid_remove()
+    runs_fill()
+    run_show()
+    v['game'].trace_add('write', run_show)
+    row += 1
     ttk.Label(opts, text='Boss rush souls').grid(row=row, column=0, sticky='w', pady=2)
     ttk.Combobox(opts, textvariable=v['br_souls'], values=('1', '2', '3', '5', '10'), width=5,
                  state='readonly').grid(row=row, column=1, sticky='w')
@@ -1146,10 +1248,12 @@ def main_window(steam=False):
         c = dict(conf)
         for k, var in v.items():
             c[k] = var.get()
+        c['random_run'] = run_numbers.get(run_label.get(), 0)
         return c
 
     def remember(*_):
         conf.update(current())
+        conf.pop('random_run')
         save_conf(conf)
     for var in v.values():
         var.trace_add('write', remember)
@@ -1299,6 +1403,7 @@ def main_window(steam=False):
 
         def done(code):
             pads.reset()
+            runs_fill()             # a new run is one of them now
             if code not in (0, -signal.SIGTERM, 130, 143):
                 if messagebox.askyesno('Demon\'s Souls',
                                        'Demon\'s Souls stopped with an error (exit code %d).\n\n'

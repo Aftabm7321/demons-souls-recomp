@@ -1,8 +1,9 @@
 """Randomiser: build game_random/ from your own game/ with the items in the world shuffled.
 
-  python tools/make_random.py                 builds or refreshes game_random/ (the seed in random/seed.txt, made the
-                                              first time and kept, so a playthrough's world stays the same)
-  python tools/make_random.py --seed <text>   another seed (written to random/seed.txt); --seed new = a fresh one
+  python tools/make_random.py                 builds or refreshes game_random/ for the chosen run (the run's seed is
+                                              made the first time and kept, so a playthrough's world stays the same)
+  python tools/make_random.py --run <n>       the run (default: DES_RANDOM_RUN, else the last played, else 1)
+  python tools/make_random.py --seed <text>   another seed for that run; --seed new = a fresh one
   python tools/make_random.py --check         builds nothing: prints what would be shuffled and checks the rules
 
 What is shuffled (mode "items"): what lies in the world -- every treasure the maps place (MSB treasure events: on
@@ -14,8 +15,14 @@ landed in its lot, and its demon's soul lies somewhere in the world. Stays where
 the unused test map (m99). Enemy drops, shops, other NPC gifts and the starting classes are not changed.
 
 game_random/ = hard links to game/ (no extra space) + the shuffled gameparam bundle (loose and .dcx); game/ is never
-written. game_random/RANDOM_SPOILER.txt lists every place and what it now holds. Saves: random/gamedata (PLAY.bat),
-never your normal ones -- start a new character.
+written. game_random/RANDOM_SPOILER.txt lists every place and what it now holds.
+
+Runs (one world per playthrough), never your normal saves -- start a new character in each:
+  random/runs/<n>/seed.txt       the run's seed
+  random/runs/<n>/gamedata/      its saves (PS3_GAMEDATA_ROOT)
+  random/runs/<n>/settings.txt   "mode=items|enemies|both" and "hp=match|own", as last built
+  random/last.txt                the number of the run built last: the play scripts read it after this tool
+The one random/seed.txt and random/gamedata of older versions are moved (never copied or deleted) into a run.
 """
 import argparse
 import hashlib
@@ -540,6 +547,89 @@ def build(game_dir, out, mode, seed, hp_match=True, check=False):
     return out
 
 
+# ------------------------------------------------------------------------------------------------------- runs
+
+RUN_RE = re.compile(r'[0-9]{1,4}')   # a run is a number, 1..9999: nothing else ever becomes part of a path
+
+
+def run_number(text):
+    """'7' -> 7; None for anything that is not a run number."""
+    text = (text or '').strip()
+    return int(text) if RUN_RE.fullmatch(text) and int(text) > 0 else None
+
+
+def write_text(path, text):
+    """Whole or not at all: an interrupted write leaves the old file."""
+    with open(path + '.tmp', 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+    os.replace(path + '.tmp', path)
+
+
+def free_run(runs):
+    n = 1
+    while os.path.lexists(os.path.join(runs, str(n))):
+        n += 1
+    return n
+
+
+def move_save(src, dst):
+    """src -> dst by renaming. A relative link (saves kept elsewhere) would point somewhere else from the run's folder:
+    dst gets a link of its own to the same place, and the old one is renamed to <name>.link."""
+    if os.path.islink(src) and not os.path.isabs(os.readlink(src)):
+        real = os.path.realpath(src)
+        if not os.path.lexists(dst):
+            try:
+                target = os.path.relpath(real, os.path.realpath(os.path.dirname(dst)))
+            except ValueError:               # another drive
+                target = real
+            os.symlink(target, dst, target_is_directory=not os.path.isfile(real))
+        if os.path.realpath(dst) == real:
+            os.rename(src, src + '.link')
+    elif not os.path.lexists(dst):
+        os.rename(src, dst)
+
+
+def migrate(state):
+    """random/seed.txt and random/gamedata (one world for every character) become a run: run 1, or the first free
+    number. Renames only, through random/runs/moving, so nothing is ever copied, overwritten or deleted, and a move
+    cut short is finished the next time."""
+    runs = os.path.join(state, 'runs')
+    stage = os.path.join(runs, 'moving')
+    old_seed, old_save = os.path.join(state, 'seed.txt'), os.path.join(state, 'gamedata')
+    while True:
+        if not os.path.isdir(stage):
+            # an empty gamedata with no seed is no playthrough (a build that failed): left where it is
+            if not (os.path.isfile(old_seed) or (os.path.isdir(old_save) and os.listdir(old_save))):
+                return
+            os.makedirs(stage)
+        for src, name in ((old_save, 'gamedata'), (old_seed, 'seed.txt')):
+            if os.path.lexists(src):
+                move_save(src, os.path.join(stage, name))
+        n = free_run(runs)
+        os.rename(stage, os.path.join(runs, str(n)))
+        write_text(os.path.join(state, 'last.txt'), '%d\n' % n)
+        log('the saves and seed in random/ are now run %d (random/runs/%d)' % (n, n))
+
+
+def pick_run(state, want):
+    """The run to play: the one asked for, else the last played, else 1 (or, run 1 being gone, the lowest there is).
+    The launchers' scan_runs picks the same."""
+    if (want or '').strip():
+        n = run_number(want)
+        if n is None:
+            sys.exit('DES_RANDOM_RUN / --run must be a run number (1 to 9999)')
+        return n
+    p = os.path.join(state, 'last.txt')
+    last = run_number(rd(p).decode('utf-8', 'replace')) if os.path.isfile(p) else None
+    try:
+        names = os.listdir(os.path.join(state, 'runs'))
+    except OSError:
+        names = []
+    runs = {int(x) for x in names if run_number(x) and str(int(x)) == x
+            and os.path.isdir(os.path.join(state, 'runs', x))}
+    return last if last in runs else 1 if 1 in runs or not runs else min(runs)
+
+
 def read_seed(state, want):
     p = os.path.join(state, 'seed.txt')
     if want and want != 'new':
@@ -552,8 +642,7 @@ def read_seed(state, want):
         seed = '%08d' % random.SystemRandom().randrange(10 ** 8)
     seed = ''.join(ch for ch in seed if ch.isalnum() or ch in '-_')[:40] or '0'
     os.makedirs(state, exist_ok=True)
-    with open(p, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(seed + '\n')
+    write_text(p, seed + '\n')
     return seed
 
 
@@ -561,20 +650,39 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--mode', default=os.environ.get('DES_RANDOM') or 'items', choices=MODES)
     ap.add_argument('--seed', default=os.environ.get('DES_RANDOM_SEED') or None,
-                    help='any text; "new" for a fresh one; default: the last one (random/seed.txt)')
+                    help='any text; "new" for a fresh one; default: the run\'s own (random/runs/<n>/seed.txt)')
+    ap.add_argument('--run', default=os.environ.get('DES_RANDOM_RUN') or None,
+                    help='which run (world + saves), a number; default: the last played, else 1')
     ap.add_argument('--hp', default=os.environ.get('DES_RANDOM_HP') or 'match', choices=('match', 'own'),
                     help='enemies: match = a new enemy has the HP of the one it replaced (default); own = its own')
     ap.add_argument('--check', action='store_true', help='print the plan, build nothing')
     ap.add_argument('--game', default=os.path.join(ROOT, 'game'))
     ap.add_argument('--out', default=os.path.join(ROOT, 'game_random'))
-    ap.add_argument('--state', default=os.path.join(ROOT, 'random'), help='where seed.txt and the saves live')
+    ap.add_argument('--state', default=os.path.join(ROOT, 'random'), help='where the runs live')
     a = ap.parse_args()
     if not os.path.isdir(os.path.join(a.game, USR)):
         sys.exit('no game/ yet -- run the setup first')
     if os.path.realpath(a.out) == os.path.realpath(a.game):
         sys.exit('--out must not be the game folder')
-    seed = read_seed(a.state, a.seed) if not a.check else (a.seed or 'check')
-    build(a.game, a.out, a.mode, seed, hp_match=a.hp == 'match', check=a.check)
+    if a.check:
+        build(a.game, a.out, a.mode, a.seed or 'check', hp_match=a.hp == 'match', check=True)
+        return
+    try:
+        migrate(a.state)
+    except OSError as e:
+        sys.exit('could not move the old randomiser saves into a run (%s). Close the game and anything using '
+                 'the random folder, then try again. Nothing was deleted.' % e)
+    n = pick_run(a.state, a.run)
+    run = os.path.join(a.state, 'runs', str(n))
+    try:
+        os.makedirs(os.path.join(run, 'gamedata'), exist_ok=True)
+    except OSError as e:
+        sys.exit('no save folder for run %d (%s). If it is a link, make sure the folder it points to is there.' % (n, e))
+    seed = read_seed(run, a.seed)
+    log('randomiser run %d' % n)
+    build(a.game, a.out, a.mode, seed, hp_match=a.hp == 'match')
+    write_text(os.path.join(run, 'settings.txt'), 'mode=%s\nhp=%s\n' % (a.mode, a.hp))
+    write_text(os.path.join(a.state, 'last.txt'), '%d\n' % n)
 
 
 if __name__ == '__main__':
