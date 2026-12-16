@@ -177,6 +177,9 @@ pub struct Settings {
     /// address for Join (DES_COOP_JOIN).
     pub coop: String,
     pub coop_join: String,
+    /// The launcher's own state: the Play page's folded sections that are open (their element ids).
+    /// Not a game setting: nothing reads it but the window.
+    pub ui_open: Vec<String>,
 }
 
 impl Default for Settings {
@@ -242,6 +245,7 @@ impl Default for Settings {
             mana_regen: false,
             coop: "off".into(),
             coop_join: String::new(),
+            ui_open: Vec::new(),
         }
     }
 }
@@ -3041,6 +3045,28 @@ pub fn webview2_ready() -> bool {
     false
 }
 
+/// GUI smoke tests only (a debug build with DS_LAUNCHER_OFFSCREEN set): the window is shown far
+/// off-screen and not activated, so a test run never comes up in front of whoever uses the computer;
+/// the test drives and photographs it through WebView2's remote debugging. The smoke build's config
+/// creates the window hidden (`"visible": false`): tao does not create a window off every screen (it
+/// falls back to the default position), so it is moved here and only then shown.
+#[cfg(debug_assertions)]
+fn offscreen_for_tests(app: &AppHandle) {
+    if std::env::var_os("DS_LAUNCHER_OFFSCREEN").is_none() {
+        return;
+    }
+    let Some(w) = app.get_webview_window("main") else { return };
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW};
+        // one call: moved and shown together, never activated
+        unsafe { SetWindowPos(h.0 as _, std::ptr::null_mut(), -32000, -32000, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW) };
+        return;
+    }
+    let _ = w.set_position(tauri::PhysicalPosition::new(-32000, -32000));
+    let _ = w.show();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // a launcher renamed aside by an update (update.py put()) is not needed any more
@@ -3071,6 +3097,8 @@ pub fn run() {
             *st.play_request.lock().unwrap() = play_shortcut::requested(args.iter().cloned());
             *st.exit_with_game.lock().unwrap() = play_shortcut::exit_requested(&args);
             *st.start_view.lock().unwrap() = play_shortcut::start_view(&args);
+            #[cfg(debug_assertions)]
+            offscreen_for_tests(app.handle());
             Ok(())
         })
         // closing the window while a setup, build or update works asks first (setup-close-requested;

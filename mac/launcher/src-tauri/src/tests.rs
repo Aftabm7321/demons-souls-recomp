@@ -240,6 +240,20 @@ fn old_settings_files_still_load() {
 }
 
 #[test]
+fn the_play_pages_open_sections_are_kept_and_change_no_game_setting() {
+    // an older launcher.json has no uiOpen: every folded section starts closed
+    let st: Settings = serde_json::from_str(r#"{"uiLang":"en"}"#).unwrap();
+    assert!(st.ui_open.is_empty());
+    let st: Settings = serde_json::from_str(r#"{"uiOpen":["more-trouble","more-mods"]}"#).unwrap();
+    assert_eq!(st.ui_open, ["more-trouble", "more-mods"]);
+    let back = serde_json::to_value(&st).unwrap();
+    assert_eq!(back["uiOpen"], serde_json::json!(["more-trouble", "more-mods"]));
+    // the game's environment is the same open or closed
+    let none = Features::new();
+    assert_eq!(env_of(&st, &InputEnv::default(), &none), env_of(&Settings::default(), &InputEnv::default(), &none));
+}
+
+#[test]
 fn input_map_starts_from_the_ports_layout() {
     let d = tmp("input");
     let base = d.join("mac/input.toml");
