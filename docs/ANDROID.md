@@ -129,29 +129,34 @@ A `libc++_shared.so` beside it is loaded first (a Termux-built library needs Ter
 Both are copied into the app's private storage and made read-only; a source with another size or time is copied
 again. The game files go where they always do. `DES_APP_SUFFIX=.name` installs beside the usual app.
 
-### Building the library on the device (experimental)
+### Build on the handheld, no PC (experimental)
 
-In [Termux](https://termux.dev), in a copy of this repository, with your own disc image on the device:
+You need a 64-bit ARM device with Android 10 or newer and Vulkan, about 14 GB of free storage, and your own disc
+image (`.iso` or Redump `.zip`, with its `.dkey` beside it if it is encrypted) on the device.
 
-```
-bash android/termux_build.sh /sdcard/Download/yourdisc.iso
-```
+1. Install [Termux](https://termux.dev) (from F-Droid or its GitHub releases; the Play Store copy is not tested).
+2. In Termux:
 
-It installs the Termux packages, runs the setup's own extract, decrypt, lift and patch steps
-(`setup/setup.py --lift-only`), builds SDL2 and glslang (`android/build_deps.sh`) and the library, and copies it
-to place 2. Finished steps are skipped when it is run again. `termux-setup-storage` first, so Termux can read
-the disc and write there. The app gets the game files separately, as before: it cannot import a disc yet.
+   ```
+   curl -fLO https://github.com/timboat/demons-souls-recomp/releases/latest/download/termux_build.sh
+   bash termux_build.sh /sdcard/Download/yourdisc.iso
+   ```
 
-Run on the Thor (Snapdragon 8 Gen 2, 16 GB; 2026-12-16), from a decrypted `EBOOT.elf` already on the device,
-with the Termux packages already installed: one run of the script from a clean tree took 949 s (lifting about
-2 minutes, SDL2 and glslang 90 s, the library 12 minutes at 4 jobs), with at least 9.5 GB of memory available
-throughout and the battery at 28 C at most. The lifted tree matched a Windows PC's, line endings and comment
-dashes aside. A library built this way booted, loaded a save and ran at 30 fps in Boletaria, loaded through
-place 1.
+   Allow Termux access to storage when it asks. Keep it on the charger. It asks once before it downloads the key
+   file that decrypts the game. If it stops, run the same command again: it goes on where it was.
+3. Install `DemonsSouls-android-shell.apk` from the same release, open it, press **Allow access** and switch on
+   "All files access", go back, and press PLAY.
 
-**Not tested on a device:** extracting a disc image, decrypting `EBOOT.BIN` with downloaded keys (the decrypt
-code's self-test passes), cloning ps3recomp and downloading the SDL2 and glslang sources (copied from a
-computer: the test device had no network), installing all the packages into a new Termux, and place 2.
+The game files and `libmain.so` are in `/sdcard/DemonsSoulsRecomp`; saves stay in the app's own folder. Any other
+app that may write shared storage could change that library and so run code inside this app: give that right only
+to apps you trust. Both are made from your disc: never share them.
+
+Measured on an AYN Thor (Snapdragon 8 Gen 2, 16 GB); RESULTS. Devices with less memory have not been tried.
+
+**For the maintainer:** `release.yml` attaches the script to each release, and the shell APK once the repository
+has a signing key (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD`). Keep that key: an update signed with another one cannot be installed over the app
+without removing it, saves included.
 
 ## The first screen
 

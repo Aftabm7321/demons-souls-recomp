@@ -50,11 +50,14 @@ else
   echo "warning: no game icon (needs Python with Pillow and $GAME_DIR/PS3_GAME/PIC1.PNG + ICON0.PNG): SDL's icon" >&2
 fi
 cd "$here"
-APK=$here/app/build/outputs/apk/debug/app-debug.apk
+# The shell APK with the project's signing key (DES_KEYSTORE, app/build.gradle) is a release build.
+type=debug; task=assembleDebug
+[ -z "$shell" ] || [ -z "${DES_KEYSTORE:-}" ] || { type=release; task=assembleRelease; }
+APK=$here/app/build/outputs/apk/$type/app-$type.apk
 # Gradle updates an APK in place, and a replaced 330 MB library leaves its old copy as dead space: start anew.
 rm -f "$APK"
-./gradlew --no-daemon -q assembleDebug ${shell:+-PdesShell} ${DES_APP_SUFFIX:+-PdesSuffix="$DES_APP_SUFFIX"}
-if [ -n "$shell" ]; then mv -f "$APK" "${APK%app-debug.apk}app-shell.apk"; APK=${APK%app-debug.apk}app-shell.apk; fi
+./gradlew --no-daemon -q $task ${shell:+-PdesShell} ${DES_APP_SUFFIX:+-PdesSuffix="$DES_APP_SUFFIX"}
+if [ -n "$shell" ]; then mv -f "$APK" "$here/app/build/outputs/apk/app-shell.apk"; APK=$here/app/build/outputs/apk/app-shell.apk; fi
 BT=$ANDROID_HOME/build-tools/$(des_newest "$ANDROID_HOME/build-tools")
 "$BT/zipalign$DES_EXE" -c -P 16 4 "$APK" || fail "the APK's native libraries are not 16 KB aligned"
 echo "built: $APK ($(du -h "$APK" | cut -f1)), native libraries 16 KB aligned"

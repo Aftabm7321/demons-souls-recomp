@@ -19,15 +19,33 @@ android {
         versionName '0.1'
         ndk { abiFilters 'arm64-v8a' }
     }
+    // A published shell APK is signed with the project's own key, which is never in the repository:
+    // DES_KEYSTORE (file), DES_KEYSTORE_PASSWORD, DES_KEY_ALIAS, DES_KEY_PASSWORD (release.yml).
+    if (System.getenv('DES_KEYSTORE')) {
+        signingConfigs {
+            published {
+                storeFile file(System.getenv('DES_KEYSTORE'))
+                storePassword System.getenv('DES_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('DES_KEY_ALIAS')
+                keyPassword System.getenv('DES_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         debug { debuggable true; jniDebuggable true }
-        release { minifyEnabled false; signingConfig signingConfigs.debug }   // local only, debug-signed
+        release {
+            minifyEnabled false
+            signingConfig System.getenv('DES_KEYSTORE') ? signingConfigs.published : signingConfigs.debug
+        }
     }
     // libmain.so (the game, ~400+ MB) and libSDL2.so come prebuilt from android/build_so.sh, copied here by
     // android/build_apk.sh. Stored uncompressed and 16 KB aligned in the APK, loaded in place (no copy to
     // /data/app/.../lib).
     sourceSets.main.jniLibs.srcDirs = [shell ? 'jniLibs-shell' : 'jniLibs']
-    if (shell) sourceSets.debug.manifest.srcFile 'src/shell/AndroidManifest.xml'
+    if (shell) {
+        sourceSets.debug.manifest.srcFile 'src/shell/AndroidManifest.xml'
+        sourceSets.release.manifest.srcFile 'src/shell/AndroidManifest.xml'
+    }
     // The launcher icon made from the disc's art by android/make_icon.py (build_apk.sh); a build type's
     // resources win over main's, so it replaces SDL's icon there. Empty (SDL's icon) when not made.
     sourceSets.debug.res.srcDirs += ['build/game-res']

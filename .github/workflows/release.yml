@@ -211,3 +211,65 @@ jobs:
           Copy-Item tauri/DemonsSoulsLauncher.exe DemonsSoulsLauncher-Windows.exe
           gh release upload $env:TAG "DemonsSoulsRecomp-$env:TAG-Windows.zip" "DemonsSoulsRecomp_$env:TAG-macOS.zip" "DemonsSoulsRecomp_$env:TAG-Linux.zip" DemonsSoulsLauncher-Windows.exe --clobber
           if ($LASTEXITCODE) { exit 1 }
+
+  # Building on an Android handheld (docs/ANDROID.md): the script a player runs in Termux, and the "shell" APK,
+  # which holds no game code. The APK is published only with the project's own signing key, in the repository
+  # secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD: a
+  # debug key would differ at every release, and Android refuses an update signed with another key.
+  android:
+    runs-on: ubuntu-22.04
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: The Termux script, stamped with this release's tag
+        run: |
+          sed "s|^DES_TAG=\${DES_TAG:-}|DES_TAG=\${DES_TAG:-$TAG}|" android/termux_build.sh > termux_build.sh
+          grep -q "^DES_TAG=\${DES_TAG:-$TAG}" termux_build.sh
+          bash -n termux_build.sh
+          gh release upload "$TAG" termux_build.sh --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Is there a signing key?
+        id: key
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEY" ]; then echo "have=1" >> "$GITHUB_OUTPUT"
+          else echo "::warning::no ANDROID_KEYSTORE_BASE64 secret: the shell APK is not published"; fi
+
+      - uses: actions/setup-java@v4
+        if: steps.key.outputs.have
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Build, check and attach the shell APK
+        if: steps.key.outputs.have
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          DES_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          DES_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          DES_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-35" > /dev/null || true
+          export ANDROID_NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          command -v ninja || sudo apt-get install -y ninja-build
+          echo "$KEY" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          export DES_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          export DES_ANDROID_PREFIX="$RUNNER_TEMP/prefix-arm64" DES_ANDROID_SRC="$RUNNER_TEMP/src"
+          DES_SDL_ONLY=1 android/build_deps.sh
+          android/build_apk.sh shell
+          rm -f "$DES_KEYSTORE"
+          apk=android/app/build/outputs/apk/app-shell.apk
+          libs=$(unzip -Z1 "$apk" | grep '^lib/' | sort)
+          test "$libs" = "lib/arm64-v8a/libSDL2.so"   # no game library, nothing else native
+          cp "$apk" DemonsSouls-android-shell.apk     # not "DemonsSoulsRecomp-*": setup/update.py's names
+          gh release upload "$TAG" DemonsSouls-android-shell.apk --clobber
+

@@ -13,6 +13,10 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.os.Environment;
+import android.os.Build;
+import android.net.Uri;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -64,6 +68,13 @@ public class LauncherActivity extends Activity {
         if (hasFocus) hideBars();
     }
 
+    /** Back from the system's "All files access" page: the screen looks again. */
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        if (!DeSActivity.sStarted) recreate();
+    }
+
     void play() {
         startActivity(new Intent(this, DeSActivity.class));
         finish();
@@ -107,6 +118,7 @@ public class LauncherActivity extends Activity {
         private final List<Opt> opts = new ArrayList<>();
         private final File dir;
         private final boolean haveGame, haveBossRush;
+        private final boolean haveLib, needAccess;   // the shell APK (GameLibrary): no game code of its own
         private final List<String> overridden = new ArrayList<>();
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Typeface serif = Typeface.create(Typeface.SERIF, Typeface.NORMAL);
@@ -122,7 +134,11 @@ public class LauncherActivity extends Activity {
             setFocusableInTouchMode(true);
             setDefaultFocusHighlightEnabled(false);   // the screen marks its own focused row
             dir = getExternalFilesDir(null);
-            haveGame = new File(dir, "game/PS3_GAME/USRDIR/EBOOT.elf").isFile();
+            final File gameDir = GameLibrary.gameDir(ctx);
+            haveGame = new File(gameDir, "PS3_GAME/USRDIR/EBOOT.elf").isFile();
+            haveLib = GameLibrary.haveLibrary(ctx);
+            needAccess = (!haveGame || !haveLib) && !GameLibrary.isBundled(ctx)
+                    && Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager();
             haveBossRush = new File(dir, "game_bossrush/PS3_GAME/USRDIR/PARAM/GAMEPARAM/gameparamna.parambnd.dcx").isFile()
                     && new File(dir, "bossrush/timer_font.bin").isFile();
 
@@ -168,14 +184,14 @@ public class LauncherActivity extends Activity {
             for (Opt o : opts) if (des.containsKey(o.key)) overridden.add(o.title);
 
             try {
-                File pic = new File(dir, "game/PS3_GAME/PIC1.PNG");   // the disc's own picture, read from your game files
+                File pic = new File(gameDir, "PS3_GAME/PIC1.PNG");   // the disc's own picture, read from your game files
                 if (pic.isFile()) {
                     BitmapFactory.Options bo = new BitmapFactory.Options();
                     bo.inSampleSize = 2;
                     art = BitmapFactory.decodeFile(pic.getPath(), bo);
                 }
             } catch (Throwable t) { art = null; }
-            focus = haveGame ? opts.size() : 0;
+            focus = needAccess || (haveGame && haveLib) ? opts.size() : 0;
         }
 
         private void save() {
@@ -199,7 +215,12 @@ public class LauncherActivity extends Activity {
         }
 
         private void go() {
-            if (!haveGame) return;
+            if (needAccess) {
+                startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            if (!haveGame || !haveLib) return;
             save();
             play();
         }
@@ -288,7 +309,13 @@ public class LauncherActivity extends Activity {
             text(c, "DEMON'S SOULS", lx, 3.4f * u, ts, INK, serif, 0.14f);
             text(c, "ps3recomp for Android", lx, 4.5f * u, 0.62f * u, DIM, sans, 0.06f);
             float y = 6.6f * u;
-            if (!haveGame)
+            if (needAccess)
+                y = para(c, "This app holds no game. Build it from your own disc with termux_build.sh in Termux, then "
+                        + "allow this app file access so it can read the result.", lx, y, colW, 0.66f * u, WARN);
+            else if (!GameLibrary.isBundled(getContext()) && (!haveGame || !haveLib))
+                y = para(c, "The game is not built on this device yet. Run termux_build.sh in Termux with your own "
+                        + "disc image, then open this app again.", lx, y, colW, 0.66f * u, WARN);
+            else if (!haveGame)
                 y = para(c, "The game files are not on this device yet. On the computer that built the app, run "
                         + "android/push_game.sh with this device connected.", lx, y, colW, 0.66f * u, WARN);
             if (!overridden.isEmpty())
@@ -296,14 +323,16 @@ public class LauncherActivity extends Activity {
                         + " itself: its values win over the choices here.", lx, y, colW, 0.6f * u, WARN);
 
             final boolean pf = focus == opts.size();
+            final boolean can = needAccess || (haveGame && haveLib);
             playBtn.set(lx, H - 5.0f * u, lx + 7.4f * u, H - 2.6f * u);
-            p.setStyle(Paint.Style.FILL); p.setColor(!haveGame ? 0xFF1A1A1C : pf ? GOLD : 0xFF1D1B17);
+            p.setStyle(Paint.Style.FILL); p.setColor(!can ? 0xFF1A1A1C : pf ? GOLD : 0xFF1D1B17);
             c.drawRoundRect(playBtn, 0.18f * u, 0.18f * u, p);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(2f, u * 0.05f)); p.setColor(haveGame ? GOLD : LINE);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(2f, u * 0.05f)); p.setColor(can ? GOLD : LINE);
             c.drawRoundRect(playBtn, 0.18f * u, 0.18f * u, p);
             p.setStyle(Paint.Style.FILL); p.setTypeface(serif); p.setTextSize(1.05f * u); p.setLetterSpacing(0.2f);
-            p.setTextAlign(Paint.Align.CENTER); p.setColor(!haveGame ? DIM : pf ? BG : GOLD);
-            c.drawText("PLAY", playBtn.centerX(), playBtn.centerY() + 0.36f * u, p);
+            p.setTextAlign(Paint.Align.CENTER); p.setColor(!can ? DIM : pf ? BG : GOLD);
+            if (needAccess) p.setTextSize(0.72f * u);
+            c.drawText(needAccess ? "ALLOW ACCESS" : "PLAY", playBtn.centerX(), playBtn.centerY() + 0.36f * u, p);
             text(c, "Start plays from anywhere", lx, H - 1.5f * u, 0.52f * u, DIM, sans, 0.02f);
 
             // Right: the settings, one row each; the focused one is marked and explained underneath.

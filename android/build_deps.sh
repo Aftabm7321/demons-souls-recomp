@@ -26,8 +26,19 @@ GLSLANG_V=15.4.0
 [ -n "$ON_DEVICE" ] || [ -f "$NDK/build/cmake/android.toolchain.cmake" ] || { echo "ERROR: no NDK at '$NDK' (ANDROID_NDK)" >&2; exit 1; }
 mkdir -p "$SRC"
 cd "$SRC"
-[ -d SDL2-$SDL_V ] || curl -fsSL https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz | tar xz
-[ -d glslang-$GLSLANG_V ] || curl -fsSL https://github.com/KhronosGroup/glslang/archive/refs/tags/$GLSLANG_V.tar.gz | tar xz
+# fetch <folder> <url>: <folder>.tar.gz downloaded (or already there) and unpacked. Each step is complete or not
+# there at all, so a run that was stopped goes on cleanly.
+fetch() {
+  [ -f "$1/.unpacked" ] && return 0
+  [ ! -f "$1.tar.gz" ] && [ -f "$1/CMakeLists.txt" ] && return 0   # unpacked by an earlier version of this script
+  [ -f "$1.tar.gz" ] || { curl -fsSL --retry 3 -o "$1.tar.gz.part" "$2" && mv "$1.tar.gz.part" "$1.tar.gz"; }
+  rm -rf "$1"
+  tar -xzf "$1.tar.gz" || { rm -f "$1.tar.gz"; echo "ERROR: $1.tar.gz was damaged; run this again" >&2; return 1; }
+  : > "$1/.unpacked"
+}
+fetch SDL2-$SDL_V https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz
+# DES_SDL_ONLY=1: only SDL2 (the shell APK holds no glslang; the release workflow)
+[ -n "${DES_SDL_ONLY:-}" ] || fetch glslang-$GLSLANG_V https://github.com/KhronosGroup/glslang/archive/refs/tags/$GLSLANG_V.tar.gz
 X=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$OUT")
 SDL_X=()
 if [ -n "$ON_DEVICE" ]; then
@@ -42,6 +53,7 @@ else
 fi
 cmake -S SDL2-$SDL_V -B build-sdl "${X[@]}" -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF ${SDL_X[@]+"${SDL_X[@]}"}
 ninja -C build-sdl install
+[ -z "${DES_SDL_ONLY:-}" ] || { echo "SDL2 $SDL_V for arm64-v8a in $OUT"; exit 0; }
 cmake -S glslang-$GLSLANG_V -B build-glslang "${X[@]}" -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF \
       -DENABLE_GLSLANG_BINARIES=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
 ninja -C build-glslang install

@@ -31,6 +31,23 @@ final class GameLibrary {
         return new File(Environment.getExternalStorageDirectory(), "DemonsSoulsRecomp/lib");
     }
 
+    /** The game files: the app's own folder (adb push), else the ones android/termux_build.sh put in shared
+     *  storage (android_main.cpp looks in the same order). */
+    static File gameDir(Context c) {
+        final String eboot = "PS3_GAME/USRDIR/EBOOT.elf";
+        File own = new File(c.getExternalFilesDir(null), "game");
+        if (new File(own, eboot).isFile()) return own;
+        File shared = new File(Environment.getExternalStorageDirectory(), "DemonsSoulsRecomp/game");
+        return new File(shared, eboot).isFile() ? shared : own;
+    }
+
+    /** Whether there is a library to run: inside the APK, in private storage already, or one to copy. */
+    static boolean haveLibrary(Context c) {
+        if (isBundled(c) || new File(c.getFilesDir(), "lib/" + MAIN).isFile()) return true;
+        File own = ownDir(c);
+        return (own != null && new File(own, MAIN).isFile()) || (canReadShared() && new File(sharedDir(), MAIN).isFile());
+    }
+
     static boolean canReadShared() {
         return Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager();
     }

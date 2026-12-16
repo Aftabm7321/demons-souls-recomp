@@ -6,7 +6,8 @@
 // Everything lives in the app's external files folder, /sdcard/Android/data/<package>/files (no storage
 // permission needed; adb push puts the game there):
 //
-//   files/game/PS3_GAME/USRDIR/EBOOT.elf   the game, from your own disc (linux/native/build.sh game decrypt)
+//   files/game/PS3_GAME/USRDIR/EBOOT.elf   the game, from your own disc (linux/native/build.sh game decrypt);
+//                                          else /sdcard/DemonsSoulsRecomp/game (android/termux_build.sh)
 //   files/hdd0 hdd1 gamedata no_flash      the console's drives and the saves (made here when missing)
 //   files/logs/last_run_out.txt, last_run_err.txt   stdout / stderr of the run (the previous run: *_prev.txt)
 //   files/launcher.ini                     the first screen's choices (LauncherActivity), KEY=VALUE lines
@@ -299,7 +300,14 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     { pthread_t t; if (pthread_create(&t, nullptr, pgo_thread, nullptr) == 0) pthread_detach(t); }
 #endif
 
-    const std::string eboot = F + "/game/PS3_GAME/USRDIR/EBOOT.elf";
+    // The game files: the app's own folder (adb push), else the ones termux_build.sh made on the device (the
+    // shell APK, with "All files access"; without it the stat fails and the first is used).
+    std::string G = F + "/game";
+    if (!exists(G + "/PS3_GAME/USRDIR/EBOOT.elf") &&
+        exists("/sdcard/DemonsSoulsRecomp/game/PS3_GAME/USRDIR/EBOOT.elf"))
+        G = "/sdcard/DemonsSoulsRecomp/game";
+    fprintf(stderr, "[android] game files: %s\n", G.c_str());
+    const std::string eboot = G + "/PS3_GAME/USRDIR/EBOOT.elf";
     if (!exists(eboot)) {
         fprintf(stderr, "no %s: adb push your game/ folder (from linux/native/build.sh) there first\n", eboot.c_str());
         LOGE("no %s", eboot.c_str());
@@ -319,7 +327,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
         if (exists(F + "/game_bossrush/PS3_GAME/USRDIR/PARAM/GAMEPARAM/gameparamna.parambnd.dcx") &&
             exists(F + "/bossrush/timer_font.bin")) {
             def("PS3_GAME_OVERLAY", (F + "/game_bossrush").c_str());
-            def("PS3_GAME_OVERLAY_FROM", (F + "/game").c_str());
+            def("PS3_GAME_OVERLAY_FROM", G.c_str());
             def("DES_BOSS_RUSH_DIR", (F + "/bossrush").c_str());
             def("PS3_GAMEDATA_ROOT", (F + "/bossrush/gamedata").c_str());
             setenv("PS3_TITLE", "Demon's Souls (ps3recomp) - Boss rush", 1);
