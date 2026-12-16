@@ -594,3 +594,17 @@ fn true_shape_and_mod_menu_are_us_disc_only() {
     assert!(us_only_env(&s, &features, true).is_empty(), "boss rush");
     assert!(us_only_env(&Settings::default(), &features, true).is_empty());
 }
+
+#[test]
+fn the_randomiser_run_goes_with_play_only() {
+    let mut s = Settings { game_copy: "random_both".into(), ..Settings::default() };
+    assert_eq!(run_env(&s, Some(3)), Some(("DES_RANDOM_RUN".into(), "3".into())));
+    for bad in [None, Some(0), Some(10000)] {
+        assert_eq!(run_env(&s, bad), None);
+    }
+    s.extra_env = "DES_RANDOM_RUN=7".into();
+    assert_eq!(run_env(&s, Some(3)), None);
+    s.extra_env.clear();
+    s.game_copy = "bossrush".into();
+    assert_eq!(run_env(&s, Some(3)), None);
+}

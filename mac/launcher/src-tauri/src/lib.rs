@@ -23,6 +23,7 @@ mod platform;
 mod play_shortcut;
 mod proto;
 mod report;
+mod runs;
 mod runner;
 mod saves;
 mod setup;
@@ -1243,13 +1244,32 @@ fn launch_argv(s: &Settings, b: &Builds) -> Result<Vec<String>, String> {
     Ok(argv)
 }
 
+/// DES_RANDOM_RUN: the Run box's choice (NOTES fix 260). Never a setting: it comes with each Play.
+/// None without the Randomiser or a number outside 1..9999, and when the extra variables set it.
+fn run_env(s: &Settings, run: Option<u32>) -> Option<(String, String)> {
+    let n = run.filter(|n| (1..=9999).contains(n))?;
+    (random_mode(&s.game_copy).is_some() && extra_var(s, "DES_RANDOM_RUN").is_none()).then(|| ("DES_RANDOM_RUN".into(), n.to_string()))
+}
+
+/// The Randomiser's runs in the port folder (read only).
+#[tauri::command]
+async fn random_runs() -> runs::Runs {
+    tauri::async_runtime::spawn_blocking(|| match port_root(&load_settings_file()) {
+        Some(root) => runs::scan(&root),
+        None => runs::Runs { runs: Vec::new(), last: 1 },
+    })
+    .await
+    .unwrap_or(runs::Runs { runs: Vec::new(), last: 1 })
+}
+
 /// The equivalent command line, shown in Play > Troubleshooting.
 #[tauri::command]
-fn launch_preview(state: State<'_, AppState>, settings: Settings) -> Result<String, String> {
+fn launch_preview(state: State<'_, AppState>, settings: Settings, run: Option<u32>) -> Result<String, String> {
     let root = port_root(&settings).ok_or("no port folder yet (Updates > Install / rebuild)")?;
     let b = resolve_builds(&root);
     let features = feature_set(&b, &state.features);
-    let env = launch_env(&settings, Some(&root), &input_env(Some(&root)), &features);
+    let mut env = launch_env(&settings, Some(&root), &input_env(Some(&root)), &features);
+    env.extend(run_env(&settings, run));
     let mut out = vec![format!("cd {} &&", shell_quote(&s(&root)))];
     out.extend(env.into_iter().map(|(k, v)| format!("{k}={}", shell_quote(&v))));
     out.extend(launch_argv(&settings, &b).unwrap_or_else(|e| vec![format!("# {e}")]).iter().map(|a| shell_quote(a)));
@@ -1268,8 +1288,8 @@ pub struct PlayStarted {
 /// Start the game. `diagnostic`: debug mode (report.rs), with its log and dumps in a new report
 /// folder. A refusal is also written to stderr.
 #[tauri::command]
-fn play(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<bool>) -> Result<PlayStarted, String> {
-    let r = start_game(app, state, diagnostic);
+fn play(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<bool>, run: Option<u32>) -> Result<PlayStarted, String> {
+    let r = start_game(app, state, diagnostic, run);
     match &r {
         Ok(p) => eprintln!("[launcher] Play: started, log {}", p.log),
         Err(e) => eprintln!("[launcher] Play refused: {e}"),
@@ -1277,7 +1297,7 @@ fn play(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<bool>) ->
     r
 }
 
-fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<bool>) -> Result<PlayStarted, String> {
+fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<bool>, run: Option<u32>) -> Result<PlayStarted, String> {
     require_supported_host()?;
     let mut slot = state.game.lock().unwrap();
     if slot.is_some() {
@@ -1331,6 +1351,10 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         cleared = c;
         refresh_kbm_icons(&root);
     }
+    // after launcher.ini's choices, which do not have it
+    if let Some(v) = run_env(&s, run) {
+        env.push(v);
+    }
     if let Some(d) = &report_dir {
         // after the extra variables: the report's paths win
         env.extend(report::env(d, features.contains("RSX_ENGINE_PASS_DUMP_TRIGGER")));
@@ -1344,6 +1368,7 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         .env_remove("PS3RECOMP_HOST_SURFACES")
         .env_remove("PS3RECOMP_WINDOW_STATE")
         .env_remove("PS3_ARGV")
+        .env_remove("DES_RANDOM_RUN") // the Run box's, or the last played
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(out2);
@@ -3265,6 +3290,7 @@ pub fn run() {
             list_screens,
             coop_lan_code,
             list_mods,
+            random_runs,
             get_status,
             find_port_dirs,
             builds_at,

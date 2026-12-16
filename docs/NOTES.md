@@ -5853,8 +5853,8 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
        stretches); `linux/native/build.sh` makes the mod menu's item list.
      - `setup/run.py image`'s dry run no longer deletes `game/.no_update` under the launcher (DS_GUI=1).
      - `SETUP.bat --key ... game.iso` with a .venv from Python older than 3.12.7 (`parse_intermixed_args`).
-     - Open: with the Randomiser the saves are in `random/gamedata`, where there is no `modmenu/items.tsv`, so
-       the mod menu's Items page reports a missing list there.
+     - With the Randomiser the saves have no `modmenu/items.tsv`, so the mod menu's Items page reported a missing
+       list there: fixed with fix 260.
      Not built or run as a game.
 
 260. **Randomiser runs: a world and saves per playthrough (tools/make_random.py; 2026-12-16):**
@@ -5868,8 +5868,13 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     - Launchers (Windows, Linux, macOS): a Run box with the runs and "New run" (highest + 1). Picking a run restores
       its mode and enemy HP, and so does starting the launcher (or --play) with the Randomiser chosen. Switching
       Game to the Randomiser brings back the selected run's enemy HP (the Game choice stands). The box keeps its
-      choice after the game exits, so a new run that failed to build is not swapped for the last played one. The
-      Tauri launcher (mac/launcher) is not done yet.
+      choice after the game exits, so a new run that failed to build is not swapped for the last played one.
+    - Tauri launcher (mac/launcher): the same Run row (src/runs.ts has the rules, src-tauri/src/runs.rs reads
+      random/ and never writes it). The chosen number goes with `play` as an argument (DES_RANDOM_RUN), not into
+      launcher.json or launcher.ini; an inherited DES_RANDOM_RUN is removed, one in the extra variables wins.
+      A port folder seen for the first time starts on its last played run.
+    - Mod menu: its item list is read from the saves' root, so with DES_MODMENU=1 make_random.py makes
+      random/runs/<n>/gamedata/modmenu/items.tsv (tools/make_item_catalog.py, when missing or older than the tool).
     - With no usable last.txt the script and the launchers both take run 1, else the lowest run there is.
     - A random/gamedata that is a relative link is not moved as it is (it would break two folders deeper): the run
       gets a new link to the same folder and the old one is renamed gamedata.link. Tested with pretend links only.

@@ -43,7 +43,7 @@ pub const PICS: &[(&str, &str, &[Option<&str>], usize)] = &[
 /// Every variable game_env sets or clears (the test reads launcher.cpp and fails on one missing here).
 pub const ENV_NAMES: &[&str] = &[
     "LD_ASPECT", "LD_UPSCALE", "DES_SIZE", "DES_ASPECT", "DES_UPSCALE", "DES_FPS", "LD_RES_SCALE", "DES_RES_SCALE", "LD_RES_SCALE_SHADOW", "DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS",
-    "DES_RANDOM", "DES_RANDOM_HP", "DES_FULLSCREEN", "DES_MOVIES", "DES_GOD", "DES_EASY", "DES_RECORD", "LD_TEX_DUMP", "PAD_KEYS_BY_LETTER", "PAD_KEYS",
+    "DES_RANDOM", "DES_RANDOM_HP", "DES_RANDOM_RUN", "DES_FULLSCREEN", "DES_MOVIES", "DES_GOD", "DES_EASY", "DES_RECORD", "LD_TEX_DUMP", "PAD_KEYS_BY_LETTER", "PAD_KEYS",
     "DES_AFFINITY", "PS3_AA", "PS3_SHARPEN", "PS3_VIBRANCE", "PS3_CONTRAST", "PS3_LUT_PRESET", "PS3_VIGNETTE", "PS3_GRAIN",
     "PS3_ANISO", "DES_HDR", "DES_NO_REBUILD", "DES_SKIP_INTRO", "DES_OMNIROLL", "DES_MANA_REGEN", "DES_POWER_SAVE", "DES_VRR",
     "LD_GPU_WARM", "DES_COOP", "DES_COOP_JOIN", "PS3_LANG", "DES_LAUNCHER",
@@ -319,6 +319,7 @@ pub fn game_env(ini: &Ini, lang: &[(String, String)]) -> Vec<(String, Option<Str
     set("DES_BOSS_RUSH", (game == BOSS_RUSH).then(|| "1".into()));
     set("DES_RANDOM", (game >= RANDOM).then(|| ["items", "enemies", "both"][(game - RANDOM) as usize].into()));
     set("DES_RANDOM_HP", (game > RANDOM && ini.int("random_hp", 0) >= 1).then(|| "own".into()));
+    set("DES_RANDOM_RUN", None); // the Run box is not kept in launcher.ini: Play adds it (lib.rs run_env)
     let souls = ini.int("boss_rush_souls", 2).clamp(1, 100);
     set("DES_BR_SOULS", (game == BOSS_RUSH && souls > 1).then(|| souls.to_string()));
     set("DES_FULLSCREEN", on("fullscreen").then(|| "1".into()));
@@ -658,6 +659,7 @@ mod tests {
             ("DES_BR_SOULS", None),
             ("DES_RANDOM", None),
             ("DES_RANDOM_HP", None),
+            ("DES_RANDOM_RUN", None),
             ("DES_FULLSCREEN", Some("1")),
             ("DES_MOVIES", Some("0")),
             ("DES_GOD", Some("1")),

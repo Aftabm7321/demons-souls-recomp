@@ -646,6 +646,21 @@ def read_seed(state, want):
     return seed
 
 
+def item_catalog(game, gamedata):
+    """The mod menu (DES_MODMENU=1) reads its item list from the saves' root, which here is the run's: made there
+    from game/ as the setup makes the usual one (tools/make_item_catalog.py), when missing or older than that tool.
+    Never fails the launch: without it the menu's Items page only says the list is missing."""
+    tool = os.path.join(HERE, 'make_item_catalog.py')
+    tsv = os.path.join(gamedata, 'modmenu', 'items.tsv')
+    try:
+        if os.path.isfile(tsv) and os.path.getmtime(tsv) >= os.path.getmtime(tool):
+            return
+        import make_item_catalog
+        make_item_catalog.main(['--game', game, '--gamedata', gamedata, '--quiet'])
+    except Exception as e:
+        log('no item list for the mod menu (%s)' % e)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--mode', default=os.environ.get('DES_RANDOM') or 'items', choices=MODES)
@@ -683,6 +698,8 @@ def main():
     build(a.game, a.out, a.mode, seed, hp_match=a.hp == 'match')
     write_text(os.path.join(run, 'settings.txt'), 'mode=%s\nhp=%s\n' % (a.mode, a.hp))
     write_text(os.path.join(a.state, 'last.txt'), '%d\n' % n)
+    if os.environ.get('DES_MODMENU') == '1':
+        item_catalog(a.game, os.path.join(run, 'gamedata'))
 
 
 if __name__ == '__main__':

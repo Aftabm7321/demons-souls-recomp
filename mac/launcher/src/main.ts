@@ -10,6 +10,7 @@ import { initLog, renderLog, showLog } from "./gamelog";
 import { initMods, refreshMods, renderMods } from "./mods";
 import { initTrophies, refreshTrophies, renderTrophies } from "./trophies";
 import { flashSaved, human } from "./ui";
+import { Runs, isRandom, restoreRun, runEntries, selectRun } from "./runs";
 import { showCredits } from "./credits";
 import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, relabelWindowsSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
 import { RebuildOutcome, compileFraction, outcomeOf, renderRebuildResult } from "./rebuildResult";
@@ -356,7 +357,7 @@ function persist(after?: () => void) {
 
 async function updatePreview() {
   try {
-    $("preview").textContent = await invoke<string>("launch_preview", { settings });
+    $("preview").textContent = await invoke<string>("launch_preview", { settings, run: playRun() });
   } catch (e) {
     $("preview").textContent = String(e);
   }
@@ -588,7 +589,10 @@ function bindSettings() {
   bindCheck("pad-log", "padLog");
   bindCheck("video", "movies");
   bindCheck("skip-intro", "skipIntro");
+  // before bindSelect's own listener: it needs the Game that was chosen until now
+  $<HTMLSelectElement>("game-copy").addEventListener("change", () => gameChosen($<HTMLSelectElement>("game-copy").value));
   bindSelect("game-copy", "gameCopy");
+  $<HTMLSelectElement>("random-run").addEventListener("change", () => runChosen(Number($<HTMLSelectElement>("random-run").value)));
   bindSelect("br-souls", "brSouls");
   bindSelect("random-hp", "randomHp");
   bindSelect("coop", "coop");
@@ -906,10 +910,67 @@ async function refreshStatus() {
   renderFeatures();
   renderLinuxExtras();
   refreshSteam();
+  await refreshRuns();
 }
 
 /** Boss rush and the Randomiser play copies of their own, which co-op cannot go with. */
 const ownCopy = () => settings.gameCopy === "bossrush" || settings.gameCopy.startsWith("random");
+
+// ---- the Randomiser's runs (runs.ts) -------------------------------------------
+let randomRuns: Runs = { runs: [], last: 1 };
+/** The run chosen in the box; 0 until it is first filled. Not a setting: never saved. */
+let chosenRun = 0;
+let runsRoot: string | undefined;
+const playRun = () => (isRandom(settings.gameCopy) && chosenRun ? chosenRun : null);
+
+function renderRuns() {
+  const sel = $<HTMLSelectElement>("random-run");
+  const names: Record<string, Key> = { items: "settings.run.items", enemies: "settings.run.enemies", both: "settings.run.both" };
+  sel.replaceChildren(
+    ...runEntries(randomRuns).map((e) => {
+      const what = names[e.mode] ? `  (${t(names[e.mode])})` : "";
+      return new Option(e.isNew ? t("settings.run.new", { n: e.number }) : t("settings.run.n", { n: e.number }) + what, String(e.number));
+    }),
+  );
+  sel.value = String(chosenRun || selectRun(randomRuns, 0));
+}
+
+/** Reads the runs again, keeping the chosen one. A port folder seen for the first time (the
+ *  launcher's start too): its last played run, which brings back its mode and enemy HP. */
+async function refreshRuns() {
+  const root = status?.builds?.root ?? "";
+  const list = await invoke<Runs>("random_runs").catch(() => null);
+  if (!list) return;
+  const first = root !== runsRoot;
+  runsRoot = root;
+  randomRuns = list;
+  chosenRun = selectRun(list, first ? 0 : chosenRun);
+  renderPlayMode();
+  if (first && isRandom(settings.gameCopy)) {
+    const next = restoreRun(list, chosenRun, settings);
+    if (next.gameCopy !== settings.gameCopy || next.randomHp !== settings.randomHp) {
+      Object.assign(settings, next);
+      // at once, not debounced: Play (--play) reads the saved settings
+      await invoke("save_settings", { settings });
+      syncAll();
+    }
+  }
+  updatePreview();
+}
+
+function runChosen(n: number) {
+  chosenRun = n;
+  Object.assign(settings, restoreRun(randomRuns, n, settings));
+  syncAll();
+  persist();
+}
+
+/** The Game switched to the Randomiser: the choice stands, the selected run's enemy HP comes back. */
+function gameChosen(game: string) {
+  if (isRandom(game) && !isRandom(settings.gameCopy)) {
+    settings.randomHp = restoreRun(randomRuns, chosenRun, { gameCopy: game, randomHp: settings.randomHp }, true).randomHp;
+  }
+}
 
 /** World and Co-op: boss rush's souls only with boss rush; enemy HP only with random enemies; co-op
  *  not with boss rush or the Randomiser; Join's code box
@@ -917,6 +978,8 @@ const ownCopy = () => settings.gameCopy === "bossrush" || settings.gameCopy.star
 let coopCode: string | null | undefined;
 function renderPlayMode() {
   const own = ownCopy();
+  show($("random-run-row"), isRandom(settings.gameCopy));
+  renderRuns();
   show($("br-souls-row"), settings.gameCopy === "bossrush");
   show($("random-hp-row"), settings.gameCopy === "random_enemies" || settings.gameCopy === "random_both");
   $<HTMLSelectElement>("coop").disabled = own;
@@ -1083,7 +1146,7 @@ function renderStatusList() {
 async function startGame(diagnostic: boolean) {
   const msg = $("home-msg");
   try {
-    const r = await invoke<{ log: string; backup: string | null; backupError: string | null; report: string | null }>("play", { diagnostic });
+    const r = await invoke<{ log: string; backup: string | null; backupError: string | null; report: string | null }>("play", { diagnostic, run: playRun() });
     gameRunning = true;
     msg.textContent =
       (r.report ? t("home.startedDiag", { dir: tilde(r.report) }) : t("home.started", { log: tilde(r.log) })) +
