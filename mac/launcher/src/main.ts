@@ -11,7 +11,8 @@ import { initMods, refreshMods, renderMods } from "./mods";
 import { initTrophies, refreshTrophies, renderTrophies } from "./trophies";
 import { flashSaved, human } from "./ui";
 import { showCredits } from "./credits";
-import { initWindowsSetup, openSetup, playChecked, setupSupported } from "./setup/wire";
+import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, setupRebuilds, setupSupported } from "./setup/wire";
+import { RebuildOutcome, compileFraction, outcomeOf, renderRebuildResult } from "./rebuildResult";
 
 // ---- types shared with src-tauri/src/lib.rs (camelCase) ----------------------
 export interface Settings {
@@ -1758,6 +1759,42 @@ $("jobs").addEventListener("change", () => {
   persist();
 });
 
+/** Rebuild: a kit with setup\run.py goes through the Setup view (build --plan-only, the plan card,
+ *  build, the finished screen); anything else runs the old runner here, with its result on top. */
+function rebuild() {
+  if (setupRebuilds()) {
+    void rebuildInSetup();
+    return;
+  }
+  showView("advanced", "install");
+  void startRebuild();
+}
+
+// the old runner's result card (src/rebuildResult.ts), at the top of Install / rebuild
+let rebuildOutcome: RebuildOutcome | null = null;
+let rebuildTicker = 0;
+function renderRebuildCard() {
+  if (progress.kind === "rebuild" && rebuildRunning) {
+    // the steps' share, or the compile's own k/N when the output marks no steps (Windows' BUILD.bat)
+    const f = Math.max(progress.fraction(), compileFraction(progress.log) ?? 0);
+    const known = f > 0 || progress.steps.some((s) => s.state !== "pending");
+    rebuildOutcome = { kind: "running", secs: progress.started ? (Date.now() - progress.started) / 1000 : 0, pct: known ? Math.floor(f * 100) : null };
+    if (!rebuildTicker) rebuildTicker = window.setInterval(renderRebuildCard, 1000);
+  } else if (rebuildTicker) {
+    window.clearInterval(rebuildTicker);
+    rebuildTicker = 0;
+  }
+  renderRebuildResult($("rebuild-result"), rebuildOutcome, {
+    cancel: () => $("cancel").click(),
+    copyLog: () => void navigator.clipboard.writeText(progress.log.join("\n")),
+    showLog: () => $("log").scrollIntoView({ behavior: "smooth", block: "center" }),
+    dismiss: () => {
+      rebuildOutcome = null;
+      renderRebuildCard();
+    },
+  });
+}
+
 async function startRebuild() {
   const steps = settings.rebuildSteps?.length ? settings.rebuildSteps : [];
   if (!steps.length && !(await ask(t("run.askAll"), { title: t("run.start"), kind: "info" }))) return;
@@ -1765,16 +1802,19 @@ async function startRebuild() {
   progress.reset(steps);
   $("log").textContent = "";
   $("install-msg").textContent = "";
+  rebuildOutcome = null;
   try {
     await invoke("start_rebuild", { req: { steps, jobs: settings.jobs || null } });
     rebuildRunning = true;
   } catch (e) {
     $("install-msg").textContent = String(e);
+    rebuildOutcome = { kind: "startFailed", error: String(e) };
   }
   renderProgress();
   renderHome();
+  $("rebuild-result").scrollIntoView({ block: "nearest" });
 }
-$("start").addEventListener("click", startRebuild);
+$("start").addEventListener("click", rebuild);
 $("cancel").addEventListener("click", () => {
   progress.cancelled = true;
   invoke("cancel_rebuild");
@@ -1801,6 +1841,7 @@ function renderProgress() {
     ? `${Math.floor(frac * 100)}%` + (eta !== null ? ` · ${t("install.eta", { min: Math.max(1, Math.round(eta)) })}` : "")
     : "";
   renderInstall();
+  renderRebuildCard();
 }
 
 let frame = 0;
@@ -1825,6 +1866,7 @@ listen<number>("rebuild-exit", (ev) => {
   else msg.textContent = t("install.failed", { code });
   msg.className = code === 0 ? "ok" : "bad";
   progress.finish(code === 0);
+  if (progress.kind === "rebuild") rebuildOutcome = outcomeOf(code, progress.cancelled, (Date.now() - progress.started) / 1000, progress.log);
   if (progress.kind === "install") {
     installOutcome = progress.cancelled ? "cancelled" : code === 0 ? "done" : "failed";
     $("inst-msg").textContent = installOutcome === "done" ? t("inst.done") : installOutcome === "cancelled" ? t("inst.cancelled") : "";
@@ -1889,13 +1931,11 @@ async function main() {
     auto: () => settings.autoUpdateCheck ?? true,
     busy: () => rebuildRunning || gameRunning,
     canRebuild: () => !rebuildRunning && !gameRunning && !!status?.builds?.rebuildSh,
-    rebuild: () => {
-      showView("advanced", "install");
-      startRebuild();
-    },
+    rebuild,
     pull: async () => {
       showView("advanced", "install");
       progress.reset([], "pull");
+      rebuildOutcome = null;
       $("log").textContent = "";
       try {
         await invoke("pull_sources");

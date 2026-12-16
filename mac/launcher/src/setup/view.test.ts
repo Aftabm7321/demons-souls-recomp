@@ -380,3 +380,75 @@ describe("the update: three processes", () => {
     expect(played).toBe(1);
   });
 });
+
+describe("Advanced's Rebuild (a kit with run.py): plan card, build, finished", () => {
+  it("build --plan-only, the rebuild card, Build now, then 'The game is rebuilt.' with its time", async () => {
+    const { api, c, root } = await make();
+    api.info.hasBuild = true;
+    api.fixtures["build:plan"] = planOnly;
+    api.fixtures.build = buildAfter;
+    let t = 1_000_000;
+    api.now = () => t;
+    await c.open();
+    const r = c.rebuild();
+    for (let i = 0; i < 5; i++) await new Promise((res) => setTimeout(res, 5));
+    await r;
+    expect(c.screen).toBe("plancard");
+    expect(root.querySelector("h1")!.textContent).toBe("Rebuild the game?");
+    expect(root.querySelector(".setup-plan")!.textContent).toBe("This rebuild recompiles 3 files, about 2 minutes.");
+    expect(root.querySelector(".setup-later")!.textContent).toBe("Cancel");
+    const b = c.build();
+    t += 95_000;
+    await new Promise((res) => setTimeout(res, 5));
+    await b;
+    expect(api.starts.map((s) => [s.op, ...s.args])).toEqual([["build", "--plan-only"], ["build", "--jobs", "8"]]);
+    expect(c.screen).toBe("finished");
+    expect(root.querySelector(".setup-ready")!.textContent).toBe("The game is rebuilt.");
+    expect(root.querySelector(".setup-rebuilt")!.textContent).toBe("Finished in 1:35.");
+    expect(root.querySelector("h1")!.textContent).toBe("Rebuild the game");
+    expect(root.querySelector(".setup-nothing")).toBeNull();
+    expect(root.querySelector(".setup-play")).not.toBeNull();
+  });
+  it("nothing to compile: the card says so, and the finished screen says nothing needed recompiling", async () => {
+    const { api, c, root } = await make();
+    api.info.hasBuild = true;
+    api.fixtures["build:plan"] = planOnly.replace('"compiles":3', '"compiles":0');
+    await c.open();
+    const r = c.rebuild();
+    for (let i = 0; i < 5; i++) await new Promise((res) => setTimeout(res, 5));
+    await r;
+    expect(root.querySelector(".setup-plan")!.textContent).toContain("Nothing needs recompiling");
+    const b = c.build();
+    await new Promise((res) => setTimeout(res, 5));
+    await b;
+    expect(root.querySelector(".setup-ready")!.textContent).toBe("The game is rebuilt.");
+    expect(root.querySelector(".setup-nothing")!.textContent).toBe("Nothing needed recompiling.");
+  });
+  it("a failed rebuild ends on the error screen with Try again", async () => {
+    const { api, c } = await make();
+    api.fixtures["build:plan"] = planOnly;
+    api.fixtures.build = cancel.replace(/"code":"cancelled"/g, '"code":"build_failed"');
+    await c.open();
+    const r = c.rebuild();
+    for (let i = 0; i < 5; i++) await new Promise((res) => setTimeout(res, 5));
+    await r;
+    const b = c.build();
+    await new Promise((res) => setTimeout(res, 5));
+    await b;
+    expect(c.screen).toBe("error");
+  });
+  it("after a rebuild, an update's card and finished screen are the update's again", async () => {
+    const { api, c, root } = await make();
+    api.fixtures["build:plan"] = planOnly;
+    api.fixtures["update:install"] = updateInstall;
+    await c.open();
+    const r = c.rebuild();
+    for (let i = 0; i < 5; i++) await new Promise((res) => setTimeout(res, 5));
+    await r;
+    const u = c.update();
+    for (let i = 0; i < 5; i++) await new Promise((res) => setTimeout(res, 5));
+    await u;
+    expect(root.querySelector(".setup-plan")!.textContent).toBe("This update recompiles 3 files, about 2 minutes.");
+    expect(root.querySelector(".setup-later")!.textContent).toBe("Later");
+  });
+});

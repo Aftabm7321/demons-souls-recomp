@@ -41,6 +41,8 @@ export interface SetupInfo {
   running: string | null;
   launcherVersion: string;
   classic: string | null;
+  /** The kit has setup\run.py (Rebuild runs here; an older kit uses BUILD.bat in Advanced). */
+  runPy?: boolean;
 }
 
 export interface StartRequest {
@@ -91,7 +93,12 @@ export class SetupController {
   /** What the finished screen's Play does, and what happens after the plan card. */
   onPlay: () => void = () => undefined;
   onLeave: () => void = () => undefined;
-  private afterPlan: "update" | "play" | null = null;
+  private afterPlan: "update" | "play" | "rebuild" | null = null;
+  /** Advanced's Rebuild started the runs on screen: the plan card and the finished screen say "rebuild". */
+  private rebuilding = false;
+  /** When the build after the plan card started, and how many files the plan said it compiles. */
+  private buildStart = 0;
+  private planned: number | null = null;
   /** Update now started the runs on screen (Home's bar: open() may never have run, so `info` can be null). */
   private updating = false;
 
@@ -277,6 +284,7 @@ export class SetupController {
 
   async install() {
     this.updating = false;
+    this.rebuilding = false;
     // the background bootstrap first (one run at a time)
     if (this.boot) await this.boot;
     const key = cleanKey(this.key);
@@ -313,21 +321,31 @@ export class SetupController {
   /** Update now: update --install, then (rebuild) build --plan-only and the card, then build. */
   async update() {
     this.updating = true;
+    this.rebuilding = false;
     const s = await this.runAndShow({ op: "update", args: ["--install"] });
     if (afterRun(s) !== "plan-card") return;
     await this.planThenCard("update");
   }
 
   /** build --plan-only, then the plan card (a new process each time). */
-  async planThenCard(why: "update" | "play") {
+  async planThenCard(why: "update" | "play" | "rebuild") {
     this.afterPlan = why;
+    this.rebuilding = why === "rebuild";
     const p = await this.runAndShow({ op: "build", args: ["--plan-only"] });
+    this.planned = p.buildplan?.compiles ?? null;
     if (p.phase === "done") this.go(why === "play" ? "stale" : "plancard");
+  }
+
+  /** Advanced's Rebuild: build --plan-only and the plan card (Build now / Cancel), then build. */
+  async rebuild() {
+    this.updating = false;
+    await this.planThenCard("rebuild");
   }
 
   async build() {
     const after = this.afterPlan;
     this.afterPlan = null;
+    this.buildStart = this.api.now();
     const s = await this.runAndShow({ op: "build", args: this.jobs > 0 ? ["--jobs", String(this.jobs)] : [], lowPriority: this.lowPrio });
     if (s.phase === "done" && after === "play") this.onPlay();
   }
@@ -369,7 +387,7 @@ export class SetupController {
     r.replaceChildren();
     const head = el("div", "page-head");
     const h = el("div");
-    h.append(el("h1", "", this.screen === "plancard" ? st("upd.planTitle") : this.screen === "stale" ? st("play.staleTitle") : st("setup.title")));
+    h.append(el("h1", "", this.screen === "plancard" ? st("upd.planTitle") : this.screen === "stale" ? st("play.staleTitle") : this.rebuilding && ["progress", "finished", "error"].includes(this.screen) ? st("rb.title") : st("setup.title")));
     if (["welcome", "disc", "ready"].includes(this.screen)) h.append(el("p", "lead", st("setup.lead")));
     head.append(h);
     r.append(head);
@@ -642,6 +660,17 @@ export class SetupController {
   }
 
   private renderFinished(b: HTMLElement) {
+    if (this.rebuilding && this.run.op === "build" && this.last?.args.includes("--plan-only") === false) {
+      const n = this.run.buildplan?.compiles ?? this.planned;
+      const secs = this.buildStart ? Math.max(0, Math.round((this.api.now() - this.buildStart) / 1000)) : 0;
+      b.append(el("h2", "setup-ready", st("rb.done")), el("p", "setup-rebuilt", st("rb.took", { time: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` })));
+      if (n === 0) b.append(el("p", "small muted setup-nothing", st("rb.nothing")));
+      b.append(button(st("setup.play"), "play-btn setup-play", () => {
+        this.onLeave();
+        this.onPlay();
+      }));
+      return;
+    }
     const upd = this.run.op === "update" || (this.run.op === "build" && this.last?.args.includes("--plan-only") === false && (this.info?.hasBuild || this.updating));
     b.append(el("h2", "setup-ready", upd ? st("upd.done") : st("setup.finished")));
     const play = button(st("setup.play"), "play-btn setup-play", () => {
@@ -673,7 +702,8 @@ export class SetupController {
     const p = this.run.buildplan;
     const n = p?.compiles ?? "?";
     const min = p?.minutes ?? "?";
-    const text = p?.big ? st("upd.planBig", { n, min }) : st("upd.planSmall", { n, min });
+    const rb = this.screen === "plancard" && this.afterPlan === "rebuild";
+    const text = p?.big ? st("upd.planBig", { n, min }) : rb ? (p?.compiles === 0 ? st("rb.planNone") : st("rb.planSmall", { n, min })) : st("upd.planSmall", { n, min });
     if (this.screen === "stale") b.append(el("p", "", st("play.staleText")));
     b.append(el("p", `setup-plan ${p?.big ? "warn-text" : ""}`, text));
     const acts = el("div", "row actions");
@@ -687,7 +717,7 @@ export class SetupController {
         button(st("play.cancel"), "link", () => this.onLeave()),
       );
     } else {
-      acts.append(button(st("upd.buildNow"), "primary big setup-build", () => void this.build()), button(st("upd.later"), "", () => this.onLeave()));
+      acts.append(button(st("upd.buildNow"), "primary big setup-build", () => void this.build()), button(rb ? st("play.cancel") : st("upd.later"), "setup-later", () => this.onLeave()));
     }
     b.append(acts);
   }

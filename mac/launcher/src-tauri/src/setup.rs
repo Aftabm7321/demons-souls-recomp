@@ -93,6 +93,15 @@ pub struct SetupInfo {
     launcher_version: String,
     /// DemonsSoulsLauncher-classic.exe is next to the launcher.
     classic: Option<String>,
+    /// The kit has setup\run.py (the launcher's backend; a kit from before it rebuilds through
+    /// BUILD.bat in Advanced instead). Always true with the fake backend.
+    run_py: bool,
+}
+
+/// setup\run.py is in the kit: Rebuild goes through the setup screens (build --plan-only, the
+/// plan card, build). An older kit has setup.py and BUILD.bat only.
+pub fn has_run_py(root: &Path) -> bool {
+    root.join("setup").join("run.py").is_file()
 }
 
 /// The launcher's own version: the release tag CI stamps, "dev" for a local build.
@@ -163,6 +172,7 @@ pub async fn setup_info(state: State<'_, AppState>) -> Result<SetupInfo, String>
             running,
             launcher_version: launcher_version(),
             classic: classic_exe(kit.as_deref()).map(|p| crate::s(&p)),
+            run_py: kit.as_deref().is_some_and(has_run_py) || (cfg!(debug_assertions) && std::env::var_os("DS_BACKEND_CMD").is_some()),
             kit: kit.map(|p| crate::s(&p)),
         }
     })
@@ -651,6 +661,18 @@ pub fn remove_old_exe() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kit_from_before_run_py_rebuilds_through_build_bat() {
+        let d = std::env::temp_dir().join(format!("ds_runpy_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("setup")).unwrap();
+        std::fs::write(d.join("setup").join("setup.py"), "").unwrap();
+        assert!(!has_run_py(&d));
+        std::fs::write(d.join("setup").join("run.py"), "").unwrap();
+        assert!(has_run_py(&d));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn args_never_carry_a_key() {

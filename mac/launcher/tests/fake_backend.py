@@ -8,7 +8,8 @@ DS_BACKEND_CMD, e.g. (PowerShell):
 The launcher appends `<op> [options] --progress jsonl`; the op picks the fixture:
     install -> full_install, build -> build_after_update (--plan-only: build_plan_only),
     update --install -> update_install, update --check / check / status / cleanup -> made here.
-DS_FAKE_<OP> (DS_FAKE_INSTALL=network_error, ...) picks another fixture for that op.
+DS_FAKE_<OP> (DS_FAKE_INSTALL=network_error, ...) picks another fixture for that op. DS_FAKE_PLAN_COMPILES=N
+sets the buildplan event's file count (0: Advanced's Rebuild with nothing to compile).
 
 Like run.py it holds logs/setup.lock while it runs (install, build, update --install, cleanup) and stops on
 logs/cancel.request (error cancelled + done exit 2), unless --ignore-cancel. --crash-at N exits with 0xC0000409
@@ -127,6 +128,8 @@ def main(argv=None):
                 d['t'] = round(time.time(), 3)   # real time, so the window's ETA means something
                 if d.get('ev') == 'hello':
                     d['pid'] = os.getpid()
+                if d.get('ev') == 'buildplan' and os.environ.get('DS_FAKE_PLAN_COMPILES'):
+                    d['compiles'] = int(os.environ['DS_FAKE_PLAN_COMPILES'])
                 line = '@@DS ' + json.dumps(d, separators=(',', ':'))
             print(line, flush=True)
             time.sleep(a.delay / 1000)

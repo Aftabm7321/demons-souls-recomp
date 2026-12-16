@@ -406,6 +406,19 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 #bar { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent-deep), var(--accent)); box-shadow: 0 0 12px var(--accent); transition: width 0.3s; }
 #progress-text { margin-top: 6px; min-height: 16px; }
 #install-msg { margin-top: 6px; min-height: 18px; }
+/* the rebuild's result, at the top of Install / rebuild */
+.rebuild-result { margin: 0 0 16px; border-width: 1px 1px 1px 4px; }
+.rebuild-result p { margin: 4px 0; }
+.rebuild-result .progress { margin-top: 10px; }
+.rebuild-result .progress > div { height: 100%; background: linear-gradient(90deg, var(--accent-deep), var(--accent)); transition: width 0.3s; }
+.rebuild-result .rebuild-tail { max-height: 220px; overflow: auto; margin: 8px 0 0; white-space: pre-wrap; }
+.rebuild-ok { border-left-color: var(--ok); }
+.rebuild-ok .card-title { color: var(--ok); }
+.rebuild-running { border-left-color: var(--accent); }
+.rebuild-warn { border-left-color: var(--warm-2); }
+.rebuild-warn .card-title { color: var(--warm-2); }
+.rebuild-bad { border-left-color: var(--bad); }
+.rebuild-bad .card-title { color: var(--bad); }
 .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 .list { list-style: none; margin: 0; padding: 0; }
 .list li { display: flex; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; align-items: baseline; }

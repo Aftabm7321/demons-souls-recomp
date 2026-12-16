@@ -55,6 +55,24 @@ export function setupSupported(): boolean {
   return !!info?.supported && !!info.kit;
 }
 
+/** Rebuild goes through the Setup view: the kit has setup\run.py (an older kit rebuilds with
+ *  BUILD.bat in Advanced > Install / rebuild). */
+export function setupRebuilds(): boolean {
+  return setupSupported() && !!info?.runPy && !!ctl;
+}
+
+/** Advanced's Rebuild (Updates' "Rebuild the game", Install / rebuild's Rebuild): build --plan-only,
+ *  the plan card, build, the finished screen, as after an update. */
+export async function rebuildInSetup() {
+  if (!ctl) return;
+  if (hooks.gameRunning()) {
+    $("win-check-msg").textContent = st("err.game_running.do");
+    return;
+  }
+  hooks.showView("setup");
+  await ctl.rebuild();
+}
+
 export function setupController(): SetupController | null {
   return ctl;
 }
