@@ -18,6 +18,7 @@ mod install;
 mod mods;
 mod platform;
 mod play_shortcut;
+mod proto;
 mod report;
 mod saves;
 mod steam;
