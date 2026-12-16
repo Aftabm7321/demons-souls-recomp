@@ -32,7 +32,7 @@ free_mb() { df -Pk "$1" | awk 'NR==2 {print int($4 / 1024)}'; }
   fail "this script runs in Termux (https://termux.dev) on an Android device"
 [ "$(uname -m)" = aarch64 ] || fail "this needs a 64-bit ARM device; this one is $(uname -m)"
 api=$(getprop ro.build.version.sdk 2>/dev/null || true)
-[ -z "$api" ] || [ "$api" -ge 29 ] || fail "this needs Android 10 or newer"
+[ -z "$api" ] || [ "$api" -ge 30 ] || fail "this needs Android 11 or newer (the app reads the game with 'All files access')"
 
 # Outside a copy of the repository: fetch one, then run the script in it.
 here=$(cd "$(dirname "$0")" && pwd)

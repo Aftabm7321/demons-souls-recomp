@@ -3,6 +3,7 @@
 The game built as an arm64-v8a Android shared library (`libmain.so`) and run by SDL2's `SDLActivity`,
 drawn by the same Vulkan backend as the native Linux build ([LINUX_NATIVE.md](LINUX_NATIVE.md)). Built
 on a Linux PC or a Mac with the NDK; the APK is made from your own disc and stays on your machines, debug-signed.
+(You can also build the game on the Android device itself, with no computer: see below.)
 **Never publish the APK**: it contains the game's lifted code.
 
 **Status (2026-12-09):** runs in game on a Pixel 10 Pro XL at a steady 30 fps, with no hitches walking through the
@@ -131,7 +132,7 @@ again. The game files go where they always do. `DES_APP_SUFFIX=.name` installs b
 
 ### Build on the handheld, no PC (experimental)
 
-You need a 64-bit ARM device with Android 10 or newer and Vulkan, about 14 GB of free storage, and your own disc
+You need a 64-bit ARM device with Android 11 or newer and Vulkan, about 14 GB of free storage, and your own disc
 image (`.iso` or Redump `.zip`, with its `.dkey` beside it if it is encrypted) on the device.
 
 1. Install [Termux](https://termux.dev) (from F-Droid or its GitHub releases; the Play Store copy is not tested).

@@ -193,7 +193,8 @@ the Android tools it needs (it asks first), builds the app, installs it and copi
 opens on a screen with the frame rate (30 / 40 / 60), boss rush and a few picture choices. It plays at a steady
 30 fps on a Pixel 10 Pro XL and an AYN Thor with a controller or touch controls; 40 fps holds on both, and 60 runs
 at 60 in lighter areas and the mid-40s in heavy ones. **Never share the APK:** it contains the game's code.
-Guide: [docs/ANDROID.md](docs/ANDROID.md).
+With no computer, the game can also be built on the device itself (Termux, Android 11 or newer, 16 GB tested;
+less tested than the computer route). Guide: [docs/ANDROID.md](docs/ANDROID.md).
 
 ## Play
 
