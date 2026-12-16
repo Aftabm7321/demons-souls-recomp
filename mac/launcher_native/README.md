@@ -23,6 +23,8 @@ mac/launcher_native/build.sh        # -> DemonsSoulsLauncher.app in the port's f
 - Randomiser (tools/make_random.py): `game` 4 / 5 / 6 (Items / Enemies / Items + enemies, the row under Game)
   set `DES_RANDOM=items` / `enemies` / `both` and leave `DES_GAME` unset; `random_hp` 1 (Enemy HP: Their own)
   sets `DES_RANDOM_HP=own`. The same keys and numbers as the Windows launcher.
+  The Run box (in Boss rush souls' place) picks the run in `random/runs/<n>/` and sets `DES_RANDOM_RUN=<n>`; it is
+  not kept in `launcher.ini` (it starts on the last played run, whose mode and enemy HP are restored).
 - Controls: `[controls]` in `launcher.ini`, the same action and key names as on Windows, so
   `tools/kbm_icons.py` draws the same button icons. Before each Play they are written as a
   `PS3_INPUT_MAP` file (`cache/launcher_input.toml`); its `[mouse]` section is copied from `mac/input.toml`.

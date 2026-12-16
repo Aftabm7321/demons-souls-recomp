@@ -66,9 +66,11 @@ if not exist "%D%\.venv\Scripts\python.exe" goto boss_rush_failed
 "%D%\.venv\Scripts\python.exe" "%D%\tools\make_boss_rush.py" || goto boss_rush_failed
 :no_boss_rush
 rem DES_RANDOM=items, enemies or both (the launcher's Game: Randomiser; NOTES fix 167, 168): game_random, which tools\make_random.py makes from
-rem game\ (hard links) with the items in the world and the bosses' demon's souls shuffled (keys stay). The seed is kept in
-rem random\seed.txt, so a playthrough's world stays the same (DES_RANDOM_SEED=<text>, or new, for another); saves of
-rem its own in random\gamedata (start a new character); spoilers in game_random\RANDOM_SPOILER.txt. Not with boss rush.
+rem game\ (hard links) with the items in the world and the bosses' demon's souls shuffled (keys stay). Each playthrough
+rem is a run, random\runs\<n>\: its own seed (DES_RANDOM_SEED=<text>, or new, for another) and saves (start a new
+rem character). DES_RANDOM_RUN=<n> picks it (default: the last played, else 1); make_random.py leaves the number it
+rem built in random\last.txt (and moves an older random\seed.txt + random\gamedata into a run). Spoilers in
+rem game_random\RANDOM_SPOILER.txt. Not with boss rush.
 rem enemies: every ordinary enemy becomes a random one; DES_RANDOM_HP=own keeps the new enemy's own HP (default: the
 rem HP of the one it replaced).
 set "DS_RANDOM_ON="
@@ -77,9 +79,12 @@ if not defined DS_RANDOM_ON goto no_random
 if "%DES_BOSS_RUSH%"=="1" goto no_random
 set "DES_GAME=game_random"
 set "PS3_TITLE=Demon's Souls (ps3recomp) - Randomiser"
-set "PS3_GAMEDATA_ROOT=%D%\random\gamedata"
 if not exist "%D%\.venv\Scripts\python.exe" goto random_failed
 "%D%\.venv\Scripts\python.exe" "%D%\tools\make_random.py" --mode %DS_RANDOM_ON% || goto random_failed
+set "DS_RUN="
+set /p DS_RUN=<"%D%\random\last.txt"
+if not defined DS_RUN goto random_failed
+set "PS3_GAMEDATA_ROOT=%D%\random\runs\%DS_RUN%\gamedata"
 :no_random
 rem DES_COOP=host or join (the launcher's Co-op, docs/COOP.md): seamless co-op. game_coop, which tools\make_coop.py
 rem makes from game\ (hard links), and saves of its own in coop\gamedata -- a copy of your normal saves the first

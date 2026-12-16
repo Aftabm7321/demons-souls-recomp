@@ -95,6 +95,7 @@ struct Settings {
     bool vrr = false;         // DES_VRR: a G-Sync / FreeSync screen (vsync off may tear, 60 fps vsync off)
     int br_souls = 2;         // DES_BR_SOULS: boss rush souls multiplier (BR_SOULS_CHOICES); 2x unless chosen
     int random_hp = 0;        // DES_RANDOM_HP: 0 = a randomised enemy has the HP of the one it replaced, 1 = its own
+    int random_run = 0;       // DES_RANDOM_RUN: the Run box's choice; 0 = the last played (not kept in launcher.ini)
     bool gpu_warm = false;    // LD_GPU_WARM=2: GPU power smoothing (NOTES fix 203); other levels by hand
     int coop = COOP_OFF;      // DES_COOP: COOP_OFF, COOP_HOST, COOP_JOIN (docs/COOP.md); never with Boss rush
     wstring coop_join;        // DES_COOP_JOIN: the host's join code or address, kept for the next session
@@ -232,6 +233,72 @@ static void take_extra_gpu_warm(Settings& s) {
     }
 }
 
+// ---- the Randomiser's runs: random\runs\<n>\ (tools\make_random.py), one world and its saves each -----------------
+static int run_number(const std::string& t) {   // 1..9999, else 0
+    size_t a = t.find_first_not_of(" \t\r\n"), b = t.find_last_not_of(" \t\r\n");
+    if (a == std::string::npos || b - a >= 4) return 0;
+    int n = 0;
+    for (size_t i = a; i <= b; i++) {
+        if (t[i] < '0' || t[i] > '9') return 0;
+        n = n * 10 + (t[i] - '0');
+    }
+    return n;
+}
+static std::string read_small(const wstring& p) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, p.c_str(), L"rb") || !f) return "";
+    char b[256];
+    const size_t n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    return std::string(b, n);
+}
+// The runs there are, and the one played when none is picked: the last played, else 1. The single seed and saves of
+// older versions are counted as the run make_random.py will move them to (the first free number).
+static int scan_runs(std::set<int>& runs) {
+    runs.clear();
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(at(L"random\\runs\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            std::string name;
+            for (const wchar_t* c = fd.cFileName; *c; c++) name += *c < 128 ? (char)*c : '?';
+            const int n = run_number(name);
+            if (n && std::to_string(n) == name && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) runs.insert(n);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    bool old = exists(at(L"random\\seed.txt")) || exists(at(L"random\\runs\\moving"));
+    h = FindFirstFileW(at(L"random\\gamedata\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do old = old || (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")); while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    if (old) {
+        int n = 1;
+        while (runs.count(n)) n++;
+        runs.insert(n);
+        return n;
+    }
+    const int last = run_number(read_small(at(L"random\\last.txt")));
+    if (runs.count(last)) return last;
+    return runs.empty() || runs.count(1) ? 1 : *runs.begin();
+}
+static std::string run_setting(int n, const std::string& key) {   // from the run's settings.txt ("" = not there)
+    const std::string t = "\n" + read_small(at(L"random\\runs\\") + std::to_wstring(n) + L"\\settings.txt");
+    const size_t i = t.find("\n" + key + "=");
+    if (i == std::string::npos) return "";
+    const size_t a = i + key.size() + 2;
+    return t.substr(a, t.find_first_of("\r\n", a) - a);
+}
+// Picking a run there is brings back the mode and enemy HP it was last played with.
+static void restore_run(int n, int& game, int& random_hp) {
+    const std::string mode = run_setting(n, "mode");
+    if (mode == "items") game = GAME_RANDOM;
+    else if (mode == "enemies") game = GAME_RANDOM_EN;
+    else if (mode == "both") game = GAME_RANDOM_BOTH;
+    if (random_enemies(game) && (mode == "enemies" || mode == "both")) random_hp = run_setting(n, "hp") == "own";
+}
+
 static void load_settings() {
     Settings& s = g_set;
     s.fps = std::clamp(ini_int(L"fps", s.fps), 0, (int)FPS_CUSTOM);
@@ -256,6 +323,10 @@ static void load_settings() {
     s.vrr = ini_int(L"vrr", s.vrr) != 0;
     s.br_souls = std::clamp(ini_int(L"boss_rush_souls", s.br_souls), 1, 100);
     s.random_hp = std::clamp(ini_int(L"random_hp", s.random_hp), 0, 1);
+    if (random_game(s.game)) {   // the run that would be played says how it was last played (--play too)
+        std::set<int> runs;
+        restore_run(scan_runs(runs), s.game, s.random_hp);
+    }
     s.coop = std::clamp(ini_int(L"coop", s.coop), (int)COOP_OFF, (int)COOP_JOIN);
     wchar_t buf[2048];
     GetPrivateProfileStringW(L"launcher", L"coop_join", L"", buf, 256, g_ini.c_str());
@@ -423,6 +494,8 @@ static wstring game_env(const Settings& s, const LangEnv* lang) {
     env(L"DES_RANDOM", s.game == GAME_RANDOM ? L"items" : s.game == GAME_RANDOM_EN ? L"enemies"
                        : s.game == GAME_RANDOM_BOTH ? L"both" : nullptr);
     envif(L"DES_RANDOM_HP", random_enemies(s.game) && s.random_hp == 1, L"own");
+    wstring run = std::to_wstring(s.random_run);
+    envif(L"DES_RANDOM_RUN", random_game(s.game) && s.random_run > 0, run.c_str());
     wstring souls = std::to_wstring(s.br_souls);
     envif(L"DES_BR_SOULS", s.game == GAME_BOSS_RUSH && s.br_souls > 1, souls.c_str());
     envif(L"DES_FULLSCREEN", s.fullscreen, L"1");
@@ -599,7 +672,7 @@ enum {
     ID_PLAY = IDOK, ID_FPS = 100, ID_CUSTOM, ID_FPS_HINT, ID_RES, ID_SHADOW, ID_GAME0, ID_GAME1, ID_GAME2, ID_GAME3,
     ID_FULLSCREEN, ID_MOVIES, ID_GOD, ID_RECORD, ID_DUMP, ID_LETTER, ID_PIN, ID_NOREBUILD, ID_SKIPINTRO, ID_VRR, ID_EXTRA,
     ID_UPDATE, ID_REPORT, ID_CONTROLS, ID_FOLDERS, ID_STATUS, ID_BRSOULS, ID_GPUWARM, ID_LANG, ID_EASY, ID_OMNIROLL, ID_QOL, ID_MANA, ID_ADV, ID_WMIN, ID_WCLOSE, ID_BRSOULS_LBL,
-    ID_POWERSAVE, ID_CREDITS, ID_TROPHIES, ID_RHP, ID_RHP_LBL,
+    ID_POWERSAVE, ID_CREDITS, ID_TROPHIES, ID_RHP, ID_RHP_LBL, ID_RUN, ID_RUN_LBL,
     ID_COOP, ID_COOP_LBL, ID_COOP_JOIN, ID_COOP_ADDR, ID_COOP_HINT, ID_COOP_NETLBL, ID_COOP_NET, ID_COOP_NETNOTE,
     ID_COOP_LANLBL, ID_COOP_COPY,
     ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): N_PICS dropdowns and labels
@@ -710,7 +783,8 @@ static const wchar_t* const GAME_MISSING[] = {
     L"The game files are not in the game folder. Run SETUP.bat.",
     L"The game files are not in the game folder. Run SETUP.bat.",
     L"The game files are not in the game folder. Run SETUP.bat."};
-// The row under Language: Boss rush souls with Boss rush, Enemy HP with the enemy randomiser (main page only).
+// The rows under Language (main page only): Boss rush souls with Boss rush; with the Randomiser, Run in the same
+// place and, with random enemies, Enemy HP under it.
 static void sync_brsouls(int game) {
     const int show = game == GAME_BOSS_RUSH && !g_adv ? SW_SHOW : SW_HIDE;
     ShowWindow(item(ID_BRSOULS), show);
@@ -719,6 +793,9 @@ static void sync_brsouls(int game) {
     const int hp = random_enemies(game) && !g_adv ? SW_SHOW : SW_HIDE;
     ShowWindow(item(ID_RHP), hp);
     ShowWindow(item(ID_RHP_LBL), hp);
+    const int run = random_game(game) && !g_adv ? SW_SHOW : SW_HIDE;
+    ShowWindow(item(ID_RUN), run);
+    ShowWindow(item(ID_RUN_LBL), run);
 }
 static int game_sel() {
     const int g = (int)SendMessageW(item(ID_GAME0), CB_GETCURSEL, 0, 0);
@@ -734,6 +811,44 @@ static void fill_games(int sel) {
     }
     SendMessageW(c, CB_SETCURSEL, sel, 0);
     g_game_last = sel;
+}
+static std::vector<int> g_runs;   // the Run box's entries: their numbers, the last one a new run
+static int run_sel() {
+    const int i = (int)SendMessageW(item(ID_RUN), CB_GETCURSEL, 0, 0);
+    return i >= 0 && i < (int)g_runs.size() ? g_runs[i] : 0;
+}
+static void fill_runs() {   // selects the last played run
+    std::set<int> runs;
+    const int sel = scan_runs(runs);
+    HWND c = item(ID_RUN);
+    SendMessageW(c, CB_RESETCONTENT, 0, 0);
+    g_runs.clear();
+    for (int n : runs) {
+        const std::string mode = run_setting(n, "mode");
+        wstring t = L"Run " + std::to_wstring(n);
+        if (mode == "items") t += L"  (items)";
+        else if (mode == "enemies") t += L"  (enemies)";
+        else if (mode == "both") t += L"  (items + enemies)";
+        g_runs.push_back(n);
+        SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)t.c_str());
+    }
+    const int next = runs.empty() ? 1 : *runs.rbegin() + 1;
+    if (next <= 9999) {
+        g_runs.push_back(next);
+        SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)(L"New run (" + std::to_wstring(next) + L")").c_str());
+    }
+    int i = 0;
+    for (int k = 0; k < (int)g_runs.size(); k++)
+        if (g_runs[k] == sel) i = k;
+    SendMessageW(c, CB_SETCURSEL, i, 0);
+}
+static void on_run_picked() {
+    int g = game_sel(), hp = (int)SendMessageW(item(ID_RHP), CB_GETCURSEL, 0, 0);
+    restore_run(run_sel(), g, hp);   // a new run has no settings: the choices stay
+    SendMessageW(item(ID_GAME0), CB_SETCURSEL, g, 0);
+    SendMessageW(item(ID_RHP), CB_SETCURSEL, hp, 0);
+    g_game_last = g;
+    sync_brsouls(g);
 }
 
 // Auto's frame rate on a screen of R Hz without G-Sync / FreeSync, as PLAY.bat's :auto_fps: 60 when R (or R + 1:
@@ -1075,6 +1190,7 @@ static void read_controls() {
         if (i >= 0 && i < BR_SOULS_N) s.br_souls = BR_SOULS_CHOICES[i];
     }
     s.random_hp = std::clamp((int)SendMessageW(item(ID_RHP), CB_GETCURSEL, 0, 0), 0, 1);
+    s.random_run = run_sel();
     s.gpu_warm = checked(ID_GPUWARM);
     s.coop = std::clamp((int)SendMessageW(item(ID_COOP), CB_GETCURSEL, 0, 0), (int)COOP_OFF, (int)COOP_JOIN);
     GetWindowTextW(item(ID_COOP_JOIN), b, 256);
@@ -1115,6 +1231,7 @@ static void write_controls() {
         for (int i = 0; i < BR_SOULS_N; ++i) if (BR_SOULS_CHOICES[i] <= s.br_souls) sel = i;
         SendMessageW(item(ID_BRSOULS), CB_SETCURSEL, sel, 0);
         SendMessageW(item(ID_RHP), CB_SETCURSEL, s.random_hp, 0);
+        fill_runs();
         sync_brsouls(game);
     }
     check(ID_GPUWARM, s.gpu_warm);
@@ -2850,7 +2967,7 @@ static void create_controls() {
               L"timer runs from the first boss fog to King Allant. Its own saves (bossrush\\). Randomiser (items): the items lying in "
               L"the world and the bosses' demon's souls are shuffled (keys stay). Randomiser (enemies): every ordinary enemy "
               L"becomes a random one from anywhere in the game (bosses and NPCs stay). The Randomiser has its own saves "
-              L"(random\\), so start a new character; the seed is kept in random\\seed.txt; spoilers in "
+              L"(random\\), so start a new character; each run (the Run box) keeps its own seed and saves; spoilers in "
               L"game_random\\RANDOM_SPOILER.txt."));
     y += 30;
     main_(label(L"Language", L, y + 3, 92, 20, 903));
@@ -2865,7 +2982,12 @@ static void create_controls() {
             L"what you lost). The timer shows it when it is not 1x, for videos and runs.");
     for (const wchar_t* t : {L"1x souls", L"2x souls", L"3x souls", L"5x souls", L"10x souls"})
         SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)t);
-    label(L"Enemy HP", L, y + 3, 92, 20, ID_RHP_LBL);   // the same row, shown with the enemy randomiser only
+    label(L"Run", L, y + 3, 92, 20, ID_RUN_LBL);   // the same row, shown with the Randomiser only
+    add(WC_COMBOBOXW, nullptr, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_RUN, X, y, CW, 200,
+        L"Randomiser: each run is its own world (seed) with its own saves. Pick one to go on with it: its mode and enemy "
+        L"HP come back with it. New run: a fresh world, made when you press PLAY (start a new character).");
+    y += 30;
+    label(L"Enemy HP", L, y + 3, 92, 20, ID_RHP_LBL);   // under Run, shown with the enemy randomiser only
     c = add(WC_COMBOBOXW, nullptr, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_RHP, X, y, 160, 200,
             L"Randomiser (enemies): Matched = each new enemy has the HP of the one it replaced, so an area stays about as "
             L"hard as before; Their own = a dragon-sized enemy keeps its full HP even where a rat was.");
@@ -3105,7 +3227,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
                 update_coop();    // Co-op is off (greyed out) with Boss rush
                 lang_refresh();   // another folder can have other languages (fix 162)
             }
-        } else if (id == ID_LANG && code == CBN_SELCHANGE) on_lang_picked();
+        } else if (id == ID_RUN && code == CBN_SELCHANGE) on_run_picked();
+        else if (id == ID_LANG && code == CBN_SELCHANGE) on_lang_picked();
         else if (id == ID_COOP && code == CBN_SELCHANGE) update_coop();
         else if (id == ID_COOP_COPY && code == BN_CLICKED) copy_join_code();
         // to the Join box only once the choice is made (the list closed), not while arrowing through it
@@ -3122,6 +3245,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         EnableWindow(item(ID_PLAY), TRUE);
         EnableWindow(item(ID_UPDATE), !g_checking);
         SetWindowTextW(item(ID_PLAY), L"PLAY");
+        fill_runs();   // a new run is one of them now
         update_status();
         ShowWindow(w, SW_RESTORE);
         SetForegroundWindow(w);

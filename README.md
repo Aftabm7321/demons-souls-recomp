@@ -239,9 +239,12 @@ all -- is swapped with another one: a boss gives whatever landed in its place, a
 world. Keys stay where they are, so nothing needed to get through is moved. Enemy drops, shops and NPC gifts are as
 in the normal game.
 
-- **The seed** is made the first time and kept in `random\seed.txt`, so your world stays the same between
-  sessions. `DES_RANDOM_SEED=<any text>` plays a given seed (the same text gives the same world on every PC);
-  `DES_RANDOM_SEED=new` makes a new one.
+- **Runs:** each playthrough is a run with its own world and saves. Under *Run* in the launcher, pick one to go on
+  with it (its mode and enemy HP come back with it) or *New run* for a fresh world. Without the launcher:
+  `DES_RANDOM_RUN=2` (a number; default: the last one played, else 1).
+- **The seed** of a run is made the first time and kept in `random\runs\<n>\seed.txt`, so its world stays the same
+  between sessions. `DES_RANDOM_SEED=<any text>` gives the chosen run that seed (the same text gives the same world
+  on every PC); `DES_RANDOM_SEED=new` gives it a new one.
 - **Spoilers:** `game_random\RANDOM_SPOILER.txt` lists every place and what it holds now.
 
 **Randomiser (enemies)** (`DES_RANDOM=enemies`; *items + enemies* is `both`): every ordinary enemy in the worlds and
@@ -252,7 +255,8 @@ stay. Each area gets at most four types it did not have, to keep its memory use 
 - **Enemy HP** (*Matched* by default): a new enemy has the HP of the one it replaced, so an area stays about as hard
   as before. *Their own* (`DES_RANDOM_HP=own`) keeps each enemy's own HP. Souls and drops are the new enemy's own.
 
-It has its own saves in `random\` and its own `game_random\` (hard links, no extra space).
+Its saves are in `random\runs\<n>\gamedata` (saves made before runs existed become run 1) and it has its own
+`game_random\` (hard links, no extra space), rebuilt when you change to a run with another seed or setting.
 
 ### Arabic translation (USA disc)
 
