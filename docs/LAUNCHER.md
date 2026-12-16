@@ -124,3 +124,14 @@ something the player can do.
   in the kit as `DemonsSoulsLauncher.exe` (digest-checked) when it differs; `DES_KEEP_LAUNCHER=1` turns that off.
   The game build copies the classic launcher as `DemonsSoulsLauncher-classic.exe`, and over
   `DemonsSoulsLauncher.exe` only when that is missing or a classic too.
+
+## The launcher side (mac/launcher, NOTES fix 245)
+
+- `src-tauri/src/proto.rs` reads this protocol, `runner.rs` starts the child (job object, priority, cancel),
+  `bootstrap.rs` fetches Python and MinGit from `setup/deps.json` before `run.py` exists, `setup.rs` holds the
+  window's commands, `setup_report.rs` the redacted report, `launcher_ini.rs` the shared `launcher.ini`.
+- `src/setup/model.ts` is the reducer the screens are drawn from; `src/setup/fixtures/*.jsonl` are real dry-run
+  streams (`make_fixtures.py`) plus hand-made failures, replayed by the TS tests and by `tests/fake_backend.py`
+  (`DS_BACKEND_CMD` in debug builds).
+- The launcher's own bootstrap sends a `plan` with `"boot": true` (steps `python`, `git`) and `download` events in
+  the same format; the backend's `plan` keeps those rows in front.

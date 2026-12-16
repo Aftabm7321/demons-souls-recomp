@@ -5002,6 +5002,46 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       copy_to_root.cmake). **Not run:** a real install / build / update through run.py (no full builds on this
       PC; the Windows Sandbox test of design step 22 is next), and the launcher side (another workflow).
 
+245. **Setup and updates in the Tauri launcher's window on Windows (2026-12-15; gui_design.md Phase 1, the
+    launcher half of fix 244).** mac/launcher is now the Windows launcher too: DemonsSoulsLauncher.exe = Tauri,
+    DemonsSoulsLauncher-classic.exe = project/launcher (every option, and the fallback without WebView2).
+    - **Rust:** proto.rs (protocol v1 reader: split on \n and \r, `@@DS` events, text pass-through); runner.rs
+      (`deps\python\tools\python.exe -I -X utf8 -u setup\run.py <op> ... --progress jsonl`, no window, stdin
+      null, in a job object with KILL_ON_JOB_CLOSE + BELOW_NORMAL priority, keep-awake via
+      SetThreadExecutionState while it runs, cancel = logs/cancel.request then terminate after 15 s);
+      bootstrap.rs (Python + MinGit from setup/deps.json with ureq + native-tls = the system root store,
+      HTTPS_PROXY / WinINET proxy, .download Range resume, 3 tries, sha256, zip into .part; no PowerShell);
+      paths.rs (the folder checks of 3.1: `[ ] & % !`, UNC, writable probe, need_gb, non-ASCII, >100 chars
+      without LongPathsEnabled, OneDrive; the default folder); setup.rs (the commands; a typed disc key only in
+      DS_DISC_KEY); setup_report.rs (Copy / Save report, redacted: `<install>` `<image>` `<home>` `<user>`, 8.3
+      names, disc-key-shaped tokens); launcher_ini.rs (launcher.ini shared with the classic: every key to
+      Play's environment as launcher.cpp game_env, the language via translations.py list, only changed keys
+      written back); single instance; WebView2 registry check + message box before the window; the `.old`
+      exe deleted at start; closing during a run asks (Stop and close / Keep running). free_gb no longer starts
+      PowerShell (GetDiskFreeSpaceExW).
+    - **Screens (src/setup):** model.ts is a pure reducer over the events (tests with fixtures made from the
+      backend's dry runs); Welcome / folder, disc (run.py check, key field only when needed, update 1.04
+      switch, space), Ready (downloads with hosts, licence tick, time estimate, jobs, low priority), Progress
+      (plan rows, sub-bars, download rates, build plan line, weighted bar + ETA, percent in the title, log
+      drawer), Error (headline per code in en + pt-BR, Try again, Change, Copy / Save report), Finished +
+      cleanup summary/table, Resume from setup_state.json + setup_events.jsonl, the lock, Update (update
+      --install -> build --plan-only -> plan card -> build, three processes; refused while the game runs), Play's
+      stale card (Rebuild now / Play the old build / Cancel) and PLAY.bat with DES_LAUNCHER=1 +
+      DES_BUILD_CHECKED=1. Advanced: Install / repair, Check for updates, Remove everything but the game
+      (cleanup --deep), More settings (classic window). Updates are checked at start and every 6 h through
+      `run.py update --check` (git clones too).
+    - **CI (release.yml):** launcher-windows job (tsc, vitest, cargo test, check_bundle's and the fake backend's
+      tests, the tag stamped into the version, `tauri build --no-bundle` with the static CRT from
+      src-tauri/.cargo/config.toml, dumpbin: no VCRUNTIME/MSVCP, the WebView2 mark copy_to_root.cmake needs);
+      the Windows ZIP carries both exes; DemonsSoulsLauncher-Windows.exe is attached. check_bundle.py: bare
+      files, AppImages, `--max-mb`. The NSIS WebView2 bootstrapper is gone (a system install).
+    - **Dev:** `DS_BACKEND_CMD='["python","<repo>/mac/launcher/tests/fake_backend.py","--delay","300"]'` makes a
+      debug build replay src/setup/fixtures instead of running setup (DS_FAKE_INSTALL=network_error etc.).
+    - The Tauri exe still imports the Universal CRT (api-ms-win-crt-*, part of Windows 10/11) even with
+      crt-static; the classic keeps the stricter check.
+    - **Not done yet:** the Windows Sandbox test (design step 22) and a real install on the 3070 PC; a
+      screenshot pass of every screen in `tauri dev`; the Rust disc reader, Linux/macOS (Phase 3).
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

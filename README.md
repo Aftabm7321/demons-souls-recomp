@@ -95,17 +95,22 @@ Each release has one download per system: `-Windows.zip`, `-Linux.zip` (plus the
 1. Download **`DemonsSoulsRecomp-<version>-Windows.zip`** from the newest
    **[release](https://github.com/timboat/demons-souls-recomp/releases/latest)** and unpack it, e.g. to
    `C:\Games\DemonsSouls`.
-2. Start **`DemonsSoulsLauncher.exe`**, press **PLAY**, and answer **Yes** to run `SETUP.bat`.
-   SETUP first asks where to install: **Enter** keeps this folder; another folder (another drive, say) gets a copy
-   of the port and SETUP goes on there. The launcher in the first folder then opens the one there.
-3. Drag your disc image into the window and press Enter. If it needs the disc key, SETUP opens Redump's page:
-   copy the "Disc Key" line and paste it with **Ctrl+V**. **Enter** takes the suggested answer to anything else.
-4. Wait for **All done** (10–40 minutes; the compile is the long part), then press **PLAY**.
+2. Start **`DemonsSoulsLauncher.exe`**. The first time, Windows may say "Windows protected your PC" (the launcher
+   is not code-signed): press **More info**, then **Run anyway**. It needs Microsoft Edge WebView2, which Windows 11
+   and most Windows 10 PCs have; without it the launcher offers `DemonsSoulsLauncher-classic.exe` instead.
+3. The launcher opens its **Install** screen: keep the folder (or choose another one; the port is copied there),
+   then pick your disc image (`.iso`, Redump `.zip` or a dumped folder) or drop it on the window. If the image
+   needs its disc key, type the 32 characters from its Redump page (or pick the `.dkey` file).
+4. On **Ready**, tick the box for Microsoft's C runtime + Windows SDK licence (the compiler needs them) and press
+   **Install**. Everything it downloads goes into the game's folder; nothing is installed on Windows. The steps,
+   downloads and time left are shown in the window, and no console window opens.
+5. When it says **Ready to play**, press **PLAY**.
 
-If something fails, fix what it says and run SETUP.bat again: finished steps are skipped. The compiler's output
-is in `logs\build_last.txt`. **Updating:** **Check for updates** in the launcher downloads the newest release,
-rebuilds what changed and reopens; game files, saves and settings are kept. An Asian or Japanese setup made
-before update 1.04 support is asked once, then, whether to install the update (it then recompiles the game).
+If something fails, the window says what and offers **Try again** (finished steps are skipped) and **Copy report**.
+Closing the window mid-setup asks first; the next start offers **Continue**. **Updating:** the launcher checks
+for updates at start; **Update now** downloads the new version, shows what has to be recompiled and builds it in
+the window. Game files, saves and settings (`launcher.ini`, shared with the classic launcher) are kept.
+`SETUP.bat` and `BUILD.bat` still work from a console for those who prefer it, with the same steps.
 
 <details><summary>What SETUP does</summary>
 
