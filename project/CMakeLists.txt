@@ -256,6 +256,12 @@ set(DS_SOURCES
     ds_guest_setjmp.cpp   # fix 101: guest setjmp/longjmp through host setjmp/longjmp
     ds_boss_rush.cpp   # boss rush mode: timer, splits, starting souls (DES_BOSS_RUSH)
     ds_trophies.cpp    # the trophy popup and the Platinum award (fix 227)
+    ds_modmenu.cpp   # in-game mod menu (DES_MODMENU=1): settings, menu state machine, CPU overlay
+    ds_modmenu_ui.cpp   # the mod menu's UI toolkit: TrueType text (stb_truetype) + panel drawing, pure CPU
+    ds_modmenu_world.cpp   # the mod menu's Teleport page: guest calls, safe-to-act, queue (pure part: ds_modmenu_world.h)
+    ds_modmenu_items.cpp   # the mod menu's Items page: give via AddInventoryItem, inventory read-back (pure part: ds_modmenu_items.h)
+    ds_modmenu_spawnpage.cpp   # the mod menu's Spawn page: clone a placed enemy part with the game's creators (pure part: ds_modmenu_spawnpage.h)
+    ds_modmenu_spawn.cpp   # spawn research spike: live character list dump (DES_MODMENU_TEST_SPAWN)
     ds_coop.cpp   # co-op step 1: summon between two copies through a key file (DES_COOP)
     ds_coop_server.cpp   # co-op Host / Join: the host's built-in server, the guest's line to it
     ds_upnp.cpp   # co-op Host / Join: ask the host's router to forward the co-op ports (UPnP IGD / NAT-PMP)
@@ -265,12 +271,21 @@ set(DS_SOURCES
     ${RECOMP_SOURCES}
     ${SPU_SOURCES}
 )
+# the mod menu's text uses stb_truetype.h (public domain), which lives with the font library
+set_source_files_properties(ds_modmenu_ui.cpp PROPERTIES INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/font")
 if(ANDROID)
     add_library(${PROJECT_NAME} SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../android/android_main.cpp" ${DS_SOURCES})
     set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME main)
     set_source_files_properties(${DS_RUNNER} PROPERTIES COMPILE_DEFINITIONS "main=ds_boot_main")
 else()
     add_executable(${PROJECT_NAME} ${DS_SOURCES})
+endif()
+# The mod menu calls a few US-lift functions through weak references (null when the lift has none: another region).
+# ELF takes that as it is; ld64 refuses an undefined weak symbol unless it is named with -U.
+if(APPLE)
+    foreach(a 004142A8 0033BBB8 00451430 00273BE0 00720F80 00447748 0043FC58 004449F8 002997A8 002999C8 00272E28 00295EC0 00296008)
+        target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-U,__Z13func_${a}P11ppu_context")
+    endforeach()
 endif()
 
 # The lifted SPU sources use bare #include "spu_context.h". Scope that include
