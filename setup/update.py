@@ -7,18 +7,25 @@ BUILD.bat, which rebuilds what changed. A git clone updates with git pull instea
   update.py --install          downloads the newest release and copies it over this folder
   update.py --install --zip F --tag T   the same from a ZIP on disk (tests)
 
+The launcher's own path is setup/run.py update --check / --install (the progress protocol, never a build: the
+rebuild runs as a new process with the new build.py). Its last step, update_launcher(), puts the newest release's
+DemonsSoulsLauncher-Windows.exe in this folder (git clones never get the release ZIP; DES_KEEP_LAUNCHER=1: never).
+
 Only the kit's own files are written: game\\, port\\, deps\\, .venv\\, saves, logs and settings are not in the ZIP
 and are never touched. VERSION (written last) says which release this folder now has.
 """
 import hashlib, json, os, re, sys, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import netcert                                                   # noqa: E402
+import progress                                                  # noqa: E402
 netcert.install()   # HTTPS on a fresh Windows: let Windows fetch missing root certificates (netcert.py)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = 'timboat/demons-souls-recomp'
 API = f'https://api.github.com/repos/{REPO}/releases/latest'
 VERSION = os.path.join(ROOT, 'VERSION')
+LAUNCHER_ASSET = 'DemonsSoulsLauncher-Windows.exe'   # the Tauri launcher, built by CI (release.yml)
+LAUNCHER = 'DemonsSoulsLauncher.exe'
 # never written, even if a ZIP had them: what SETUP makes on this PC and what the player keeps
 KEEP = {'game', 'game_remaster', 'game_mod', 'game_bossrush', 'game_coop', 'updates', 'bossrush', 'port', 'deps', '.venv', '.git', 'hdd0',
         'hdd1', 'gamedata', 'logs', 'perf', 'captures', 'launcher.ini', 'update_pending.txt',
@@ -37,11 +44,16 @@ except (AttributeError, ValueError):
     pass
 
 
-def latest():
+def release():
+    """The newest release as GitHub's API describes it."""
     req = urllib.request.Request(API, headers={'Accept': 'application/vnd.github+json',
                                                'User-Agent': 'DemonsSoulsRecomp-updater'})
     with urllib.request.urlopen(req, timeout=30) as r:
-        rel = json.load(r)
+        return json.load(r)
+
+
+def latest(rel=None):
+    rel = rel or release()
     # Releases have one download per platform: DemonsSoulsRecomp-<tag>-Windows.zip is this one (the Mac and Linux
     # ZIPs are named DemonsSoulsRecomp_<tag>-macOS / -Linux so that older copies of this file, which take the first
     # "DemonsSoulsRecomp-*.zip", never pick them). Before that there was one ZIP, DemonsSoulsRecomp-<tag>.zip.
@@ -85,31 +97,38 @@ def check():
         tag, a, body = latest()
     except (OSError, ValueError, KeyError, StopIteration) as e:
         say(f'error=could not ask GitHub ({e})')
+        if progress.jsonl():
+            code, extra = progress.classify(e, API)
+            progress.emit('error', code=code if code in ('network', 'tls') else 'network', text=f'could not ask '
+                          f'GitHub for the newest release ({e})', **dict({'host': 'api.github.com'}, **extra))
         return 1
     say(f'latest={tag}')
     say(f'current={current()}')
     say(f'size={a.get("size", 0)}')
     for l in notes(body):
         say(f'note={l}')
+    progress.emit('update', kind='zip', current=current(), latest=tag, notes='\n'.join(notes(body)),
+                  size=int(a.get('size') or 0), available=tag != current(), behind=None, dirty=False)
     return 0
 
 
-def download(a, dest):
+def digest(a):
+    """The sha256 GitHub publishes for a release asset ('' for an asset from before GitHub had digests)."""
     want = (a.get('digest') or '').lower()
-    want = want[7:] if want.startswith('sha256:') else ''
-    h = hashlib.sha256()
+    return want[7:] if want.startswith('sha256:') else ''
+
+
+def download(a, dest, sid='download'):
+    """An asset to dest, through dest.part (resumed after a cut, setup/dl.py), checked against its digest."""
+    import dl
     say(f'  downloading {a["name"]} ({max(1, a.get("size", 0) >> 10)} KB) from GitHub')
-    req = urllib.request.Request(a['browser_download_url'], headers={'User-Agent': 'DemonsSoulsRecomp-updater'})
-    with urllib.request.urlopen(req, timeout=120) as r, open(dest, 'wb') as f:
-        while True:
-            b = r.read(1 << 16)
-            if not b:
-                break
-            h.update(b)
-            f.write(b)
-    if want and h.hexdigest() != want:
-        os.remove(dest)
-        raise ValueError('the download does not match the checksum GitHub publishes for it')
+    try:
+        dl.fetch(a['browser_download_url'], dest, digest(a) or None, a['name'], sid, size=a.get('size'),
+                 timeout=120)
+    except progress.Failure as e:
+        if e.code == 'download_hash':
+            raise ValueError('the download does not match the checksum GitHub publishes for it') from e
+        raise
 
 
 def same_bytes(path, data):
@@ -147,8 +166,11 @@ def put(path, data):
             os.remove(old)
     except OSError:
         pass
-    os.replace(path, old)
-    os.replace(tmp, path)
+    try:
+        os.replace(path, old)
+        os.replace(tmp, path)
+    except PermissionError as e:   # an antivirus scan or an open program still holds it
+        raise progress.Failure('file_in_use', f'{path} could not be replaced (it is in use: {e})', path=path) from e
     return True
 
 
@@ -159,9 +181,19 @@ def install(zip_path=None, tag=None):
         tag, a, _ = latest()
         zip_path = os.path.join(ROOT, 'deps', 'update.zip')
         download(a, zip_path)
+    apply(zip_path, tag)
+    if own:
+        os.remove(zip_path)
+    return 0
+
+
+def apply(zip_path, tag):
+    """The release ZIP's files over this folder (KEEP never), then VERSION. Returns how many files changed."""
     n = same = 0
     with zipfile.ZipFile(zip_path) as z:
-        for i in z.infolist():
+        items = z.infolist()
+        for k, i in enumerate(items):
+            progress.progress('apply', k + 1, len(items), 'files')
             parts = i.filename.replace('\\', '/').split('/')
             # only the release's own folder (DemonsSoulsRecomp-<tag>/...), plain relative names, nothing KEEP
             # names in any letter case (Windows does not tell them apart)
@@ -172,12 +204,70 @@ def install(zip_path=None, tag=None):
                 n += 1
             else:
                 same += 1
-    if own:
-        os.remove(zip_path)
     with open(VERSION, 'w', encoding='utf-8') as f:
         f.write(tag + '\n')
     say(f'  {tag}: {n} files changed, {same} already the same (your game files, build, saves and settings were not touched)')
-    return 0
+    return n
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    try:
+        with open(path, 'rb') as f:
+            for b in iter(lambda: f.read(1 << 20), b''):
+                h.update(b)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def update_launcher(rel=None, root=None):
+    """The protocol's 'launcher' step (after an install's build, and after update --install): the newest release's
+    DemonsSoulsLauncher-Windows.exe (checked against its digest) as this folder's DemonsSoulsLauncher.exe, through
+    put() (it copes with the running launcher). Release ZIPs carry it already; this is for git clones, whose
+    DemonsSoulsLauncher.exe is otherwise the classic one the game build copies. Offline, or no such asset: skipped
+    with a message, never an error. Returns None when it is current or was written, else why it was skipped."""
+    root = root or ROOT
+    if os.name != 'nt':
+        return 'the launcher download is for Windows'
+    if os.environ.get('DES_KEEP_LAUNCHER', '').strip() == '1':
+        return 'DES_KEEP_LAUNCHER=1'
+    try:
+        rel = rel or release()
+        a = next((a for a in rel.get('assets', []) if a.get('name') == LAUNCHER_ASSET), None)
+    except Exception as e:   # noqa: BLE001 -- offline is fine here
+        progress.msg(f'Could not check for a newer launcher ({e}); keeping this one.', 'warn')
+        say(f'  launcher: not checked ({e})')
+        return 'offline'
+    if not a or not digest(a):
+        say(f'  launcher: the newest release has no {LAUNCHER_ASSET}; keeping this one')
+        return f'the newest release has no {LAUNCHER_ASSET}'
+    dest = os.path.join(root, LAUNCHER)
+    if sha256_file(dest) == digest(a):
+        say('  launcher: up to date')
+        return None
+    import dl
+    tmp = os.path.join(root, 'deps', LAUNCHER_ASSET)
+    try:
+        dl.fetch(a['browser_download_url'], tmp, digest(a), 'DemonsSoulsLauncher', 'launcher', size=a.get('size'),
+                 timeout=120)
+        with open(tmp, 'rb') as f:
+            data = f.read()
+    except progress.Failure as e:
+        if e.code in ('network', 'tls'):
+            progress.msg(f'Could not download the newer launcher ({e}); keeping this one.', 'warn')
+            say(f'  launcher: not downloaded ({e})')
+            return 'offline'
+        raise
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    put(dest, data)
+    progress.check_written(dest, LAUNCHER)
+    say(f'  launcher: {LAUNCHER} is now the one of {rel.get("tag_name", "the newest release")}')
+    return None
 
 
 if __name__ == '__main__':
@@ -196,7 +286,7 @@ if __name__ == '__main__':
         t = a[a.index('--tag') + 1] if '--tag' in a else None
         try:
             sys.exit(install(z, t))
-        except (OSError, ValueError, KeyError, StopIteration, zipfile.BadZipFile) as e:
+        except (OSError, ValueError, KeyError, StopIteration, zipfile.BadZipFile, progress.Failure) as e:
             say(f'  the update failed: {e}')
             sys.exit(1)
     say(__doc__)
