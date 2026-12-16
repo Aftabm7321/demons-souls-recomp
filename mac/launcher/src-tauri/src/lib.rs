@@ -12,6 +12,7 @@
 //! default settings Play's environment is exactly what `mac/play.sh` alone would do.
 
 mod app_icon;
+mod bootstrap;
 mod coop;
 mod input_map;
 mod install;
