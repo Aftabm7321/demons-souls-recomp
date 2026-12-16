@@ -161,7 +161,7 @@ fi
 
 # --- 5: the library ------------------------------------------------------------------------------
 if [ -z "${JOBS:-}" ]; then   # a compiler can take 2 GB
-  JOBS=$(awk '/^MemAvailable/ {n = int($2 / 2000000); print n < 1 ? 1 : n > 4 ? 4 : n}' /proc/meminfo)
+  JOBS=$(awk '/^MemAvailable/ {n = int($2 / 2000000); print (n < 1 ? 1 : n > 4 ? 4 : n)}' /proc/meminfo)
 fi
 step "The game library ($JOBS at a time; about 12 minutes on a Snapdragon 8 Gen 2)"
 build=$root/port/build_termux
