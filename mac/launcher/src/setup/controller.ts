@@ -308,6 +308,9 @@ export class SetupController {
   async tryAgain() {
     if (!this.last) return this.go("welcome");
     if (this.last.op === "install") return this.install();
+    // a failed build --plan-only: plan again and go on to the card (or Play's stale card), never
+    // straight to Finished, which would say "Ready to play" with nothing built
+    if (this.last.op === "build" && this.last.args.includes("--plan-only") && this.afterPlan) return this.planThenCard(this.afterPlan);
     await this.runAndShow(this.last);
   }
 

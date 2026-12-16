@@ -437,6 +437,23 @@ describe("Advanced's Rebuild (a kit with run.py): plan card, build, finished", (
     await b;
     expect(c.screen).toBe("error");
   });
+  it("a failed plan step: Try again plans again and shows the card, never 'Ready to play'", async () => {
+    const { api, c, root } = await make();
+    api.info.hasBuild = true;
+    api.fixtures["build:plan"] = cancel.replace(/"code":"cancelled"/g, '"code":"build_failed"');
+    await c.open();
+    const r = c.rebuild();
+    for (let i = 0; i < 5; i++) await new Promise((res) => setTimeout(res, 5));
+    await r;
+    expect(c.screen).toBe("error");
+    api.fixtures["build:plan"] = planOnly;
+    const again = c.tryAgain();
+    for (let i = 0; i < 5; i++) await new Promise((res) => setTimeout(res, 5));
+    await again;
+    expect(api.starts.map((s) => [s.op, ...s.args])).toEqual([["build", "--plan-only"], ["build", "--plan-only"]]);
+    expect(c.screen).toBe("plancard");
+    expect(root.querySelector("h1")!.textContent).toBe("Rebuild the game?");
+  });
   it("after a rebuild, an update's card and finished screen are the update's again", async () => {
     const { api, c, root } = await make();
     api.fixtures["build:plan"] = planOnly;
