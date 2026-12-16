@@ -84,8 +84,11 @@ def say(msg=''):
     print(msg, flush=True)
 
 
+LIFT_ONLY = False   # android/termux_build.sh numbers its own steps: these go unnumbered under it
+
+
 def step(n, msg):
-    say(f'\n=== [{n}/6] {msg}')
+    say(f'\n--- {msg}' if LIFT_ONLY else f'\n=== [{n}/6] {msg}')
 
 
 def fail(msg, code='internal', **extra):
@@ -1223,6 +1226,8 @@ def install(args):
     lift + patch, compiler, build, launcher, cleanup. Every step skips what is done already."""
     if shutil.which('git') is None:
         fail(f'git is not installed ({SETUP_NAME} normally checks this)')
+    global LIFT_ONLY
+    LIFT_ONLY = bool(args.get('lift_only'))
     cfg = load_config()
     say("Demon's Souls (USA BLUS-30443 / Europe BLES-00932 / Asia BCAS-20071 / Japan BCJS-30022) -- ps3recomp PC port setup")
     with progress.stage('game', 'image_unreadable'):
