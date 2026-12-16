@@ -573,6 +573,60 @@ pub fn last_run_events(text: &str) -> Vec<Value> {
     out
 }
 
+fn report_parts(inp: &crate::setup_report::ReportInput) -> (Option<PathBuf>, crate::setup_report::Redactor, Option<u64>) {
+    let root = kit_root(&crate::load_settings_file());
+    let image = Some(inp.image.trim()).filter(|s| !s.is_empty()).map(PathBuf::from);
+    let red = crate::setup_report::redactor(root.as_deref(), image.as_deref());
+    let free = root.as_deref().and_then(crate::win::free_bytes);
+    (root, red, free)
+}
+
+/// "Copy report": the Markdown block, redacted (setup_report.rs).
+#[tauri::command]
+pub async fn setup_report(input: crate::setup_report::ReportInput) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, red, free) = report_parts(&input);
+        crate::setup_report::markdown(&input, &crate::setup_report::os_line(), &launcher_version(), free, &red)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// "Save report…": a .zip with the block, the op's log and setup_events.jsonl, all redacted.
+#[tauri::command]
+pub async fn setup_report_save(input: crate::setup_report::ReportInput, dest: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (root, red, free) = report_parts(&input);
+        let root = root.ok_or("no_kit")?;
+        let md = crate::setup_report::markdown(&input, &crate::setup_report::os_line(), &launcher_version(), free, &red);
+        let mut dest = PathBuf::from(dest.trim());
+        if !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+            dest.as_mut_os_string().push(".zip");
+        }
+        crate::setup_report::save_zip(&dest, &md, &root, &input.op, &red).map(|p| crate::s(&p))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// "Remember the key": the typed key as `game.dkey` in the game folder (cleanup keeps it), so a
+/// later run finds it. Only when the player ticks the box.
+#[tauri::command]
+pub fn setup_remember_key(key: String, folder: Option<String>) -> Result<String, String> {
+    let k: String = key.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    if k.len() != 32 || !k.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("a disc key is 32 hex digits".into());
+    }
+    let dir = match folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty()) {
+        Some(f) => PathBuf::from(f),
+        None => root_of(&crate::load_settings_file())?,
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let p = dir.join("game.dkey");
+    std::fs::write(&p, format!("{}\n", k.to_ascii_uppercase())).map_err(|e| format!("{}: {e}", p.display()))?;
+    Ok(crate::s(&p))
+}
+
 /// Start the classic launcher (Advanced > More settings), hidden from nothing: it is a window.
 #[tauri::command]
 pub fn open_classic() -> Result<(), String> {

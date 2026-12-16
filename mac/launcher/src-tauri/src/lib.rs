@@ -25,6 +25,7 @@ mod report;
 mod runner;
 mod saves;
 mod setup;
+mod setup_report;
 mod steam;
 mod steam_art;
 mod trophies;
@@ -2947,6 +2948,9 @@ pub fn run() {
             setup::setup_query,
             setup::setup_last_events,
             setup::open_classic,
+            setup::setup_report,
+            setup::setup_report_save,
+            setup::setup_remember_key,
             get_settings,
             save_settings,
             get_input_map,
