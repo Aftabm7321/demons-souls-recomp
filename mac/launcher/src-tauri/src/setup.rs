@@ -30,7 +30,6 @@ pub const OPS: &[&str] = &["bootstrap", "check", "install", "build", "update", "
 #[derive(Default)]
 pub struct SetupRun {
     pub op: String,
-    pub root: PathBuf,
     /// The bootstrap's cancel flag (before there is a child).
     pub cancel: Arc<AtomicBool>,
     pub handle: Option<runner::Handle>,
@@ -376,7 +375,7 @@ pub fn setup_start(app: AppHandle, state: State<'_, AppState>, req: StartRequest
         if state.rebuild.lock().unwrap().is_some() {
             return Err("busy:rebuild".into());
         }
-        *r = SetupRun { op: req.op.clone(), root: root.clone(), cancel: Arc::new(AtomicBool::new(false)), handle: None, active: true };
+        *r = SetupRun { op: req.op.clone(), cancel: Arc::new(AtomicBool::new(false)), handle: None, active: true };
     }
     let cancel = state.setup_run.lock().unwrap().cancel.clone();
     let app2 = app.clone();

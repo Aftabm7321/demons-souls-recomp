@@ -23,10 +23,6 @@ pub struct Splitter {
 }
 
 impl Splitter {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// The complete lines in `data` (with what came before it).
     pub fn push(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
@@ -104,6 +100,8 @@ pub struct Event {
     pub json: Value,
 }
 
+// the accessors the tests and the runner's checks use; the window reads the JSON itself
+#[cfg_attr(not(test), allow(dead_code))]
 impl Event {
     pub fn ev(&self) -> &str {
         self.json.get("ev").and_then(Value::as_str).unwrap_or("")
@@ -164,23 +162,13 @@ impl Reader {
     }
 }
 
-/// The hint the window adds to a crash: Windows' "stack buffer overrun" (0xC0000409, often an
-/// antivirus hooking the process) and "access violation" (0xC0000005, memory or antivirus).
-pub fn crash_hint(code: i64) -> Option<&'static str> {
-    match code as u32 {
-        0xC000_0409 => Some("av"),
-        0xC000_0005 => Some("memory"),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     fn lines(chunks: &[&[u8]]) -> Vec<String> {
-        let mut s = Splitter::new();
+        let mut s = Splitter::default();
         let mut out: Vec<String> = Vec::new();
         for c in chunks {
             out.extend(s.push(c).into_iter().map(|l| String::from_utf8(l).unwrap()));
@@ -212,7 +200,7 @@ mod tests {
     #[test]
     fn a_1mb_line() {
         let big = vec![b'x'; 1 << 20];
-        let mut s = Splitter::new();
+        let mut s = Splitter::default();
         assert!(s.push(&big).is_empty());
         let out = s.push(b"\n");
         assert_eq!(out.len(), 1);
@@ -221,7 +209,7 @@ mod tests {
 
     #[test]
     fn a_runaway_line_comes_in_pieces() {
-        let mut s = Splitter::new();
+        let mut s = Splitter::default();
         let out = s.push(&vec![b'y'; MAX_LINE + 10]);
         assert_eq!(out.len(), 1);
         assert_eq!(s.finish().unwrap().len(), 10);
@@ -318,12 +306,5 @@ mod tests {
             })
             .collect();
         assert_eq!(shape, ["text 1", "ev:step", "[1/2] a", "[2/2] b", "ev:done"]);
-    }
-
-    #[test]
-    fn crash_hints() {
-        assert_eq!(crash_hint(0xC000_0409u32 as i32 as i64), Some("av"));
-        assert_eq!(crash_hint(0xC000_0005), Some("memory"));
-        assert_eq!(crash_hint(1), None);
     }
 }

@@ -24,8 +24,6 @@ use std::time::{Duration, Instant};
 #[derive(Deserialize, Clone, Debug)]
 pub struct Pin {
     pub name: String,
-    #[serde(default)]
-    pub version: String,
     pub url: String,
     pub sha256: Option<String>,
     #[serde(default)]
@@ -617,7 +615,7 @@ mod tests {
         zip_with(&z, &[("tools/python.exe", b"MZ fake"), ("[Content_Types].xml", b"<x/>")]);
         let body = fs::read(&z).unwrap();
         let srv = serve(body.clone(), 0);
-        let pin = Pin { name: "Python".into(), version: "3".into(), url: srv.url.clone(), sha256: Some(sha(&body)), size_mb: Some(1), unpack: "zip".into(), dest: "deps/python".into(), exe: Some("deps/python/tools/python.exe".into()) };
+        let pin = Pin { name: "Python".into(), url: srv.url.clone(), sha256: Some(sha(&body)), size_mb: Some(1), unpack: "zip".into(), dest: "deps/python".into(), exe: Some("deps/python/tools/python.exe".into()) };
         let ev = Events::new();
         assert!(ensure(&d, "python", &pin, &ctx(&ev, None)).unwrap());
         assert_eq!(fs::read(d.join("deps/python/tools/python.exe")).unwrap(), b"MZ fake");
