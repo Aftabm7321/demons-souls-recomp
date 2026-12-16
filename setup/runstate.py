@@ -39,6 +39,11 @@ def _ls(d):
         return []
 
 
+# written by setup/build.py when xwin finished: the player accepted Microsoft's licence in this folder once (kept by
+# cleanup --deep, which deletes deps/xwin: the next build fetches it again without asking)
+LICENCE_MARK = ('deps', '.ms_licence_accepted')
+
+
 def compiler_state(root, look_for_vs=True):
     """('portable' | 'vs' | 'none', needs_licence). 'vs': Visual Studio 2022's C++ tools + an LLVM are installed
     (used as they are; nothing installed). needs_licence: the portable compiler's Microsoft CRT + SDK is not
@@ -49,7 +54,8 @@ def compiler_state(root, look_for_vs=True):
     if os.name == 'nt' and look_for_vs and not portable_mark and os.environ.get('DS_XWIN', '').strip() != '1':
         if _vs_and_llvm():
             return 'vs', False
-    return 'none', not os.path.isfile(_p(root, 'deps', 'xwin', '.ds_done'))
+    accepted = os.path.isfile(_p(root, 'deps', 'xwin', '.ds_done')) or os.path.isfile(_p(root, *LICENCE_MARK))
+    return 'none', not accepted
 
 
 def _vs_and_llvm():

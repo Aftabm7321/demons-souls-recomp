@@ -63,6 +63,11 @@ class Markers(Tree):
         touch(self.root, 'deps', 'xwin', '.ds_done')
         self.assertEqual(runstate.compiler_state(self.root), ('none', False))
 
+    def test_licence_accepted_once_survives_the_deep_cleanup(self):
+        # cleanup --deep deletes deps/xwin but keeps the mark build.py wrote when xwin finished
+        touch(self.root, 'deps', '.ms_licence_accepted')
+        self.assertEqual(runstate.compiler_state(self.root), ('none', False))
+
 
 class Stale(Tree):
     def build(self):

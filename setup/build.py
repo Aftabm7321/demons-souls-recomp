@@ -564,7 +564,11 @@ def xwin_paths(sdk):
 def licence_accepted():
     """The player accepted Microsoft's licence for the CRT + SDK: the launcher's tick (run.py
     --accept-microsoft-license sets DS_ACCEPT_MS_LICENSE=1). Then xwin gets --accept-license and asks nothing."""
-    return os.environ.get('DS_ACCEPT_MS_LICENSE', '').strip() == '1'
+    if os.environ.get('DS_ACCEPT_MS_LICENSE', '').strip() == '1':
+        return True
+    # accepted once already (xwin finished in this folder): "Remove everything but the game" deletes deps/xwin,
+    # and the next update's build fetches it again without a licence screen to tick (runstate.LICENCE_MARK)
+    return os.path.isfile(os.path.join(ROOT, 'deps', '.ms_licence_accepted'))
 
 
 def xwin_sdk():
@@ -631,6 +635,11 @@ def xwin_sdk():
         return None
     with open(mark, 'w') as f:
         f.write(f'xwin {XWIN_VERSION}\n')
+    try:   # xwin ran to its end: the player accepted the licence (the tick, or xwin's own question)
+        with open(os.path.join(ROOT, 'deps', '.ms_licence_accepted'), 'w', encoding='utf-8') as f:
+            f.write(f'{XWIN_LICENSE}\n')
+    except OSError:
+        pass
     return XWIN_DIR
 
 

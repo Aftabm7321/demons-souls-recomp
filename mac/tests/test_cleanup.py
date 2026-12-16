@@ -220,6 +220,17 @@ class Cleanup(unittest.TestCase):
         # plan() is given no key file when nobody's default applies; a custom DES_SELF_KEYS is never deleted
         self.assertNotIn(os.path.abspath(self.keys), [p for p, _ in cleanup.plan(self.root, keys_file='')])
 
+    def test_deep_deletes_the_compiler_but_keeps_the_licence_and_the_exe(self):
+        make(self.root, ['deps/llvm/x/bin/clang-cl.exe', 'deps/xwin/.ds_done', 'deps/.ms_licence_accepted',
+                         'deps/.portable_compiler', 'port/build_opt/DemonsSoulsRecomp.exe', 'port/build_opt/x.dll',
+                         'port/build_opt/built/lifted-code.patch', 'port/build_opt/obj/a.obj'])
+        self.run_cleanup(deep=True)
+        for r in ('deps/.ms_licence_accepted', 'deps/.portable_compiler', 'port/build_opt/DemonsSoulsRecomp.exe',
+                  'port/build_opt/x.dll', 'port/build_opt/built/lifted-code.patch'):
+            self.assertTrue(exists(self.root, r), 'deleted but needed: ' + r)
+        for r in ('deps/llvm', 'deps/xwin', 'port/build_opt/obj'):
+            self.assertFalse(exists(self.root, r), 'left behind: ' + r)
+
     def test_recorded_key_file_named_by_the_player_stays(self):
         # setup.py records fetch_keys.py's path; with DES_SELF_KEYS that is the player's own file
         sys.path.insert(0, os.path.join(REPO, 'setup'))

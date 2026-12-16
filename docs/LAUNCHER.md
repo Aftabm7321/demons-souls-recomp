@@ -82,6 +82,10 @@ Rules:
  "folder":{"path":"...","problem":null|"path_chars"|"path_unc","warnings":["..."]}}
 ```
 
+`needs_licence` is false once xwin finished in this folder: `deps/.ms_licence_accepted` (written by
+setup/build.py, kept by `cleanup --deep`) remembers that the player accepted Microsoft's licence, so the build
+after "Remove everything but the game" fetches the CRT + SDK again without a licence screen.
+
 ### `status` of `status`
 
 ```jsonc
