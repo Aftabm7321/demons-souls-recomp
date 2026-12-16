@@ -31,7 +31,7 @@ def mtime(p):
 
 def tree(p):
     p = Path(p)
-    return {str(f.relative_to(p)): f.read_bytes() for f in sorted(p.rglob('*')) if f.is_file()}
+    return {f.relative_to(p).as_posix(): f.read_bytes() for f in sorted(p.rglob('*')) if f.is_file()}
 
 
 class MergeTree(unittest.TestCase):
