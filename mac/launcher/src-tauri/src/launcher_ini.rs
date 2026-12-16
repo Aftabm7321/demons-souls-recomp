@@ -372,9 +372,10 @@ fn pic_value(key: &str, v: &str) -> Option<String> {
 /// The ini's keys this launcher's own UI has, into its settings (Windows: the ini wins).
 pub fn to_settings(ini: &Ini, s: &mut Settings) {
     let has = |k: &str| ini.get("launcher", k).is_some();
-    if let Some(f) = FPS.get(ini.int("fps", -1).clamp(-1, 5) as usize) {
-        s.fps = f.to_string();
-    }
+    // no line = the classic's default, which is also what Play passes (game_env): shown as that
+    s.fps = FPS[ini.int("fps", 0).clamp(0, 5) as usize].to_string();
+    s.br_souls = ini.int("boss_rush_souls", 2).clamp(1, 100).to_string();
+    s.game_lang = language(ini);
     if has("custom_fps") {
         s.custom_fps = ini.int("custom_fps", 72).clamp(31, 240) as u32;
     }
@@ -403,9 +404,6 @@ pub fn to_settings(ini: &Ini, s: &mut Settings) {
     }
     if has("random_hp") {
         s.random_hp = if ini.int("random_hp", 0) >= 1 { "own".into() } else { String::new() };
-    }
-    if has("boss_rush_souls") {
-        s.br_souls = ini.int("boss_rush_souls", 2).clamp(1, 100).to_string();
     }
     if has("coop") {
         s.coop = ["off", "host", "join"][ini.int("coop", 0).clamp(0, 2) as usize].into();
@@ -504,6 +502,12 @@ pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
     }
     let mut put = |k: &str, v: String| ini.set("launcher", k, &v);
     let b = |x: bool| if x { "1".to_string() } else { "0".to_string() };
+    if old.game_lang != new.game_lang {
+        // a translations.py choice id, as the classic launcher writes it
+        let id = new.game_lang.trim();
+        let ok = !id.is_empty() && id.len() <= 16 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        put("language", if ok { id.to_string() } else { "en".to_string() });
+    }
     if old.fps != new.fps {
         put("fps", FPS.iter().position(|f| *f == new.fps).unwrap_or(3).to_string());
     }
@@ -755,6 +759,7 @@ mod tests {
     fn every_classic_variable_is_mapped() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../project/launcher/launcher.cpp");
         let Ok(text) = std::fs::read_to_string(&src) else { return };
+        let text = text.replace("\r\n", "\n"); // a CRLF checkout (the release runner)
         let start = text.find("static wstring game_env(").expect("game_env in launcher.cpp");
         let body = &text[start..start + text[start..].find("\n}\n").unwrap()];
         let mut names = Vec::new();
@@ -909,5 +914,24 @@ mod tests {
         sync_changes(&s, &off, &mut ini2);
         assert_eq!(ini2.get("launcher", "extra").as_deref(), Some("LD_PSO_ASYNC=0"));
         assert_eq!(env_map(&ini2, &[])["LD_GPU_WARM"], None);
+    }
+}
+
+#[cfg(test)]
+mod windows_defaults {
+    use super::*;
+
+    #[test]
+    fn no_line_shows_what_play_passes_and_the_language_is_kept() {
+        let mut s = Settings::default();
+        to_settings(&Ini::default(), &mut s);
+        assert_eq!((s.fps.as_str(), s.br_souls.as_str(), s.game_lang.as_str()), ("auto", "2", "en"));
+        let mut new = s.clone();
+        new.game_lang = "fr".into();
+        new.fps = "60".into();
+        let mut ini = Ini::default();
+        sync_changes(&s, &new, &mut ini);
+        assert_eq!(ini.get("launcher", "language").as_deref(), Some("fr"));
+        assert_eq!(ini.get("launcher", "fps").as_deref(), Some("3"));
     }
 }

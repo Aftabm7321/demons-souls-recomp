@@ -339,7 +339,7 @@ describe("the update: three processes", () => {
     await c.open();
     await c.query("status", []); // a query before: the heading must still be the update's
     const u = c.update();
-    expect(root.querySelector("h2")!.textContent).toBe("Update now");
+    expect(root.querySelector("h2")!.textContent).toBe("Updating Demon's Souls");
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5));
     await u;
     expect(c.screen).toBe("plancard");

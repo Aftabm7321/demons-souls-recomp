@@ -213,11 +213,11 @@
                 <option value="window" data-i18n="settings.screenShapeWindow">Formato da janela</option>
               </select>
             </div>
-            <div class="opt" data-feature="PS3_DISPLAY">
+            <div class="opt" data-feature="PS3_DISPLAY" data-os="macos linux">
               <span class="opt-text"><label class="opt-label" for="display" data-i18n="settings.screen">Tela</label><span class="hint" data-i18n="settings.screenHint"></span></span>
               <select id="display"></select>
             </div>
-            <label class="opt" data-feature="PS3_VSYNC">
+            <label class="opt" data-feature="PS3_VSYNC" data-os="macos linux">
               <span class="opt-text"><span class="opt-label" data-i18n="settings.vsync"></span><span class="hint" data-i18n="settings.vsyncHint"></span></span>
               <span class="switch"><input id="vsync" type="checkbox" /><i></i></span>
             </label>
@@ -230,7 +230,7 @@
                 <option value="quality" data-i18n="settings.presetQuality">Qualidade</option>
               </select>
             </div>
-            <label class="opt" data-feature="PS3RECOMP_METAL_FPS">
+            <label class="opt" data-feature="PS3RECOMP_METAL_FPS" data-os="macos linux">
               <span class="opt-text"><span class="opt-label" data-i18n="settings.showFpsShort"></span><span class="hint" data-i18n="settings.showFpsHint"></span></span>
               <span class="switch"><input id="show-fps" type="checkbox" /><i></i></span>
             </label>
@@ -277,7 +277,7 @@
             <!-- no FFmpeg (the movies are skipped): said on the card, not only in the tooltip -->
             <p id="ffmpeg-warn" class="small warn-text card-warn hidden"></p>
             <label class="opt" data-feature="DES_SKIP_INTRO">
-              <span class="opt-text"><span class="opt-label"><span data-i18n="settings.skipIntro"></span> <span class="pill warn" data-i18n="ui.untested">não testado no Mac</span></span><span class="hint" data-i18n="settings.skipIntroHint"></span></span>
+              <span class="opt-text"><span class="opt-label"><span data-i18n="settings.skipIntro"></span> <span class="pill warn" data-os="macos" data-i18n="ui.untested">não testado no Mac</span></span><span class="hint" data-i18n="settings.skipIntroHint"></span></span>
               <span class="switch"><input id="skip-intro" type="checkbox" /><i></i></span>
             </label>
           </div>
@@ -446,7 +446,7 @@
           <details class="card more" id="more-window">
             <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.window">Janela e sistema</span><span class="more-desc" data-os="macos linux" data-i18n="more.windowDesc"></span><span class="more-desc" data-os="windows" data-i18n="more.windowDescWin"></span></summary>
             <div class="more-body">
-              <label class="opt" data-feature="PS3_WINDOW_ICON">
+              <label class="opt" data-feature="PS3_WINDOW_ICON" data-os="macos linux">
                 <span class="opt-text"><span class="opt-label" data-i18n="settings.gameWindowIcon"></span><span class="hint" data-i18n="settings.gameWindowIconHint"></span></span>
                 <span class="switch"><input id="game-window-icon" type="checkbox" /><i></i></span>
               </label>
@@ -502,7 +502,7 @@
             </div>
           </details>
 
-          <details class="card more" id="more-media" data-hide-if-off>
+          <details class="card more" id="more-media" data-hide-if-off data-os="macos linux">
             <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.media">Arquivos de vídeo e áudio</span><span class="more-desc" data-i18n="more.mediaDesc"></span></summary>
             <div class="more-body">
               <div data-feature="PS3RECOMP_FFMPEG_AVCODEC">
@@ -518,7 +518,12 @@
           <details class="card more" id="more-mods">
             <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="sec.mods">Mods / pacotes de texturas</span><span class="more-desc" data-i18n="more.modsDesc"></span></summary>
             <div class="more-body">
-              <div id="mods-section" data-feature="PS3_MODS_DIR">
+              <div data-os="windows">
+                <p class="hint" data-i18n="mods.leadWin"></p>
+                <div class="row sub-row"><button id="mods-open-win" data-i18n="mods.open">Abrir pasta de mods</button><button id="textures-open-win" class="link" data-i18n="mods.texturesWin"></button></div>
+                <p id="mods-win-msg" class="small warn-text"></p>
+              </div>
+              <div id="mods-section" data-feature="PS3_MODS_DIR" data-os="macos linux">
                 <div class="section-head more-tools">
                   <p class="hint grow" data-i18n="mods.lead"></p>
                   <span class="row"><button id="mods-refresh" class="link" data-i18n="mods.refresh">Atualizar</button><button id="mods-open" class="link" data-i18n="mods.open">Abrir pasta de mods</button></span>
@@ -559,7 +564,13 @@
           <details class="card more" id="more-trouble">
             <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.trouble">Solução de problemas</span><span class="more-desc" data-i18n="more.troubleDesc"></span></summary>
             <div class="more-body">
-              <div class="card" id="report-card">
+              <div class="card" data-os="windows">
+                <h3 class="card-title" data-i18n="report.winTitle"></h3>
+                <p class="hint" data-i18n="report.winHint"></p>
+                <div class="row"><button id="report-win" class="primary" data-i18n="report.winGo"></button></div>
+                <p id="report-win-msg" class="small warn-text"></p>
+              </div>
+              <div class="card" id="report-card" data-os="macos linux">
                 <h3 class="card-title" data-i18n="report.title">Modo de depuração</h3>
                 <p class="hint" id="report-hint"></p>
                 <div class="row">
@@ -569,7 +580,7 @@
                 <p id="report-state" class="small muted"></p>
                 <p id="report-msg" class="small"></p>
               </div>
-              <section class="section">
+              <section class="section" data-os="macos linux">
                 <div class="section-head">
                   <h2 data-i18n="report.sessions">Sessões de depuração</h2>
                   <button id="report-refresh" class="link" data-i18n="report.refresh">Atualizar</button>
@@ -594,7 +605,7 @@
                   <code id="glog-path" class="path grow"></code>
                   <button id="glog-copy" class="link" data-i18n="log.copy">Copiar</button>
                   <button id="glog-open" class="link" data-i18n="log.open">Mostrar no Finder</button>
-                  <button id="glog-sessions" class="link" data-i18n="log.sessions">Sessões anteriores</button>
+                  <button id="glog-sessions" class="link" data-os="macos linux" data-i18n="log.sessions">Sessões anteriores</button>
                 </div>
                 <pre id="glog" class="log tall"></pre>
                 <p id="glog-state" class="small muted"></p>
@@ -606,7 +617,7 @@
                   <span class="opt-text"><span class="opt-label" data-i18n="logopt.padLog"></span><span class="hint" data-i18n="logopt.padLogHint"></span></span>
                   <span class="switch"><input id="pad-log" type="checkbox" /><i></i></span>
                 </label>
-                <div class="opt" data-feature="PS3_STALL_SAMPLE">
+                <div class="opt" data-feature="PS3_STALL_SAMPLE" data-os="macos linux">
                   <span class="opt-text"><label class="opt-label" for="stall-sample" data-i18n="logopt.stall">Relatório de travadas</label><span class="hint" data-i18n="logopt.stallHint"></span></span>
                   <select id="stall-sample">
                     <option value="0" data-i18n="settings.off">Desligado</option>
@@ -714,7 +725,15 @@
           <span class="autosave-chip" data-i18n="ui.appliesNext">Vale no próximo Jogar</span>
         </header>
 
-        <section class="section" id="controls-test" data-feature="PS3_INPUT_MAP">
+        <section class="section" data-os="windows">
+          <h2 data-i18n="controls.bindings">Botões</h2>
+          <p class="hint" data-i18n="controls.winHint"></p>
+          <table class="bindings"><tbody id="win-keys"></tbody></table>
+          <div class="row sub-row"><button id="win-keys-change" class="primary" data-i18n="controls.winChange"></button></div>
+          <p id="win-keys-msg" class="small warn-text"></p>
+        </section>
+
+        <section class="section" id="controls-test" data-feature="PS3_INPUT_MAP" data-os="macos linux">
           <div class="section-head">
             <h2 data-i18n="controls.bindings">Botões</h2>
             <button id="controls-reset" class="link" data-i18n="controls.reset">Restaurar padrões</button>
@@ -750,7 +769,7 @@
           </div>
         </section>
 
-        <section class="section" data-feature="PS3_INPUT_MODE">
+        <section class="section" data-feature="PS3_INPUT_MODE" data-os="macos linux">
           <h2 data-i18n="sec.input">Entrada</h2>
           <div class="opt">
             <span class="opt-text"><label class="opt-label" for="input-mode" data-i18n="settings.inputMode">O que controla o jogo</label><span class="hint" data-i18n="settings.inputModeHint"></span></span>
@@ -762,7 +781,7 @@
           </div>
         </section>
 
-        <section class="section" data-feature="PS3_MOUSE">
+        <section class="section" data-feature="PS3_MOUSE" data-os="macos linux">
           <h2 data-i18n="settings.mouse">Mouse</h2>
           <label class="opt">
             <span class="opt-text"><span class="opt-label" data-i18n="settings.mouseOn"></span><span class="hint" data-i18n="settings.mouseOnHint"></span></span>
@@ -840,7 +859,7 @@
             <p class="lead" data-i18n="page.updates"></p>
           </div>
         </header>
-        <div class="card">
+        <div class="card" data-os="macos linux">
           <h3 class="card-title" data-i18n="update.sources">Fontes do port</h3>
           <div id="src-info" class="update-info"></div>
           <div class="row">
@@ -849,7 +868,7 @@
             <button id="update-check" data-i18n="update.check">Procurar de novo</button>
           </div>
         </div>
-        <div class="card" style="margin-top: 16px">
+        <div class="card" style="margin-top: 16px" data-os="macos linux">
           <h3 class="card-title" data-i18n="update.app">Este app</h3>
           <div id="app-info" class="update-info"></div>
           <div class="row"><button id="app-open" class="primary hidden" data-i18n="update.open">Ver a versão nova</button></div>
@@ -874,7 +893,7 @@
             <p data-i18n="unsupported.body"></p>
           </div>
 
-          <div id="card-prereqs" class="card step">
+          <div id="card-prereqs" class="card step" data-os="macos linux">
             <div class="row step-head">
               <span class="step-no">1</span>
               <h2 data-i18n="prereq.title">Requisitos deste computador</h2>

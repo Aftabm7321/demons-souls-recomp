@@ -542,7 +542,7 @@ fn moved_kit_is_followed() {
 
 #[test]
 fn play_tells_play_bat_the_build_was_checked() {
-    let e: BTreeMap<&str, &str> = play_base_env().into_iter().collect();
+    let e: BTreeMap<&str, &str> = play_base_env(true).into_iter().collect();
     assert_eq!(e["DES_LAUNCHER"], "1");
     if platform::OS == platform::Os::Windows {
         assert_eq!(e["DES_BUILD_CHECKED"], "1");
@@ -629,4 +629,24 @@ fn the_randomiser_run_goes_with_play_only() {
     s.extra_env.clear();
     s.game_copy = "bossrush".into();
     assert_eq!(run_env(&s, Some(3)), None);
+}
+
+#[test]
+fn saves_follow_the_game_choice() {
+    let port = std::env::temp_dir().join(format!("ds-saveroot-{}", std::process::id()));
+    fs::create_dir_all(port.join("random/runs/3/gamedata")).unwrap();
+    fs::write(port.join("random/last.txt"), "3").unwrap();
+    let mut s = Settings::default();
+    assert_eq!(save_root(&s, &port, None), (String::new(), port.join("gamedata")));
+    s.game_copy = "bossrush".into();
+    assert_eq!(save_root(&s, &port, None).1, port.join("bossrush").join("gamedata"));
+    s.game_copy = "random".into();
+    assert_eq!(save_root(&s, &port, None), ("-random-3".into(), port.join("random").join("runs").join("3").join("gamedata")));
+    assert_eq!(save_root(&s, &port, Some(4)).0, "-random-4");
+    s.game_copy = "game".into();
+    s.coop = "host".into();
+    assert_eq!(save_root(&s, &port, None).1, port.join("gamedata"));
+    fs::create_dir_all(port.join("coop/gamedata")).unwrap();
+    assert_eq!(save_root(&s, &port, None).0, "-coop");
+    let _ = fs::remove_dir_all(&port);
 }

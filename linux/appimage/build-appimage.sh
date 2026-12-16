@@ -186,7 +186,7 @@ cp "$SRC/SOURCES.txt" "$LIC/SOURCES.txt"
 say "this repo's scripts and patches"
 mkdir -p "$SHARE"
 (cd "$REPO" && git ls-files -z --cached --others --exclude-standard -- \
-    setup tools patches project linux docs README.md LICENSE .gitattributes) |
+    setup tools patches project linux docs fonts README.md LICENSE .gitattributes) |
   while IFS= read -r -d '' f; do
     [ -f "$REPO/$f" ] || continue
     mkdir -p "$SHARE/$(dirname "$f")"

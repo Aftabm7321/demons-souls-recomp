@@ -123,6 +123,7 @@ Settings for `mac/play.sh` on its own, as environment variables:
 | `DES_LOG_DIR=<dir>` | where the two logs go (default `logs/`) |
 | `DES_GAME=game_remaster` | the PC Remaster mod's copy instead of `game/` |
 | `DES_BOSS_RUSH=1` | boss rush mode: its own copy of the game (`game_bossrush`, hard links) and its own saves (`bossrush/`); `DES_BR_SOULS=2`, `3`, `5` or `10` multiplies the souls (the launcher picks 2x unless you choose) |
+| `DES_RANDOM=items`, `enemies`, `both` | the Randomiser (its own copy, `game_random`); `DES_RANDOM_RUN=<n>` picks the run (each has its own seed and saves), `DES_RANDOM_SEED=<text>` or `new` another seed, `DES_RANDOM_HP=own` leaves enemies their own HP. Not with boss rush |
 | `DES_GOD=1`, `DES_SKIP_INTRO=1` | god mode from the start; straight to PRESS START |
 | `DES_EASY=1`, `DES_EASY_DAMAGE=<1-99>` | Easy mode: attacks that hit you take half as much HP (or that percent; NOTES fix 164) |
 | `DES_OMNIROLL=1` | locked-on rolls follow the stick (the OmniRoll mod, built in; NOTES fix 165) |

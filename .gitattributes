@@ -9,3 +9,7 @@
 *.cmake text eol=lf
 *.yml   text eol=lf
 linux/appimage/AppRun text eol=lf
+# Run by sh / zsh on the Mac and Linux from a release ZIP (made on a Windows runner): LF, or "bad interpreter"
+android/gradlew text eol=lf
+*.command text eol=lf
+*.zsh     text eol=lf

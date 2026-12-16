@@ -5890,6 +5890,15 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       classic launcher compiles. Not checked: any launcher window, a playthrough, Linux, macOS (launcher.m not
       compiled).
 
+261. **Pre-release audit of the new launcher and the downloads (2026-12-16):** on Windows, Play and the saves use
+     the launcher's own folder; a status query needs Python only (an install from before `deps/python` was never
+     offered a rebuild); an update stopped half-way stays pending; the Language box writes launcher.ini `language`
+     and installs the translation before Play; the Saves page and the backup before Play follow the Game choice
+     (boss rush, each Randomiser run, co-op; each with its own backups folder); rows the Windows build does not
+     have are hidden, with Windows cards for mods, keys and Report a problem. Release CI: the launcher_ini test
+     on a CRLF checkout; every ZIP keeps `linux/native/input.toml` (android/push_game.sh) and LF scripts. Not run:
+     the workflow itself, the window on screen, a Mac.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

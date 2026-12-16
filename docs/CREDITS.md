@@ -45,7 +45,7 @@ systemdlul, TipeddZer0, TruePCgamer, Unsung729, Uptodown286, XotheYT, zackcage6.
 - **Omnidirectional Roll** by hamzafallahi (MIT), carried as C code.
   https://github.com/hamzafallahi/DeS-OmniRoll
 - **Tools:** LLVM / clang, xwin (the Windows SDK for the portable build), CMake, Ninja, Python with
-  cryptography, zstandard and Pillow, 7-Zip, Git; Tauri for the Mac launcher.
+  cryptography, zstandard and Pillow, 7-Zip, Git; Tauri for the Windows and Mac launchers.
 
 Demon's Souls is © Sony Interactive Entertainment / FromSoftware. This project is not affiliated with or endorsed
 by them and contains none of their files.

@@ -44,12 +44,12 @@ pub fn kit_root(st: &crate::Settings) -> Option<PathBuf> {
         return Some(PathBuf::from(set));
     }
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        if paths::is_kit(&dir) {
-            return Some(dir);
-        }
-        // a folder SETUP copied the kit to (MOVED_TO.txt)
+        // a folder SETUP copied the kit to (MOVED_TO.txt): that one is the install
         if let Some(to) = crate::moved_to(&dir).filter(|p| paths::is_kit(p)) {
             return Some(to);
+        }
+        if paths::is_kit(&dir) {
+            return Some(dir);
         }
     }
     std::env::var_os("DES_ROOT").map(PathBuf::from).filter(|p| paths::is_kit(p))
@@ -501,26 +501,39 @@ impl runner::Sink for Collect {
 /// A quick op run to its end (check, status, update --check: read-only; image: the offer to delete the
 /// disc image, and `--trash` doing it); its events are returned instead of streamed. Needs Python (`python_missing` until the bootstrap ran).
 #[tauri::command]
-pub async fn setup_query(op: String, args: Vec<String>, disc_key: Option<String>) -> Result<QueryResult, String> {
+pub async fn setup_query(app: AppHandle, op: String, args: Vec<String>, disc_key: Option<String>) -> Result<QueryResult, String> {
     if !matches!(op.as_str(), "check" | "status" | "update" | "image") || (op == "update" && !args.iter().any(|a| a == "--check")) {
         return Err(format!("{op}: not a query"));
     }
     check_args(&op, &args)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = root_of(&crate::load_settings_file())?;
+    // Play skips PLAY.bat's own stale test only after a status that really answered
+    let is_status = op == "status";
+    if is_status {
+        app.state::<AppState>().status_seen.store(false, Ordering::SeqCst);
+    }
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let st = crate::load_settings_file();
+        let root = root_of(&st)?;
         let fake = cfg!(debug_assertions) && std::env::var_os("DS_BACKEND_CMD").is_some();
-        if !fake && !bootstrap::missing(&root).is_empty() {
+        // a query needs Python only (run.py status / check / update --check are standard library;
+        // Git may be the PC's own)
+        if !fake && runner::backend_python(&root).is_none() {
             return Err("python_missing".to_string());
         }
         let mut a = vec![op.clone()];
         a.extend(args);
         a.extend(["--progress".to_string(), "jsonl".to_string()]);
         let (program, argv) = runner::backend_argv(&root, &a);
+        let mut env = child_env(disc_key.as_deref());
+        // "Keep my build after updates": run.py status reports it from this variable
+        if st.no_rebuild {
+            env.push(("DES_NO_REBUILD".to_string(), "1".to_string()));
+        }
         let spec = runner::Spec {
             program,
             args: argv,
             cwd: root.clone(),
-            env: child_env(disc_key.as_deref()),
+            env,
             env_remove: vec!["DS_DISC_KEY".into(), "PYTHONHOME".into(), "PYTHONPATH".into()],
             low_priority: false,
             // a query never cancels a run: its own file, never logs/cancel.request
@@ -533,11 +546,15 @@ pub async fn setup_query(op: String, args: Vec<String>, disc_key: Option<String>
             h.kill();
             let _ = rx.recv_timeout(Duration::from_secs(10));
         }
-        let out = std::mem::take(&mut *sink.out.lock().unwrap());
+        let out: QueryResult = std::mem::take(&mut *sink.out.lock().unwrap());
         Ok(out)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    if is_status && out.events.iter().any(|e| e["ev"] == "status") {
+        app.state::<AppState>().status_seen.store(true, Ordering::SeqCst);
+    }
+    Ok(out)
 }
 
 /// The last run's events from logs/setup_events.jsonl (from its `hello` on): the Resume screen

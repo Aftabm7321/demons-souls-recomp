@@ -156,12 +156,13 @@ jobs:
           launcher = open('tauri/DemonsSoulsLauncher.exe', 'rb').read()
           classic = open('out/DemonsSoulsLauncher-classic.exe', 'rb').read()
           assert b'WebView2' in launcher and b'WebView2' not in classic   # copy_to_root.cmake's test
+          PAD_MAP = 'linux/native/input.toml'   # android/push_game.sh pushes it from every download
           def is_bat(p): return '/' not in p and p.lower().endswith('.bat')
           plats = {
               'Windows': ('DemonsSoulsRecomp-%s-Windows.zip' % tag,
-                          lambda p: not p.startswith(('linux/', 'mac/'))),
+                          lambda p: p == PAD_MAP or not p.startswith(('linux/', 'mac/'))),
               'macOS':   ('DemonsSoulsRecomp_%s-macOS.zip' % tag,
-                          lambda p: not p.startswith('linux/') and not is_bat(p)),
+                          lambda p: (p == PAD_MAP or not p.startswith('linux/')) and not is_bat(p)),
               'Linux':   ('DemonsSoulsRecomp_%s-Linux.zip' % tag,
                           lambda p: (not p.startswith('mac/') or p == 'mac/setup_steps.py') and not is_bat(p)),
           }
@@ -187,11 +188,14 @@ jobs:
                       'macOS':   ['mac/install.sh', 'mac/play.sh', 'setup/setup.py'],
                       'Linux':   ['linux/native/install.sh', 'linux/native/play.sh', 'linux/play.sh', 'linux/setup.sh',
                                   'mac/setup_steps.py', 'setup/setup.py']}[plat]
+              must += ['android/push_game.sh', PAD_MAP]
+              crlf = [r for r, _, data in out if data.startswith(b'#!') and b'\r\n' in data.split(b'\n', 1)[0] + b'\n']
+              assert not crlf, (plat, 'scripts with CRLF line ends', crlf)
               missing = [m for m in must + ['patches/ps3recomp-local.patch', 'patches/lifted-code.patch', 'VERSION']
                          if m not in rel]
               assert not missing, (plat, missing)
               wrong = {'Windows': ('linux/', 'mac/'), 'macOS': ('linux/',), 'Linux': ('mac/launcher',)}[plat]
-              assert not [r for r in rel if r.startswith(wrong)], plat
+              assert not [r for r in rel if r.startswith(wrong) and r != PAD_MAP], plat
               print('%-8s %-45s %5d files, dated %s' % (plat, name, len(names), when))
           '@ | Set-Content platform_zips.py
           python platform_zips.py

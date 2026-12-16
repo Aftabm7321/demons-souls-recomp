@@ -16,7 +16,7 @@ export const tauriApi: Api = {
   invoke: (cmd, args) => invoke(cmd, args),
   listen: (event, cb) => listen(event, (e) => cb(e.payload as never)),
   pickFile: async () => {
-    const p = await open({ multiple: false, directory: false, filters: [{ name: "Disc image / key", extensions: ["iso", "zip", "dkey", "key"] }, { name: "*", extensions: ["*"] }] });
+    const p = await open({ multiple: false, directory: false, filters: [{ name: st("setup.fileFilter"), extensions: ["iso", "zip", "dkey", "key"] }, { name: "*", extensions: ["*"] }] });
     return typeof p === "string" ? p : null;
   },
   pickFolder: async () => {

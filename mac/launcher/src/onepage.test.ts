@@ -3,7 +3,7 @@
 // the words of every section.
 import { describe, expect, it } from "vitest";
 import html from "../index.html?raw";
-import { STRINGS } from "./i18n";
+import { Key, STRINGS, setLang, setOs, t } from "./i18n";
 import { VIEWS, resolveGo, withOpen } from "./nav";
 
 // (the head's stylesheet and script are left out: happy-dom would try to load them)
@@ -202,5 +202,30 @@ describe("the classic launcher's Windows-only choices (launcher.ini)", () => {
       expect(STRINGS.en[k as keyof typeof STRINGS.en], k).toBeTruthy();
       expect(STRINGS.ptBR[k as keyof typeof STRINGS.en], k).toBeTruthy();
     }
+  });
+});
+
+describe("Windows (the build has no SDL, Metal or texture packs)", () => {
+  it("hides those rows there and offers its own cards", () => {
+    for (const id of ["vsync", "display", "show-fps", "game-window-icon", "mods-section", "input-mode", "mouse-on", "stall-sample", "controls-test", "report-card"])
+      expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("macos linux");
+    for (const id of ["mods-open-win", "textures-open-win", "report-win", "win-keys", "win-keys-change"])
+      expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("windows");
+  });
+
+  it("says nothing about the Mac in the words it shows", () => {
+    setOs("windows");
+    const bad: string[] = [];
+    const shown = Array.from(doc.querySelectorAll<HTMLElement>("[data-i18n]")).filter((e) => !e.closest("[data-os]") || /windows/.test(e.closest("[data-os]")!.getAttribute("data-os")!));
+    for (const l of ["en", "pt-BR"] as const) {
+      setLang(l);
+      for (const e of shown) {
+        const s = t(e.dataset.i18n as Key);
+        if (/\bMac\b|macOS|mac\/|Cmd\b|FFmpeg|SDL2/.test(s) && !/libav|credits|^unsupported\./.test(e.dataset.i18n!)) bad.push(`${l} ${e.dataset.i18n}: ${s}`);
+      }
+    }
+    setLang("en");
+    setOs("macos");
+    expect(bad).toEqual([]);
   });
 });

@@ -21,9 +21,9 @@ Discord, and a special thanks to zackcage6, who has been an immense help in test
 - **Extras:** boss rush, an item and enemy randomiser, Easy mode, god mode, OmniRoll, mana regen, texture packs, model import, and an Arabic
   translation.
 - **HDR10 output (Windows):** on an HDR screen with Windows HDR on, the launcher's **HDR output** setting
-  (Advanced, Picture filters) sends the game in HDR10; dark places stay readable the way Windows HDR shows them.
+  (Play page, More picture options) sends the game in HDR10; dark places stay readable the way Windows HDR shows them.
 - **Trophies:** the game's own PS3 trophies pop up in the game when you earn one (icon, grade and name, with
-  the Platinum awarded once you have the rest), and the launcher's **Trophies** page lists them all.
+  the Platinum awarded once you have the rest), and the launcher's **Saves & trophies** page lists them all.
 - **Seamless co-op (experimental):** two players in one world, hosted from the launcher,
   with no official servers. See [docs/COOP.md](docs/COOP.md).
 
@@ -117,12 +117,6 @@ for updates at start; **Update now** downloads the new version, shows what has t
 the window. Game files, saves and settings (`launcher.ini`, shared with the classic launcher) are kept.
 `SETUP.bat` and `BUILD.bat` still work from a console for those who prefer it, with the same steps.
 
-If something fails, the window says what and offers **Try again** (finished steps are skipped) and **Copy report**.
-Closing the window mid-setup asks first; the next start offers **Continue**. **Updating:** the launcher checks
-for updates at start; **Update now** downloads the new version, shows what has to be recompiled and builds it in
-the window. Game files, saves and settings (`launcher.ini`, shared with the classic launcher) are kept.
-`SETUP.bat` and `BUILD.bat` still work from a console for those who prefer it, with the same steps.
-
 <details><summary>What SETUP does</summary>
 
 | step | what | time* |
@@ -180,7 +174,9 @@ A native arm64 build on Metal, by erikomis. It plays smoothly but is behind on s
    `DES_ISO="/path/to/image.iso" mac/install.sh` (a Redump image also needs `DES_KEY=<32 hex digits or the .dkey>`).
    After a failure, run it again: it continues where it stopped.
 3. Play with `mac/play.sh`. There is no on-screen keyboard yet: `DES_NAME=<name> mac/play.sh` names your
-   character. `mac/launcher/` has a desktop app that does all of this without a terminal; its **Install into**
+   character. `mac/launcher/` has a desktop app that does all of this without a terminal. It is not in the
+   download as an app: build it once with `cd mac/launcher && npm ci && npm run tauri build` (Node 20+, Rust and
+   the Xcode Command Line Tools; the `.app` is in `src-tauri/target/release/bundle/`). Its **Install into**
    picks the folder (another drive, for example; the default is `~/Library/Application Support/demons-souls-recomp`).
 
 Controls and what is still missing: [docs/MACOS.md](docs/MACOS.md).
@@ -198,7 +194,7 @@ Guide: [docs/ANDROID.md](docs/ANDROID.md).
 ## Play
 
 Start **`DemonsSoulsLauncher.exe`** and press **PLAY**. The launcher holds every option and saves them in
-`launcher.ini`; *Extra settings* takes any `NAME=value` switch, and `--play` starts the game straight away (for a
+`launcher.ini`; *Extra variables* (under Troubleshooting) takes any `NAME=value` switch, and `--play` starts the game straight away (for a
 shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 
 | launcher option | switch | what it does |
@@ -206,9 +202,9 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 | *Frame rate* | `DES_FPS=30\|50\|60\|unlimited\|31-240` | Auto = an even rate for your screen (60 on 60/120/240 Hz, 50 on 100, 72 on 144). Game speed is right at any rate |
 | *G-Sync / FreeSync* | `DES_VRR=1` | lets a variable-refresh monitor follow the frames; leave it off on other screens (tearing) |
 | *Resolution* | `DES_RES_SCALE=0.5\|0.6667\|1.25\|1.5\|2\|3\|4` | the size the game is drawn at: 360p (`0.5`) and 480p (`0.6667`) below 1280x720 for weak GPUs and handhelds, above it 1.5 = 1080p, 2 = 1440p; *Sharper shadows* = `LD_RES_SCALE_SHADOW=1` (above 1x only). The launcher writes these as numbers, so a game build from before 360p / 480p just stays at 1x |
-| *Window size* (Advanced) | `DES_SIZE=<width>x<height>` | the size the window opens at, in real pixels (not changed by Windows display scaling): nothing set = 1280x720 (made larger by the display scaling, as before); the 4:3 sizes 640x480, 800x600, 960x720, 1024x768, 1280x960, 1440x1080, the Steam Deck's 1280x800, and 1600x900, 1920x1080, 2560x1440 |
-| *Picture shape* (Advanced) | `DES_ASPECT=letterbox\|stretch\|crop` | what the 16:9 picture does in a window of another shape: nothing set = letterbox on Windows (all of it, black bars; native Linux and the Deck fill the window = stretch, `DES_ASPECT=letterbox` for the bars), stretch fills the window, crop fills it and cuts the edges |
-| *Upscale filter* (Advanced) | `DES_UPSCALE=nearest` | how the picture is enlarged to the window: nothing set = smooth, nearest = hard square pixels |
+| *Window size* | `DES_SIZE=<width>x<height>` | the size the window opens at, in real pixels (not changed by Windows display scaling): nothing set = 1280x720 (made larger by the display scaling, as before); the 4:3 sizes 640x480, 800x600, 960x720, 1024x768, 1280x960, 1440x1080, the Steam Deck's 1280x800, and 1600x900, 1920x1080, 2560x1440 |
+| *Picture shape* | `DES_ASPECT=letterbox\|stretch\|crop` | what the 16:9 picture does in a window of another shape: nothing set = letterbox on Windows (all of it, black bars; native Linux and the Deck fill the window = stretch, `DES_ASPECT=letterbox` for the bars), stretch fills the window, crop fills it and cuts the edges |
+| *Upscale filter* (More picture options) | `DES_UPSCALE=nearest` | how the picture is enlarged to the window: nothing set = smooth, nearest = hard square pixels |
 | *Game* | `DES_GAME=game_remaster\|game_mod`, `DES_BOSS_RUSH=1`, `DES_RANDOM=items\|enemies\|both` | the PC Remaster mod, your imported models, [boss rush](#boss-rush) or the [randomiser](#randomiser) |
 | *Skip the intro* | `DES_SKIP_INTRO=1` | starts at PRESS START; story movies still play |
 | *QoL Fixes: Easy mode* | `DES_EASY=1` | hits take half your HP (F7 in game; `DES_EASY_DAMAGE=1-99` sets the percent) |
@@ -216,7 +212,7 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 | *QoL Fixes: OmniRoll* | `DES_OMNIROLL=1` | locked on, you roll where the stick points instead of in 4 directions ([mods](#mods)) |
 | *Dump textures* | `LD_TEX_DUMP=1` | saves every texture drawn, for texture packs |
 | *Smooth GPU power* | `LD_GPU_WARM=2` (1-4) | only if your PC switches off while the port runs: keeps the GPU's power draw steady |
-| *Picture filters* (Advanced) | `PS3_AA=fxaa\|smaa`, `PS3_SHARPEN=0-1`, `PS3_VIBRANCE=-1-1`, `PS3_CONTRAST=0.5-1.5`, `PS3_LUT_PRESET=warm\|cool\|film\|vivid`, `PS3_VIGNETTE=0-1`, `PS3_GRAIN=0-1`, `PS3_ANISO=2-16` | anti-aliasing (FXAA or SMAA), sharpening (AMD CAS), colour and texture filtering; the same switches on Windows, Linux and the Mac. Your own ReShade-style LUT: `PS3_LUT=<file.png>` (1024x32), `PS3_LUT_STRENGTH=0-1`; a gamma override: `PS3_DISPLAY_GAMMA=0.5-1.5` |
+| *Picture filters* (More picture options) | `PS3_AA=fxaa\|smaa`, `PS3_SHARPEN=0-1`, `PS3_VIBRANCE=-1-1`, `PS3_CONTRAST=0.5-1.5`, `PS3_LUT_PRESET=warm\|cool\|film\|vivid`, `PS3_VIGNETTE=0-1`, `PS3_GRAIN=0-1`, `PS3_ANISO=2-16` | anti-aliasing (FXAA or SMAA), sharpening (AMD CAS), colour and texture filtering; the same switches on Windows, Linux and the Mac. Your own ReShade-style LUT: `PS3_LUT=<file.png>` (1024x32), `PS3_LUT_STRENGTH=0-1`; a gamma override: `PS3_DISPLAY_GAMMA=0.5-1.5` |
 
 Window size, picture shape and the upscale filter need a game build that has them; an older build ignores them.
 Also: `DES_MOVIES=0` skips movies, `DES_FULLSCREEN=1` starts fullscreen, `DES_CUT_BLEND=0` restores the 30 fps
@@ -344,10 +340,18 @@ Pictures with text (NOW LOADING, YOU DIED, area titles) are still English.
 
 Packs and models are the game's art; share them only where that is allowed.
 
+## Experimental: mod menu and true aspect ratio (native Linux, USA disc)
+
+Set as environment variables for `linux/native/play.sh`:
+
+- `DES_MODMENU=1`: an in-game menu, opened with **F10** or **Select + L3**. Not with boss rush or co-op.
+- `DES_SCREEN=4:3` (also `5:4`, `16:10`, `21:9`, `window`): the game draws the world for that shape instead of
+  stretching 16:9. Limits: [docs/LINUX_NATIVE.md](docs/LINUX_NATIVE.md).
+
 ## Reporting stutters and crashes
 
 1. **Press F8** right after a stutter. Each press marks that moment.
-2. After quitting or a crash, press **Report a problem** in the launcher (or run **`REPORT.bat`**). It packs the
+2. After quitting or a crash, press **Report a problem** in the launcher, under Troubleshooting (or run **`REPORT.bat`**). It packs the
    session into one zip and opens GitHub's *New issue* page.
 3. Pick the *Stutter / slowdown* or *Crash / bug* template, drag the zip in, and say where you were.
 
@@ -378,7 +382,8 @@ Windows user name is removed. Recording costs nothing visible (`DES_RECORD=0` tu
 
 ```
 SETUP.bat / BUILD.bat        one-time setup / rebuild
-DemonsSoulsLauncher.exe      the settings window (source in project/launcher/)
+DemonsSoulsLauncher.exe      launcher and setup window (source in mac/launcher/)
+DemonsSoulsLauncher-classic.exe  the earlier settings window (source in project/launcher/)
 PLAY.bat / REPORT.bat        start the game / pack a bug report
 setup/                       setup pipeline, disc detection (region.py), toolchain finder
 project/                     CMake project

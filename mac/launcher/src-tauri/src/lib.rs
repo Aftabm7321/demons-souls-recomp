@@ -377,7 +377,7 @@ fn shared_ini(s: &Settings) -> Option<PathBuf> {
 /// classic window may have changed them).
 fn load_settings_file() -> Settings {
     let mut s = load_settings_json();
-    if let Some(p) = shared_ini(&s).filter(|p| p.is_file()) {
+    if let Some(p) = shared_ini(&s) {
         launcher_ini::to_settings(&launcher_ini::Ini::load(&p), &mut s);
     }
     for_this_os(&mut s, platform::OS);
@@ -667,11 +667,15 @@ fn moved_to(dir: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(line)).filter(|p| !p.as_os_str().is_empty() && p.is_dir())
 }
 
-/// The port folder in use: the setting, else the best one found.
+/// The port folder in use: the setting, else the kit this launcher runs from (the folder Setup and
+/// Update work on, so Play and the saves do too), else the best one found.
 fn port_root(s: &Settings) -> Option<PathBuf> {
     let p = s.port_dir.trim();
     if !p.is_empty() {
         return Some(PathBuf::from(p));
+    }
+    if let Some(kit) = setup::kit_root(s).filter(|k| is_port_checkout(k)) {
+        return Some(canonical(kit));
     }
     find_port_dirs_now().into_iter().next().map(|b| PathBuf::from(b.root))
 }
@@ -694,19 +698,55 @@ fn install_target(s: &Settings) -> PathBuf {
 // The saves, the logs, the shader cache
 // ---------------------------------------------------------------------------
 
-/// The saves' root: PS3_GAMEDATA_ROOT from the extra variables, else `<port>/gamedata` (the
-/// runtime's "./gamedata", play.sh running in the port folder).
+/// Which saves the Game choice plays, as PLAY.bat / play.sh pick them: (the backups folder's
+/// suffix, the gamedata folder). Boss rush, each Randomiser run (`run`: the Run box; None = the
+/// last played) and co-op have their own; else PS3_GAMEDATA_ROOT from the extra variables, else
+/// `<port>/gamedata` (the runtime's "./gamedata", the script running in the port folder).
+fn save_root(st: &Settings, port: &Path, run: Option<u32>) -> (String, PathBuf) {
+    let var = |k: &str| extra_var(st, k).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+    if st.game_copy == "bossrush" {
+        let dir = var("DES_BOSS_RUSH_DIR").filter(|_| platform::OS != platform::Os::Windows).unwrap_or_else(|| port.join("bossrush"));
+        return ("-bossrush".into(), dir.join("gamedata"));
+    }
+    if random_mode(&st.game_copy).is_some() {
+        let n = run
+            .or_else(|| var("DES_RANDOM_RUN").and_then(|v| runs::run_number(&v.to_string_lossy())))
+            .unwrap_or_else(|| runs::scan(port).last);
+        let mut dir = port.join("random").join("runs").join(n.to_string()).join("gamedata");
+        // the single folder of an older version, until make_random.py moves it into a run
+        let old = port.join("random").join("gamedata");
+        if !dir.exists() && old.is_dir() {
+            dir = old;
+        }
+        return (format!("-random-{n}"), dir);
+    }
+    let normal = var("PS3_GAMEDATA_ROOT").unwrap_or_else(|| port.join("gamedata"));
+    let coop = port.join("coop").join("gamedata");
+    // before the first co-op Play there are no co-op saves yet: the script copies the normal ones
+    if matches!(st.coop.as_str(), "host" | "join") && coop.is_dir() {
+        return ("-coop".into(), coop);
+    }
+    (String::new(), normal)
+}
+
 fn gamedata_root(st: &Settings, port: &Path) -> PathBuf {
-    extra_var(st, "PS3_GAMEDATA_ROOT").filter(|v| !v.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| port.join("gamedata"))
+    save_root(st, port, None).1
+}
+
+/// The saves Play uses with this Game choice, and their own backups folder (a backup is only ever
+/// restored into the saves it was made from).
+fn locations_for(st: &Settings, run: Option<u32>) -> Result<saves::Locations, String> {
+    let port = port_root(st).ok_or("no port folder yet")?;
+    let (tag, root) = save_root(st, &port, run);
+    Ok(saves::Locations {
+        port_savedata: root.join("dev_hdd0/home").join(saves::PORT_USER).join("savedata"),
+        rpcs3_hdd0: rpcs3_dir().join("dev_hdd0"),
+        backups: data_root().join(format!("save-backups{tag}")),
+    })
 }
 
 fn locations(st: &Settings) -> Result<saves::Locations, String> {
-    let port = port_root(st).ok_or("no port folder yet")?;
-    Ok(saves::Locations {
-        port_savedata: gamedata_root(st, &port).join("dev_hdd0/home").join(saves::PORT_USER).join("savedata"),
-        rpcs3_hdd0: rpcs3_dir().join("dev_hdd0"),
-        backups: data_root().join("save-backups"),
-    })
+    locations_for(st, None)
 }
 
 #[derive(Serialize)]
@@ -764,6 +804,8 @@ pub struct AppState {
     features: Mutex<FeatureCache>,
     /// The Windows setup / update run (setup.rs).
     setup_run: Mutex<setup::SetupRun>,
+    /// The last `run.py status` query answered (setup.rs): Play may then pass DES_BUILD_CHECKED.
+    status_seen: std::sync::atomic::AtomicBool,
 }
 
 /// A GUI app on macOS starts with a bare PATH; Homebrew's and the usual install places are added
@@ -1014,7 +1056,7 @@ fn us_only_env(s: &Settings, features: &Features, us: bool) -> Vec<(String, Stri
         v.push(("DES_SCREEN".into(), s.screen_shape.clone()));
     }
     // the game ignores the menu with boss rush and co-op
-    if features.contains("DES_MODMENU") && s.mod_menu && s.game_copy != "bossrush" && !matches!(s.coop.as_str(), "host" | "join") {
+    if features.contains("DES_MODMENU") && s.mod_menu && s.game_copy != "bossrush" && (own_copy(&s.game_copy) || !matches!(s.coop.as_str(), "host" | "join")) {
         v.push(("DES_MODMENU".into(), "1".into()));
     }
     v
@@ -1274,12 +1316,22 @@ async fn random_runs() -> runs::Runs {
 }
 
 /// The equivalent command line, shown in Play > Troubleshooting.
+/// async: on Windows it asks translations.py (a moment).
 #[tauri::command]
-fn launch_preview(state: State<'_, AppState>, settings: Settings, run: Option<u32>) -> Result<String, String> {
+async fn launch_preview(state: State<'_, AppState>, settings: Settings, run: Option<u32>) -> Result<String, String> {
     let root = port_root(&settings).ok_or("no port folder yet (Updates > Install / rebuild)")?;
     let b = resolve_builds(&root);
     let features = feature_set(&b, &state.features);
     let mut env = launch_env(&settings, Some(&root), &input_env(Some(&root)), &features);
+    if platform::OS == platform::Os::Windows && root.join("PLAY.bat").is_file() {
+        // cmd lines, with launcher.ini's choices as Play sets them
+        let (mut env, _) = windows_play_env(&settings, &root, env)?;
+        env.extend(run_env(&settings, run));
+        let mut out = vec![format!("cd /d \"{}\"", s(&root))];
+        out.extend(env.into_iter().map(|(k, v)| format!("set \"{k}={v}\"")));
+        out.push("PLAY.bat".into());
+        return Ok(out.join("\n"));
+    }
     env.extend(run_env(&settings, run));
     let mut out = vec![format!("cd {} &&", shell_quote(&s(&root)))];
     out.extend(env.into_iter().map(|(k, v)| format!("{k}={}", shell_quote(&v))));
@@ -1336,6 +1388,9 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
     if g.root.is_some() && !g.ours {
         return Err(format!("{}: not Demon's Souls ({})", game_root(&root).display(), g.title_id));
     }
+    if matches!(s.game_copy.as_str(), "game_remaster" | "game_mod") && !root.join(&s.game_copy).join("PS3_GAME").is_dir() {
+        return Err(format!("no-copy:{}", s.game_copy));
+    }
     let data = data_root();
     fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
     let features = feature_set(&b, &state.features);
@@ -1347,7 +1402,7 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
     let out2 = out.try_clone().map_err(|e| e.to_string())?;
 
     // the saves as they are now, before the game can touch them
-    let (backup, backup_error) = match locations(&s).and_then(|l| saves::backup_before_play(&l, s.save_backups_keep, now_secs())) {
+    let (backup, backup_error) = match locations_for(&s, run).and_then(|l| saves::backup_before_play(&l, s.save_backups_keep, now_secs())) {
         Ok(b) => (b.map(|b| b.id), None),
         Err(e) => (None, Some(e)),
     };
@@ -1387,7 +1442,7 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
     for k in &cleared {
         cmd.env_remove(k);
     }
-    for (k, v) in play_base_env() {
+    for (k, v) in play_base_env(state.status_seen.swap(false, std::sync::atomic::Ordering::SeqCst)) {
         cmd.env(k, v);
     }
     own_process_group(&mut cmd);
@@ -1460,19 +1515,8 @@ fn windows_play_env(s: &Settings, root: &Path, tauri: Vec<(String, String)>) -> 
 /// refused with a pointer to the classic window (Phase 2 brings that here).
 fn language_env(root: &Path, ini: &launcher_ini::Ini) -> Result<Vec<(String, String)>, String> {
     let want = launcher_ini::language(ini);
-    if want == "en" {
-        return Ok(Vec::new());
-    }
-    let py = platform::venv_python(root);
-    let script = root.join("translations").join("translations.py");
-    if !py.is_file() || !script.is_file() {
-        return Ok(Vec::new());
-    }
-    let mut cmd = Command::new(&py);
-    cmd.arg(&script).arg("list").arg("--game").arg(root.join(launcher_ini::game_dir(ini))).current_dir(root).env("PYTHONIOENCODING", "utf-8").stdin(Stdio::null());
-    let Some(out) = command_stdout(no_console(&mut cmd)) else { return Ok(Vec::new()) };
-    let Some(at) = out.find('{') else { return Ok(Vec::new()) };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(out[at..].trim()) else { return Ok(Vec::new()) };
+    // English too: an installed translation has to come out again first
+    let Some(v) = language_list(root, launcher_ini::game_dir(ini)) else { return Ok(Vec::new()) };
     let installed = v["installed"].as_str().unwrap_or("");
     let choices = v["choices"].as_array().cloned().unwrap_or_default();
     let ok = |c: &serde_json::Value| c["available"].as_bool() != Some(false);
@@ -1481,9 +1525,104 @@ fn language_env(root: &Path, ini: &launcher_ini::Ini) -> Result<Vec<(String, Str
     };
     let id = c["id"].as_str().unwrap_or("en");
     if installed != id && (c["kind"] == "translation" || !installed.is_empty()) {
-        return Err(format!("the language \"{id}\" has to be installed in the game folder first: open More settings (classic window) and press Play there once"));
+        return Err(format!("the language \"{id}\" is not installed in the game folder yet"));
     }
     Ok(c["env"].as_object().map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default())
+}
+
+fn translations_cmd(root: &Path, args: &[&str], game_dir: &str) -> Option<Command> {
+    let py = platform::venv_python(root);
+    let script = root.join("translations").join("translations.py");
+    if !py.is_file() || !script.is_file() {
+        return None;
+    }
+    let mut cmd = Command::new(&py);
+    cmd.arg(&script).args(args).arg("--game").arg(root.join(game_dir)).current_dir(root).env("PYTHONIOENCODING", "utf-8").stdin(Stdio::null());
+    Some(cmd)
+}
+
+/// translations.py list for a game folder; None when it cannot be asked (not built yet).
+fn language_list(root: &Path, game_dir: &str) -> Option<serde_json::Value> {
+    let mut cmd = translations_cmd(root, &["list"], game_dir)?;
+    let out = command_stdout(no_console(&mut cmd))?;
+    serde_json::from_str(out[out.find('{')?..].trim()).ok()
+}
+
+/// The Windows Language box: the choices this kit's game folder has ({disc, installed, choices}).
+#[tauri::command]
+async fn win_languages() -> Option<serde_json::Value> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let s = load_settings_file();
+        let root = port_root(&s).filter(|_| platform::OS == platform::Os::Windows)?;
+        language_list(&root, launcher_ini::game_dir(&launcher_ini::Ini::load(&root.join("launcher.ini"))))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Install (or take out) the chosen translation before Play, as the classic launcher does
+/// (translations.py apply; Arabic takes a couple of minutes). Nothing to do = Ok at once.
+#[tauri::command]
+async fn prepare_language(app: AppHandle) -> Result<(), String> {
+    if platform::OS != platform::Os::Windows {
+        return Ok(());
+    }
+    // never while the game has the files open
+    if app.state::<AppState>().game.lock().unwrap().is_some() || process_running(platform::game_process()) {
+        return Ok(()); // Play refuses on its own
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        let s = load_settings_file();
+        let Some(root) = port_root(&s) else { return Ok(()) };
+        let ini = launcher_ini::Ini::load(&root.join("launcher.ini"));
+        if language_env(&root, &ini).is_ok() {
+            return Ok(());
+        }
+        let want = launcher_ini::language(&ini);
+        let Some(mut cmd) = translations_cmd(&root, &["apply", &want], launcher_ini::game_dir(&ini)) else { return Ok(()) };
+        let out = no_console(&mut cmd).output().map_err(|e| e.to_string())?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let last = |b: &[u8]| String::from_utf8_lossy(b).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
+        Err(format!("{} {}", last(&out.stdout), last(&out.stderr)).trim().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The Controls page on Windows: each action and its keys, as launcher.ini has them.
+#[tauri::command]
+fn win_keys() -> Vec<(String, String)> {
+    let ini = port_root(&load_settings_file()).map(|r| launcher_ini::Ini::load(&r.join("launcher.ini"))).unwrap_or_default();
+    launcher_ini::ACTIONS.iter().map(|(n, d)| (n.to_string(), ini.get("controls", n).unwrap_or_else(|| d.to_string()))).collect()
+}
+
+/// The kit's folders the player puts files in (Windows: mod archives, replacement textures).
+#[tauri::command]
+fn open_kit_folder(folder: String) -> Result<(), String> {
+    let rel = match folder.as_str() {
+        "mods" => "mods",
+        "textures" => "textures/replace",
+        _ => return Err("not a folder of the game".into()),
+    };
+    let dir = rel.split('/').fold(port_root(&load_settings_file()).ok_or("no port folder yet")?, |p, c| p.join(c));
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    reveal(s(&dir))
+}
+
+/// Troubleshooting on Windows: REPORT.bat in a console of its own (it zips the last session).
+#[tauri::command]
+fn run_report() -> Result<(), String> {
+    let root = port_root(&load_settings_file()).ok_or("no port folder yet")?;
+    let bat = root.join("REPORT.bat");
+    if platform::OS != platform::Os::Windows || !bat.is_file() {
+        return Err("REPORT.bat is not in the game folder".into());
+    }
+    let mut cmd = Command::new("cmd");
+    cmd.args(["/d", "/c", "start", "", "cmd", "/c", "REPORT.bat"]).current_dir(&root);
+    no_console(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// launcher.cpp start_game: the keyboard / mouse button icons follow the bindings (fix 103):
@@ -1507,12 +1646,12 @@ fn refresh_kbm_icons(root: &Path) {
 }
 
 /// What every Play sets, last (gui_design.md R4): DES_LAUNCHER=1 (PLAY.bat: no pause at the end,
-/// the launcher shows the log) and on Windows DES_BUILD_CHECKED=1: the window already ran
-/// `run.py status` and its plan card, so PLAY.bat skips its own stale test and never opens
+/// the launcher shows the log) and on Windows DES_BUILD_CHECKED=1 when `checked`: the window ran
+/// `run.py status` (and it answered) and its plan card, so PLAY.bat skips its own stale test and never opens
 /// rebuild_window.bat's console. (DES_LAUNCHER alone keeps its old meaning for the classic launcher.)
-fn play_base_env() -> Vec<(&'static str, &'static str)> {
+fn play_base_env(checked: bool) -> Vec<(&'static str, &'static str)> {
     let mut v = vec![("DES_LAUNCHER", "1")];
-    if platform::OS == platform::Os::Windows {
+    if checked && platform::OS == platform::Os::Windows {
         v.push(("DES_BUILD_CHECKED", "1"));
     }
     v
@@ -3300,6 +3439,11 @@ pub fn run() {
             coop_lan_code,
             list_mods,
             random_runs,
+            win_languages,
+            prepare_language,
+            run_report,
+            win_keys,
+            open_kit_folder,
             get_status,
             find_port_dirs,
             builds_at,

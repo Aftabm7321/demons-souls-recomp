@@ -410,6 +410,39 @@ function fpsLabel(): string {
   return t(fpsRates()[settings.fps] ?? "settings.fps60");
 }
 
+/** Windows: the classic launcher's Language list (translations.py list for the game folder; the
+ *  choice goes to launcher.ini `language`). */
+let winLangs: { id: string; label: string; available: boolean; note: string }[] = [];
+function fillWinLangs(gl: HTMLSelectElement) {
+  const list = winLangs.length ? winLangs : [{ id: "en", label: "English", available: true, note: "" }];
+  for (const l of list) {
+    const o = new Option(l.available || !l.note ? l.label : `${l.label} - ${l.note}`, l.id);
+    o.disabled = !l.available;
+    gl.appendChild(o);
+  }
+  const cur = settings.gameLang;
+  if (cur && !list.some((l) => l.id === cur)) gl.appendChild(new Option(cur, cur));
+  gl.value = cur || "en";
+}
+async function refreshWinLangs() {
+  if (currentOs() !== "windows") return;
+  const got = await invoke<{ choices?: typeof winLangs } | null>("win_languages").catch(() => null);
+  winLangs = got?.choices ?? [];
+  fillFixedSelects();
+  syncAll();
+}
+
+/** Windows: the keys in use (launcher.ini [controls], else the defaults), read only. */
+async function renderWinKeys() {
+  if (currentOs() !== "windows") return;
+  const keys = await invoke<[string, string][]>("win_keys").catch(() => []);
+  $("win-keys").replaceChildren(...keys.map(([name, value]) => {
+    const tr = document.createElement("tr");
+    tr.append(el("th", "", t(`winkey.${name}` as Key)), el("td", "", value.replace("+", " / ") || "-"));
+    return tr;
+  }));
+}
+
 function fillFixedSelects() {
   document.querySelectorAll<HTMLSelectElement>("select.size-select").forEach((sel) => {
     sel.innerHTML = "";
@@ -425,6 +458,7 @@ function fillFixedSelects() {
   });
   const gl = $<HTMLSelectElement>("game-lang");
   gl.innerHTML = "";
+  if (currentOs() === "windows") return fillWinLangs(gl);
   const def = document.createElement("option");
   def.value = "";
   def.textContent = t("settings.langDefault");
@@ -592,6 +626,11 @@ function bindSettings() {
   // before bindSelect's own listener: it needs the Game that was chosen until now
   $<HTMLSelectElement>("game-copy").addEventListener("change", () => gameChosen($<HTMLSelectElement>("game-copy").value));
   bindSelect("game-copy", "gameCopy");
+  // the saves shown and the languages offered are this Game's
+  for (const id of ["game-copy", "coop"]) $(id).addEventListener("change", () => persist(() => {
+    void refreshStatus();
+    void refreshWinLangs();
+  }));
   $<HTMLSelectElement>("random-run").addEventListener("change", () => runChosen(Number($<HTMLSelectElement>("random-run").value)));
   bindSelect("br-souls", "brSouls");
   bindSelect("random-hp", "randomHp");
@@ -728,7 +767,9 @@ function bindSettings() {
       charName: settings.charName,
       uiOpen: settings.uiOpen,
     };
-    Object.assign(settings, DEFAULTS, keep);
+    // Windows: launcher.ini's (the classic launcher's) own defaults
+    const win: Partial<Settings> = currentOs() === "windows" ? { fps: "auto", brSouls: "2", gameLang: "en" } : {};
+    Object.assign(settings, DEFAULTS, win, keep);
     await invoke("save_settings", { settings });
     location.reload();
   });
@@ -1004,7 +1045,7 @@ function renderLinuxExtras() {
   const otherDisc = !!id && id !== "BLUS30443";
   for (const row of ["screen-shape-row", "mod-menu-row"]) $(row).classList.toggle("region-off", otherDisc);
   const lacking = (row: string) => $(row).classList.contains("feature-off");
-  $<HTMLInputElement>("mod-menu").disabled = lacking("mod-menu-row") || settings.gameCopy === "bossrush" || settings.coop !== "off";
+  $<HTMLInputElement>("mod-menu").disabled = lacking("mod-menu-row") || settings.gameCopy === "bossrush" || (!ownCopy() && settings.coop !== "off");
   $<HTMLSelectElement>("aspect").disabled =
     currentOs() === "linux" && !!settings.screenShape && !otherDisc && !lacking("screen-shape-row");
 }
@@ -1027,8 +1068,24 @@ function applyOs(s: Status) {
   // the lists and words that depend on the system (the Frame rate list, "this PC's language")
   fillFixedSelects();
   fillScreens();
+  if (s.os === "windows") windowsSteps();
   syncAll();
   compactTooltips();
+  void refreshWinLangs();
+  void renderWinKeys();
+}
+
+/** Windows keeps these in launcher.ini, which has the classic launcher's steps (launcher_ini.rs PICS):
+ *  the sliders offer the same ones, and the Character name has no "Slayer" (a text box opens). */
+function windowsSteps() {
+  for (const [id, min, max, step] of [["sharpen", 0, 1, 0.25], ["vibrance", -0.5, 0.5, 0.25], ["contrast", 0.9, 1.2, 0.1], ["vignette", 0, 0.75, 0.25], ["grain", 0, 0.75, 0.25]] as const) {
+    const r = $<HTMLInputElement>(id);
+    // step before value: the control snaps what it holds
+    Object.assign(r, { min: String(min), step: String(step), max: String(max) });
+  }
+  PRESETS.balanced.sharpen = 0.25;
+  PRESETS.quality.sharpen = 0.5;
+  $<HTMLInputElement>("char-name").placeholder = "";
 }
 
 const TITLE_ID = "BLUS30443";
@@ -1143,9 +1200,17 @@ function renderStatusList() {
   }
 }
 
+let starting = false;
 async function startGame(diagnostic: boolean) {
   const msg = $("home-msg");
+  if (starting) return;
+  starting = true;
   try {
+    // Windows: the chosen translation goes into the game folder first (Arabic: a few minutes)
+    if (currentOs() === "windows") {
+      msg.textContent = t("home.preparing");
+      await invoke("prepare_language");
+    }
     const r = await invoke<{ log: string; backup: string | null; backupError: string | null; report: string | null }>("play", { diagnostic, run: playRun() });
     gameRunning = true;
     msg.textContent =
@@ -1155,7 +1220,9 @@ async function startGame(diagnostic: boolean) {
     $("report-msg").textContent = "";
   } catch (e) {
     const err = String(e);
-    msg.textContent = err === "other-running" ? t("home.otherRunningRefused") : err;
+    msg.textContent = err === "other-running" ? t("home.otherRunningRefused") : err.startsWith("no-copy:") ? t("home.noCopy") : err;
+  } finally {
+    starting = false;
   }
   await refreshStatus();
   refreshReport();
@@ -1229,6 +1296,14 @@ function renderFfmpegWarn() {
   warn.textContent = missing ? t("settings.ffmpegMissing") : "";
   show(warn, missing);
 }
+
+for (const [btn, folder] of [["mods-open-win", "mods"], ["textures-open-win", "textures"]] as const) {
+  $(btn).addEventListener("click", () => void invoke("open_kit_folder", { folder }).catch((e) => ($("mods-win-msg").textContent = String(e))));
+}
+$("report-win").addEventListener("click", () => void invoke("run_report").catch((e) => ($("report-win-msg").textContent = String(e))));
+$("win-keys-change").addEventListener("click", () => void invoke("open_classic").catch((e) => ($("win-keys-msg").textContent = String(e))));
+// the classic window may have changed them while this one was open
+window.addEventListener("focus", () => void renderWinKeys());
 
 $("disc-open").addEventListener("click", () => status?.game.root && invoke("reveal", { path: status.game.root }));
 

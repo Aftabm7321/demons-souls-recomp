@@ -388,7 +388,7 @@ export class SetupController {
   }
 
   async cancel() {
-    if (!(await this.api.confirm(st("setup.cancelAsk"), st("setup.cancel"), st("setup.closeKeep")))) return;
+    if (!(await this.api.confirm(st("setup.cancelAsk"), st("setup.stop"), st("setup.closeKeep")))) return;
     this.msg = st("setup.cancelling");
     this.updateProgress();
     await this.api.invoke("setup_cancel");
@@ -465,12 +465,19 @@ export class SetupController {
 
   // ---- rendering ---------------------------------------------------------------------------------
 
+  /** The page's title: what is being done (an update and a clean-up are not an install). */
+  private heading() {
+    if (!["progress", "finished", "error"].includes(this.screen)) return "setup.title" as const;
+    if (this.run.op === "cleanup") return "adv.cleanHeading" as const;
+    return this.updating || this.run.op === "update" ? ("upd.heading" as const) : ("setup.title" as const);
+  }
+
   render() {
     const r = this.root;
     r.replaceChildren();
     const head = el("div", "page-head");
     const h = el("div");
-    h.append(el("h1", "", this.screen === "plancard" ? st("upd.planTitle") : this.screen === "stale" ? st("play.staleTitle") : this.rebuilding && ["progress", "finished", "error"].includes(this.screen) ? st("rb.title") : st("setup.title")));
+    h.append(el("h1", "", this.screen === "plancard" ? st("upd.planTitle") : this.screen === "stale" ? st("play.staleTitle") : this.rebuilding && ["progress", "finished", "error"].includes(this.screen) ? st("rb.title") : st(this.heading())));
     if (["welcome", "disc", "ready"].includes(this.screen)) h.append(el("p", "lead", st("setup.lead")));
     head.append(h);
     r.append(head);
@@ -540,7 +547,9 @@ export class SetupController {
       this.go("disc");
     });
     next.disabled = !ok;
-    b.append(el("div", "row actions"), next);
+    const nav = el("div", "row actions");
+    nav.append(next);
+    b.append(nav);
   }
 
   private renderDisc(b: HTMLElement) {
@@ -669,7 +678,7 @@ export class SetupController {
     }
     sel.value = String(this.jobs);
     sel.addEventListener("change", () => (this.jobs = Number(sel.value)));
-    jobs.append(el("span", "", st("setup.jobs", { n: "" }).trim()), sel);
+    jobs.append(el("span", "", st("setup.jobs")), sel);
     const prio = el("label", "row small");
     const pc = el("input");
     pc.type = "checkbox";
@@ -687,7 +696,7 @@ export class SetupController {
 
   private renderProgress(b: HTMLElement) {
     const top = el("div", "row");
-    top.append(el("h2", "grow", this.run.op === "update" ? st("upd.install") : this.run.op === "build" ? st("setup.workingBuild") : this.run.op === "cleanup" ? st("setup.workingCleanup") : st("setup.working")));
+    top.append(el("h2", "grow", this.run.op === "update" ? st("upd.heading") : this.run.op === "build" ? st("setup.workingBuild") : this.run.op === "cleanup" ? st("setup.workingCleanup") : st("setup.working")));
     const pct = el("span", "setup-pct");
     const eta = el("span", "small muted setup-eta");
     top.append(eta, pct);
@@ -788,7 +797,7 @@ export class SetupController {
     const n = p?.compiles ?? "?";
     const min = p?.minutes ?? "?";
     const rb = this.screen === "plancard" && this.afterPlan === "rebuild";
-    const text = p?.big ? st("upd.planBig", { n, min }) : rb ? (p?.compiles === 0 ? st("rb.planNone") : st("rb.planSmall", { n, min })) : st("upd.planSmall", { n, min });
+    const text = p?.big ? st("upd.planBig", { n, min }) : rb ? (p?.compiles === 0 ? st("rb.planNone") : st("rb.planSmall", { n, min })) : st(this.screen === "stale" ? "play.planSmall" : "upd.planSmall", { n, min });
     if (this.screen === "stale") b.append(el("p", "", st("play.staleText")));
     b.append(el("p", `setup-plan ${p?.big ? "warn-text" : ""}`, text));
     const acts = el("div", "row actions");

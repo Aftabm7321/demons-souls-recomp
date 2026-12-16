@@ -32,8 +32,7 @@ Vulkan renderer and no Proton (faster on the Steam Deck): see [LINUX_NATIVE.md](
 
 ## Set up and play
 
-1. Download `DemonsSoulsRecomp-Setup-x86_64.AppImage` (GitHub → Actions → "Linux AppImage" → the
-   newest run → Artifacts; it is a zip with the AppImage inside), and make it executable
+1. Download `DemonsSoulsRecomp-Setup-x86_64.AppImage` from the latest release, and make it executable
    (right-click → Properties → Permissions → "Is executable", or `chmod +x`).
 2. Run it. A terminal window opens and first asks where to set the game up (about 15 GB; press Enter
    for `~/DemonsSoulsRecomp`, or type another folder, e.g. on an SD card); it remembers the answer. Then it

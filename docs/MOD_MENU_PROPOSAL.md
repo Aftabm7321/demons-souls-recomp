@@ -1,6 +1,6 @@
 # In-game mod menu (GTA-style): proposal
 
-Status: research and proposal only (2026-12-13). Nothing here is built. The facts come from four read-only investigations of
+Status: the original research and proposal (2026-12-13), kept for the record. A menu has been built since, for native Linux and the USA disc (README; docs/NOTES.md fixes 251-256). The facts come from four read-only investigations of
 the code (cheats and hooks, overlay and input, the mods system, what is known about the game's memory) and a critic that
 re-checked their claims. Where something was only read and never run, it says so.
 

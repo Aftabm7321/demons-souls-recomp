@@ -190,6 +190,16 @@ pub fn start(spec: &Spec, sink: Arc<dyn Sink>) -> std::io::Result<Handle> {
 /// (gui_design.md R5: always the portable Python; -I ignores PYTHON* so UTF-8 and unbuffered go on
 /// the command line). Debug builds take DS_BACKEND_CMD instead (the fake backend: a JSON array, or
 /// words split on spaces), with `args` after it.
+fn portable_python(root: &std::path::Path) -> PathBuf {
+    root.join("deps").join("python").join("tools").join("python.exe")
+}
+
+/// The Python that can run setup\run.py in this kit now: the portable one, else .venv's (a kit set
+/// up before deps\python, or with a Python of the PC's: SETUP.bat up to v2026.12.05).
+pub fn backend_python(root: &std::path::Path) -> Option<PathBuf> {
+    [portable_python(root), root.join(".venv").join("Scripts").join("python.exe")].into_iter().find(|p| p.is_file())
+}
+
 pub fn backend_argv(root: &std::path::Path, args: &[String]) -> (PathBuf, Vec<String>) {
     #[cfg(debug_assertions)]
     if let Some(cmd) = std::env::var("DS_BACKEND_CMD").ok().filter(|v| !v.trim().is_empty()) {
@@ -200,7 +210,7 @@ pub fn backend_argv(root: &std::path::Path, args: &[String]) -> (PathBuf, Vec<St
             return (PathBuf::from(p), a);
         }
     }
-    let py = root.join("deps").join("python").join("tools").join("python.exe");
+    let py = backend_python(root).unwrap_or_else(|| portable_python(root));
     let mut a: Vec<String> = ["-I", "-X", "utf8", "-u"].map(String::from).to_vec();
     a.push(root.join("setup").join("run.py").to_string_lossy().into_owned());
     a.extend(args.iter().cloned());
@@ -349,6 +359,20 @@ mod tests {
         assert!(!done);
         assert_ne!(code, 0);
         assert!(t.elapsed() >= Duration::from_millis(600) && t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn backend_python_falls_back_to_the_venv() {
+        let d = std::env::temp_dir().join(format!("ds-venvpy-{}", std::process::id()));
+        let venv = d.join(".venv").join("Scripts");
+        std::fs::create_dir_all(&venv).unwrap();
+        assert_eq!(backend_python(&d), None);
+        std::fs::write(venv.join("python.exe"), b"MZ").unwrap();
+        assert_eq!(backend_python(&d), Some(venv.join("python.exe")));
+        std::fs::create_dir_all(d.join("deps/python/tools")).unwrap();
+        std::fs::write(d.join("deps/python/tools/python.exe"), b"MZ").unwrap();
+        assert!(backend_python(&d).unwrap().ends_with("tools/python.exe"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

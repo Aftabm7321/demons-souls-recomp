@@ -555,6 +555,7 @@ def op_install(a, root):
                         inputs={'image': args.get('image'), 'key_file': a.key_file,
                                 'update': 'no' if args.get('no_update') else 'yes',
                                 'jobs': a.jobs, 'target': root})
+    remember_licence(a, root)
     if not progress.gui():
         if S.choose_folder():
             return 0, {}
@@ -563,6 +564,18 @@ def op_install(a, root):
         S.long_path_warning()
     S.install(args)
     return 0, {}
+
+
+def remember_licence(a, root):
+    """The Ready screen's tick (or the console's flag) stays true for a Continue after a closed window."""
+    if not a.accept_microsoft_license:
+        return
+    try:
+        os.makedirs(os.path.join(root, 'deps'), exist_ok=True)
+        with open(os.path.join(root, *runstate.LICENCE_MARK), 'a', encoding='utf-8'):
+            pass
+    except OSError:
+        pass
 
 
 def op_build(a, root):
@@ -605,12 +618,20 @@ def op_update(a, root):
     git = os.path.isdir(os.path.join(root, '.git'))
     before = runstate.stale(root)
     changed = 0
+    # marked before any file changes: an update stopped half-way (cancel, crash, a closed window) is still
+    # offered its build, although VERSION may already say the new one
+    pending = runstate.update_pending(root)
     if git:
         with progress.stage('download'):
             git_run(root, 'fetch', '--quiet')
         with progress.stage('apply', 'internal'):
             head = git_out(root, 'rev-parse', 'HEAD')
-            git_run(root, 'merge', '--ff-only', '--quiet', '@{u}')
+            runstate.set_update_pending(root, True)
+            try:
+                git_run(root, 'merge', '--ff-only', '--quiet', '@{u}')
+            except BaseException:   # a refused merge changes nothing
+                runstate.set_update_pending(root, pending)
+                raise
             changed = int(git_out(root, 'rev-parse', 'HEAD') != head)
     else:
         rel = U.release()
@@ -619,6 +640,7 @@ def op_update(a, root):
         with progress.stage('download'):
             U.download(asset, z, 'download')
         with progress.stage('apply', 'internal'):
+            runstate.set_update_pending(root, True)
             changed = U.apply(z, tag)
             try:
                 os.remove(z)
@@ -641,8 +663,9 @@ def op_update(a, root):
         if why:
             st.skip(why)
     rebuild = bool(changed) or before or runstate.stale(root) or not os.path.isfile(runstate.built_exe(root))
-    if rebuild:   # remembered until a build finishes (a closed window or Play the old build: still offered)
-        runstate.set_update_pending(root, True)
+    # remembered until a build finishes (a closed window or Play the old build: still offered); nothing to build:
+    # the mark set above goes
+    runstate.set_update_pending(root, rebuild)
     return 0, {'rebuild': rebuild, 'changed': changed}
 
 
