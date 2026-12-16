@@ -12,6 +12,11 @@ if(DES_TEST_SANITIZERS)
     add_link_options(-fsanitize=address,undefined)
 endif()
 find_package(Threads REQUIRED)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # glibc declares pthread_getattr_np (spu_workload.c, which the taskset tests include) only under _GNU_SOURCE;
+    # the game's own build defines it for the runtime target
+    add_compile_definitions(_GNU_SOURCE)
+endif()
 add_executable(test_guest_setjmp test_guest_setjmp.cpp ../../project/ds_guest_setjmp.cpp)
 target_include_directories(test_guest_setjmp PRIVATE "${PS3RECOMP_DIR}/runtime/ppu")
 target_compile_options(test_guest_setjmp PRIVATE -UNDEBUG -fno-omit-frame-pointer)

@@ -47,6 +47,8 @@ static int delayed_create(pthread_t* thread, const pthread_attr_t* attr,
 #define pthread_create delayed_create
 #define Sleep lifecycle_sleep
 #include "spu_workload.c"
+// spu_workload.c drops a hot-core pin on the task thread (sys_ppu_thread.c's ps3_hot_unpin, not linked here): no pins in this test
+void ps3_hot_unpin(void) {}
 #undef Sleep
 #undef pthread_create
 // Reuse the SDK's link stubs. The invalid manufactured ELF below never enters
