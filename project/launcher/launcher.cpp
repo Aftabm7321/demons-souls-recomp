@@ -345,7 +345,8 @@ static void save_settings() {
     ini_put(L"coop_join", s.coop_join);
     ini_put(L"extra", s.extra);
     ini_put(L"language", s.lang);
-    save_keys();
+    // [controls] is not written here: its window saves its own changes, and the new launcher may have
+    // rebound keys since this one read them
 }
 
 static wstring game_dir(int g) { return g_root + L"\\" + GAME_DIRS[g]; }   // what DES_GAME names (boss rush: game)
@@ -623,6 +624,7 @@ static HANDLE start_game(const Settings& s, const LangEnv* lang) {
             CloseHandle(h);
         }
     }
+    load_keys();   // as launcher.ini has them now (the new launcher rebinds them too)
     wstring env = game_env(s, lang);
     return run_cmd(q(at(L"PLAY.bat")), false, &env);
 }
@@ -2116,6 +2118,7 @@ static LRESULT CALLBACK keys_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 static void on_controls() {
     if (g_kw) { SetForegroundWindow(g_kw); return; }
     read_controls();   // "Keys by letter" decides how letters are stored and shown
+    load_keys();       // the new launcher may have rebound some since this one started
     static bool reg = false;
     if (!reg) {
         WNDCLASSEXW wc{sizeof wc};

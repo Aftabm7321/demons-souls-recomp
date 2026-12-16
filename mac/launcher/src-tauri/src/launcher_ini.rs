@@ -133,15 +133,23 @@ impl Ini {
         Ini { lines: text.lines().map(String::from).collect(), encoding: Encoding::Utf8 }
     }
 
+    /// For reading only: a file that cannot be read counts as empty.
     pub fn load(path: &Path) -> Ini {
+        Ini::load_to_save(path).unwrap_or_default()
+    }
+
+    /// For a read that is saved back: only a missing file is empty. Any other error is returned, or
+    /// the save would replace every setting with the few just set.
+    pub fn load_to_save(path: &Path) -> Result<Ini, String> {
         match std::fs::read(path) {
             Ok(b) => {
                 let (t, enc) = decode(&b);
                 let mut i = Ini::parse(&t);
                 i.encoding = enc;
-                i
+                Ok(i)
             }
-            Err(_) => Ini::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ini::default()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
 
@@ -716,6 +724,15 @@ mod tests {
 
     /// The fixture ini a player with the classic launcher has.
     const FIXTURE: &str = "[launcher]\r\nfps=5\r\ncustom_fps=90\r\nres_q=6\r\nres_scale=1\r\nshadow_scale=1\r\ngame=0\r\nfullscreen=1\r\nmovies=0\r\ngod_mode=1\r\neasy_mode=0\r\nrecord=0\r\ndump_textures=0\r\nkeys_by_letter=1\r\npin_cores=0\r\npic_aa=smaa\r\npic_sharpen=0.50\r\npic_vibrance=off\r\npic_contrast=1.10\r\npic_grade=film\r\npic_vignette=off\r\npic_grain=0.25\r\npic_aniso=16\r\npic_hdr=300\r\nno_rebuild=1\r\nskip_intro=1\r\nomniroll=1\r\nmana_regen=0\r\npower_save=1\r\nvrr=1\r\nboss_rush_souls=5\r\ngpu_smoothing=1\r\ncoop=2\r\ncoop_join=amber-castle-river-moon\r\nextra=PS3_LUT=C:\\luts\\a.png DES_FPS=144\r\nlanguage=fr\r\n[controls]\r\nmove_forward=Z\r\nattack=LMB\r\nroll=F7+SPACE\r\nlock_on=TAB+MMB\r\n";
+
+    #[test]
+    fn only_a_missing_ini_is_saved_over_as_empty() {
+        let d = std::env::temp_dir().join(format!("des_ini_unreadable_{}", std::process::id()));
+        std::fs::create_dir_all(d.join("launcher.ini")).unwrap(); // a folder: there, and not readable
+        assert!(Ini::load_to_save(&d.join("launcher.ini")).is_err());
+        assert!(Ini::load_to_save(&d.join("none.ini")).unwrap().get("launcher", "fps").is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn lower_resolutions_and_window_shape_round_trip() {

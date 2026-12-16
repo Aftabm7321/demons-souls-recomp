@@ -64,8 +64,11 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 let view: WinKeys | null = null;
 /** The slot waiting for a key. */
 let listening: { action: string; slot: number } | null = null;
-/** A mouse button was just bound: the click or right-click it makes is not a command too. */
+/** A mouse button was just bound: the right-click it makes is not a command too, and a second click
+ *  right away does not start listening again. */
 let boundAt = 0;
+/** The left button was just bound: the click that follows is not a command, whatever it is over. */
+let eatClick = false;
 
 const note = (text: string) => ($("win-keys-msg").textContent = text);
 const actionLabel = (name: string) => t(`winkey.${name}` as Key);
@@ -158,12 +161,21 @@ export function initWinKeys() {
     else if (name) take(name);
   }, true);
   window.addEventListener("mousedown", (ev) => {
+    eatClick = false; // a bind whose click never came (the button was released elsewhere)
     const name = MOUSE[ev.button];
     if (!listening || !name) return;
     ev.preventDefault();
     ev.stopPropagation();
     boundAt = Date.now();
+    eatClick = ev.button === 0;
     take(name);
+  }, true);
+  // preventDefault on mousedown does not cancel the click
+  window.addEventListener("click", (ev) => {
+    if (!eatClick || !ev.detail) return; // detail 0: from the keyboard
+    eatClick = false;
+    ev.preventDefault();
+    ev.stopPropagation();
   }, true);
   // the side buttons would go back / forward
   window.addEventListener("mouseup", (ev) => ev.button > 2 && ev.preventDefault(), true);

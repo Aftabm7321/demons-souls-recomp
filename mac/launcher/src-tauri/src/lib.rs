@@ -399,8 +399,8 @@ fn for_this_os(s: &mut Settings, os: platform::Os) {
 fn write_settings(s: &Settings) -> Result<(), String> {
     // Windows: what the player changed here goes into launcher.ini too, and nothing else
     if let Some(ini_path) = shared_ini(s) {
+        let mut ini = launcher_ini::Ini::load_to_save(&ini_path)?;
         let old = load_settings_file();
-        let mut ini = launcher_ini::Ini::load(&ini_path);
         let before = ini.text();
         launcher_ini::sync_changes(&old, s, &mut ini);
         if ini.text() != before {
@@ -1634,7 +1634,7 @@ fn win_keys() -> WinKeys {
 
 fn edit_win_keys(edit: impl FnOnce(&mut Vec<launcher_ini::Keys>) -> Result<Option<usize>, String>) -> Result<WinKeys, String> {
     let path = shared_ini(&load_settings_file()).ok_or("no port folder yet")?;
-    let mut ini = launcher_ini::Ini::load(&path);
+    let mut ini = launcher_ini::Ini::load_to_save(&path)?;
     let mut keys = launcher_ini::load_keys(&ini);
     let moved = edit(&mut keys)?;
     launcher_ini::save_keys(&mut ini, &keys);
