@@ -96,19 +96,28 @@ stage (no internet, a full disk, a missing disc key, an EBOOT that is not the te
 compile...) with **Copy log** and **Show the log file**.
 
 **Why a clone and not sources in the bundle:** the repository is public, `setup/patch_sync.py`
-re-applies the patches from the checkout's git history after an update, and the Updates tab can then
+re-applies the patches from the checkout's git history after an update, and the Updates page can then
 `git pull` it. A staged copy would need its own update path. The catch: until the Mac scripts are on
 that branch, the app's install stops at "the sources have no mac/install.sh yet"; a developer's
 checkout works today.
 
 ## Pages
 
-- **Home / Início**: the art from the player's game files, "BLUS30443 · version 01.00", the build
-  date and the frame rate, **Play** / Stop (**Capture this frame** in debug mode), a bar for whatever
-  blocks Play, the install card, a bar when Updates has news. Cards: quick settings (frame rate,
-  window size, fps counter, keep the Mac awake), the last save, the status (state, game files,
-  movies, port folder) with the log, Updates, **Play shortcut on the Desktop** and **Add to Steam**.
-- **Graphics / Gráficos**: the window: display mode (`PS3_WINDOW_MODE` fullscreen / borderless;
+The sidebar has five pages: **Play**, **Saves & trophies**, **Controls**, **Updates** and **Credits**.
+Play is one open page, like the classic Windows launcher: a header with the art from the player's game
+files, "BLUS30443 · version 01.00", the build date and the frame rate, the last save, and **Play** /
+Stop (**Capture this frame** in debug mode); the bars for whatever blocks Play or for news from
+Updates, the install card; then every everyday setting at once in four cards (**Picture**: frame rate,
+internal resolution, display mode, window size, screen, vsync, quality profile, fps counter;
+**World**: which game copy, boss rush souls, console language, character name, movies, skip the
+intro; **Options**: god mode, the QoL fixes, mute, keep the Mac awake; **Co-op**), three columns on a
+wide window, two or one on a narrow one (each name's hint is its tooltip). The rarer settings are
+folded sections of the same page, each remembered open or closed (`uiOpen` in launcher.json): **More
+picture options**, **Window & system**, **Movies (FFmpeg)**, **Mods / texture packs**, **Game files &
+status** and **Troubleshooting** (debug mode, the game log, log options, extra variables, the
+equivalent command, Restore defaults). The old page names still work for `--view` (`graphics`,
+`game`, `advanced:log`..., src/nav.ts). What the settings pass:
+- **Picture**, **More picture options**, **Window & system**, **Mods**: the window: display mode (`PS3_WINDOW_MODE` fullscreen / borderless;
   windowed passes nothing), window size (`DES_SIZE`, mac/play.sh's `--size`; `PS3_WINDOW_SIZE` is not
   passed, the size stays play.sh's), screen (`PS3_DISPLAY`, by the names `NSScreen` gives), vsync
   (`PS3_VSYNC=0` when off), the game window's Dock icon (`PS3_WINDOW_ICON=<port>/game/PS3_GAME/ICON0.PNG`,
@@ -123,11 +132,11 @@ checkout works today.
   texture packs**: the folders in `<data>/mods`, ticked and ordered (`PS3_MODS_DIR`, `PS3_MODS`, the
   first wins), the folder opened from the page, and **Dump the game's textures**
   (`PS3_MODS_DUMP=<data>/texture-dump`).
-- **Performance / Desempenho**: the frame rate (`DES_FPS`: 60, mac/play.sh's default, or the
+- Frame rate and shaders: the frame rate (`DES_FPS`: 60, mac/play.sh's default, or the
   console's 30), the fps counter (`PS3RECOMP_METAL_FPS=1`), keep the Mac awake (`caffeinate -i`), and
   the translated shaders on disk (`PS3RECOMP_MSL_CACHE`, mac/play.sh's `cache/msl`: size and
   **Clear**).
-- **Game / Jogo**: the game files (`game/`, the image they came from), the character name
+- **World**, **Options**, **Game files & status**, **Saves & trophies**: the game files (`game/`, the image they came from), the character name
   (`DES_NAME`: the Mac build has no on-screen keyboard text box), skip the intro (`DES_SKIP_INTRO=1`,
   marked untested on the Mac), the console language (`PS3_LANG`), the movies (`DES_MOVIES=0` when off;
   the FFmpeg found, and `PS3RECOMP_FFMPEG_AVCODEC` / `_AVUTIL` overrides), mute (`AUDIO_MUTE=1`), the
@@ -143,7 +152,7 @@ checkout works today.
   game (`PS3_INPUT_MODE`), the mouse (`PS3_MOUSE`, `_SENS`, `_INVERT_Y`, `_INVERT_X`, `_DEADZONE`,
   `_CAPTURE`; all passed when the file has a `[mouse]` section, so the launcher's settings win) and
   vibration (`PS3_RUMBLE`, `PS3_RUMBLE_STRENGTH`, with a test pulse).
-- **Advanced / Avançado**: **Install / rebuild** (what the Mac has, the port folder, `mac/rebuild.sh
+- **Updates** (with **Install / rebuild** under it) and **Troubleshooting**: **Install / rebuild** (what the Mac has, the port folder, `mac/rebuild.sh
   deps venv` + the chosen steps of `decrypt toolkit lift build`, JOBS for ninja, progress from the
   `==> step` and ninja's `[k/n]` lines), **Updates** (the checkout's branch and commit, `git fetch`,
   commits behind, **Get the new sources** = `git pull --ff-only`, refused with local changes; "the
@@ -175,7 +184,7 @@ game/PS3_GAME/USRDIR/EBOOT.elf`, writing `logs/last_run_out.txt` and `logs/last_
 - Play is refused while another `DemonsSoulsRecomp` runs (a terminal, another session) and while an
   install or a rebuild runs.
 - `--play` on the command line starts the game once the window is up (the Desktop shortcut and the
-  Steam entry use it; Steam's adds `--exit-with-game`). `--view <page>[:<tab>]` opens a page.
+  Steam entry use it; Steam's adds `--exit-with-game`). `--view <page>[:<section>]` opens a page (old names included).
 
 ## Saves
 
