@@ -38,6 +38,9 @@ class Base(unittest.TestCase):
         self.addCleanup(env.stop)
         for k in ('DS_PROGRESS', 'DS_GUI', 'DS_ASSUME_YES', 'DS_IMAGE_FORBIDDEN', 'DS_NO_UPDATE', 'DS_NATIVE'):
             os.environ.pop(k, None)
+        p = patch.object(S.build, 'BUILD', str(self.kit / 'port' / 'build_opt'))   # never the real build folder
+        p.start()
+        self.addCleanup(p.stop)
         p = patch.object(progress, 'root', lambda: str(self.kit))
         p.start()
         self.addCleanup(p.stop)
@@ -163,9 +166,7 @@ class Verify(Base):
         self.install_game()
         self.build_exe()
         steps = lambda s: [('game', lambda: s.say('  already extracted'))]
-        with patch.object(dc, 'verify_steps', steps), patch.object(S.build, 'BUILD', str(self.kit / 'port' / 'build_opt')), \
-                redirect_stdout(io.StringIO()):
-            self.build_exe()
+        with patch.object(dc, 'verify_steps', steps), redirect_stdout(io.StringIO()):
             res = dc.verify(S)
             self.assertTrue(res['ok'], res)
             m = dc.load_manifest(str(self.kit))
