@@ -15,8 +15,9 @@
  *     settings, applies them to the game's memory, and redraws the panel when something changed. ALL guest memory
  *     access is in this file.
  *   ds_modmenu_ui.cpp: the toolkit (pure CPU): lists of rows -> a premultiplied RGBA picture with TrueType text,
- *     sent through ds_overlay_image ONLY when it changed. That is the renderer's single image slot, which the
- *     boss rush timer owns: the menu is therefore hard-disabled with DES_BOSS_RUSH (and with co-op, coop_mode()).
+ *     sent through ds_overlay_image(DS_OV_MODMENU) ONLY when it changed. That is the renderer's single image slot,
+ *     shared (project/ds_overlay.h) with the trophy popup, which wins while it is up; the boss rush timer owns it
+ *     otherwise, so the menu is hard-disabled with DES_BOSS_RUSH (and with co-op, coop_mode()).
  *   ds_modmenu_backup.h: the save-folder backup (pure std::filesystem) that precedes the first souls write.
  *
  * Rows (every one has a one-line help text):
