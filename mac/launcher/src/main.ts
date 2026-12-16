@@ -38,6 +38,8 @@ export interface Settings {
   vsync: boolean;
   resScale: string;
   upscale: string;
+  aspect: string;
+  scaleFilter: string;
   gameWindowIcon: boolean;
   gameIcon: boolean;
   aa: string;
@@ -390,6 +392,8 @@ function syncAll() {
 }
 
 const WINDOW_SIZES = ["", "1600x900", "1920x1080", "2560x1440", "3840x2160"];
+/** Windows and Linux: the classic's list (launcher_res.h pic_size), 4:3 sizes and the Deck's among them. */
+const WINDOW_SIZES_PC = ["", "640x480", "800x600", "960x720", "1024x768", "1280x960", "1440x1080", "1280x800", "1600x900", "1920x1080", "2560x1440"];
 /** The Frame rate list: the Mac and Linux builds have 60 and 30; Windows has the classic's whole list. */
 const FPS_RATES: Record<string, Key> = { "60": "settings.fps60", "30": "settings.fps30" };
 const FPS_RATES_WIN: Record<string, Key> = {
@@ -405,7 +409,7 @@ function fpsLabel(): string {
 function fillFixedSelects() {
   document.querySelectorAll<HTMLSelectElement>("select.size-select").forEach((sel) => {
     sel.innerHTML = "";
-    for (const v of WINDOW_SIZES) {
+    for (const v of currentOs() === "macos" ? WINDOW_SIZES : WINDOW_SIZES_PC) {
       const o = document.createElement("option");
       o.value = v;
       o.textContent = v ? v.replace("x", " × ") : t("settings.windowSizeDefault");
@@ -469,7 +473,7 @@ function bindSelect(id: string, key: StrKey | NumSelectKey) {
   const el = $<HTMLSelectElement>(id);
   const sync = () => {
     el.value = String(settings[key]);
-    if (el.value !== String(settings[key])) el.selectedIndex = 0;
+    if (el.value !== String(settings[key])) el.selectedIndex = Math.max(0, Array.from(el.options).findIndex((o) => o.value === ""));
   };
   syncers.push(sync);
   sync();
@@ -625,6 +629,8 @@ function bindSettings() {
   bindSelect("display", "display");
   bindSelect("res-scale", "resScale");
   bindSelect("upscale", "upscale");
+  bindSelect("aspect", "aspect");
+  bindSelect("scale-filter", "scaleFilter");
   bindSelect("lut-preset", "lutPreset");
   bindSelect("fps-rate", "fps");
   bindSelect("input-mode", "inputMode");
@@ -739,6 +745,8 @@ const DEFAULTS: Partial<Settings> = {
   vsync: true,
   resScale: "",
   upscale: "",
+  aspect: "",
+  scaleFilter: "",
   gameWindowIcon: true,
   gameIcon: false,
   aa: "",

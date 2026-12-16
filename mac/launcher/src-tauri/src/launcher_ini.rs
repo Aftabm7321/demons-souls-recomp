@@ -35,11 +35,14 @@ pub const PICS: &[(&str, &str, &[Option<&str>], usize)] = &[
     ("pic_grain", "PS3_GRAIN", &[None, Some("0.25"), Some("0.50"), Some("0.75")], 0),
     ("pic_aniso", "PS3_ANISO", &[None, Some("2"), Some("4"), Some("8"), Some("16")], 0),
     ("pic_hdr", "DES_HDR", &[None, Some("200"), Some("300"), Some("120")], 0),
+    ("pic_size", "DES_SIZE", &[None, Some("640x480"), Some("800x600"), Some("960x720"), Some("1024x768"), Some("1280x960"), Some("1440x1080"), Some("1280x800"), Some("1600x900"), Some("1920x1080"), Some("2560x1440")], 0),
+    ("pic_shape", "DES_ASPECT", &[None, Some("stretch"), Some("crop")], 0),
+    ("pic_upscale", "DES_UPSCALE", &[None, Some("nearest")], 0),
 ];
 
 /// Every variable game_env sets or clears (the test reads launcher.cpp and fails on one missing here).
 pub const ENV_NAMES: &[&str] = &[
-    "DES_FPS", "LD_RES_SCALE", "DES_RES_SCALE", "LD_RES_SCALE_SHADOW", "DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS",
+    "LD_ASPECT", "LD_UPSCALE", "DES_SIZE", "DES_ASPECT", "DES_UPSCALE", "DES_FPS", "LD_RES_SCALE", "DES_RES_SCALE", "LD_RES_SCALE_SHADOW", "DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS",
     "DES_FULLSCREEN", "DES_MOVIES", "DES_GOD", "DES_EASY", "DES_RECORD", "LD_TEX_DUMP", "PAD_KEYS_BY_LETTER", "PAD_KEYS",
     "DES_AFFINITY", "PS3_AA", "PS3_SHARPEN", "PS3_VIBRANCE", "PS3_CONTRAST", "PS3_LUT_PRESET", "PS3_VIGNETTE", "PS3_GRAIN",
     "PS3_ANISO", "DES_HDR", "DES_NO_REBUILD", "DES_SKIP_INTRO", "DES_OMNIROLL", "DES_MANA_REGEN", "DES_POWER_SAVE", "DES_VRR",
@@ -48,8 +51,40 @@ pub const ENV_NAMES: &[&str] = &[
 
 const GAME_DIRS: &[&str] = &["game", "game_remaster", "game_mod", "game"];
 const BOSS_RUSH: i64 = 3;
-const RES_Q: &[i64] = &[4, 5, 6, 8, 12, 16];
-const RES_ENV: &[Option<&str>] = &[None, Some("1.25"), Some("1.5"), Some("2"), Some("3"), Some("4")];
+/// launcher_res.h's RES: (res_id, res_q in quarters, DES_RES_SCALE). The entries below 1x save res_q=4, so
+/// that an older launcher reads them as 1x.
+const RES: &[(&str, i64, Option<&str>)] = &[
+    ("360p", 4, Some("0.5")),
+    ("480p", 4, Some("0.6667")),
+    ("1x", 4, None),
+    ("1.25x", 5, Some("1.25")),
+    ("1.5x", 6, Some("1.5")),
+    ("2x", 8, Some("2")),
+    ("3x", 12, Some("3")),
+    ("4x", 16, Some("4")),
+];
+const RES_1X: usize = 2;
+
+/// launcher_res.h's res_load: res_id when res_q (else res_scale) agrees with it, since an older launcher
+/// rewrites those two and never touches res_id; else the largest entry from 1x up that fits.
+fn res_load(ini: &Ini) -> usize {
+    let has = |k: &str| ini.get("launcher", k).is_some();
+    let q = has("res_q").then(|| ini.int("res_q", -1)).filter(|q| *q >= 0);
+    let scale = has("res_scale").then(|| ini.int("res_scale", -1)).filter(|s| *s >= 0);
+    let of_q = |q: i64| RES.iter().rposition(|r| r.1 <= q).filter(|i| *i >= RES_1X).unwrap_or(RES_1X);
+    let id = ini.get("launcher", "res_id").unwrap_or_default();
+    if let Some(i) = RES.iter().position(|r| r.0.eq_ignore_ascii_case(&id)) {
+        let agrees = match (q, scale) {
+            (Some(q), _) => q == RES[i].1,
+            (None, Some(s)) => s == RES[i].1 / 4,
+            (None, None) => true,
+        };
+        if agrees {
+            return i;
+        }
+    }
+    q.map(of_q).unwrap_or_else(|| of_q(4 * scale.unwrap_or(1).clamp(1, 4)))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
@@ -267,10 +302,11 @@ pub fn game_env(ini: &Ini, lang: &[(String, String)]) -> Vec<(String, Option<Str
         _ => None,
     });
     set("LD_RES_SCALE", None);
-    let q = ini.int("res_q", 4 * ini.int("res_scale", 1).clamp(1, 4));
-    let res = RES_Q.iter().rposition(|r| *r <= q).unwrap_or(0);
-    set("DES_RES_SCALE", RES_ENV[res].map(String::from));
-    set("LD_RES_SCALE_SHADOW", (res > 0 && on("shadow_scale")).then(|| "1".into()));
+    set("LD_ASPECT", None); // the LD_ names win over DES_ASPECT / DES_UPSCALE in the game
+    set("LD_UPSCALE", None);
+    let res = res_load(ini);
+    set("DES_RES_SCALE", RES[res].2.map(String::from));
+    set("LD_RES_SCALE_SHADOW", (res > RES_1X && on("shadow_scale")).then(|| "1".into()));
     let game = ini.int("game", 0).clamp(0, 3);
     set("DES_GAME", (game != BOSS_RUSH).then(|| GAME_DIRS[game as usize].into()));
     set("DES_BOSS_RUSH", (game == BOSS_RUSH).then(|| "1".into()));
@@ -318,6 +354,11 @@ pub fn game_env(ini: &Ini, lang: &[(String, String)]) -> Vec<(String, Option<Str
     env
 }
 
+/// `v` when it is one of the dropdown `key`'s values.
+fn pic_value(key: &str, v: &str) -> Option<String> {
+    PICS.iter().find(|p| p.0 == key)?.2.iter().flatten().find(|x| x.eq_ignore_ascii_case(v)).map(|x| x.to_string())
+}
+
 /// The ini's keys this launcher's own UI has, into its settings (Windows: the ini wins).
 pub fn to_settings(ini: &Ini, s: &mut Settings) {
     let has = |k: &str| ini.get("launcher", k).is_some();
@@ -339,10 +380,8 @@ pub fn to_settings(ini: &Ini, s: &mut Settings) {
             s.window_mode = if fs { "borderless".into() } else { "windowed".into() };
         }
     }
-    if has("res_q") || has("res_scale") {
-        let q = ini.int("res_q", 4 * ini.int("res_scale", 1).clamp(1, 4));
-        let i = RES_Q.iter().rposition(|r| *r <= q).unwrap_or(0);
-        s.res_scale = RES_ENV[i].unwrap_or("").to_string();
+    if has("res_id") || has("res_q") || has("res_scale") {
+        s.res_scale = RES[res_load(ini)].2.unwrap_or("").to_string();
     }
     let flag = |k: &str, cur: bool| if has(k) { ini.int(k, 0) != 0 } else { cur };
     s.god_mode = flag("god_mode", s.god_mode);
@@ -362,6 +401,15 @@ pub fn to_settings(ini: &Ini, s: &mut Settings) {
         s.coop_join = j;
     }
     let pic = |k: &str| ini.get("launcher", k).map(|v| if v.eq_ignore_ascii_case("off") { String::new() } else { v });
+    if let Some(v) = pic("pic_size") {
+        s.window_size = pic_value("pic_size", &v).unwrap_or_default();
+    }
+    if let Some(v) = pic("pic_shape") {
+        s.aspect = pic_value("pic_shape", &v).unwrap_or_default();
+    }
+    if let Some(v) = pic("pic_upscale") {
+        s.scale_filter = pic_value("pic_upscale", &v).unwrap_or_default();
+    }
     if let Some(v) = pic("pic_aa") {
         s.aa = v;
     }
@@ -466,6 +514,11 @@ pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
     if old.hdr != new.hdr {
         put("pic_hdr", if new.hdr.is_empty() { "off".into() } else { new.hdr.clone() });
     }
+    for (key, o, n) in [("pic_size", &old.window_size, &new.window_size), ("pic_shape", &old.aspect, &new.aspect), ("pic_upscale", &old.scale_filter, &new.scale_filter)] {
+        if o != n {
+            put(key, pic_value(key, n).unwrap_or_else(|| "off".into()));
+        }
+    }
     if old.movies != new.movies {
         put("movies", b(new.movies));
     }
@@ -476,9 +529,10 @@ pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
         put("fullscreen", b(matches!(new.window_mode.as_str(), "fullscreen" | "borderless")));
     }
     if old.res_scale != new.res_scale {
-        let i = RES_ENV.iter().position(|r| r.unwrap_or("") == new.res_scale).unwrap_or(0);
-        put("res_q", RES_Q[i].to_string());
-        put("res_scale", (RES_Q[i] / 4).to_string());
+        let i = RES.iter().position(|r| r.2.unwrap_or("") == new.res_scale).unwrap_or(RES_1X);
+        put("res_id", RES[i].0.to_string());
+        put("res_q", RES[i].1.to_string());
+        put("res_scale", (RES[i].1 / 4).to_string());
     }
     for (k, o, n) in [("god_mode", old.god_mode, new.god_mode), ("easy_mode", old.easy_mode, new.easy_mode), ("omniroll", old.omniroll, new.omniroll), ("mana_regen", old.mana_regen, new.mana_regen)] {
         if o != n {
@@ -551,12 +605,37 @@ mod tests {
     const FIXTURE: &str = "[launcher]\r\nfps=5\r\ncustom_fps=90\r\nres_q=6\r\nres_scale=1\r\nshadow_scale=1\r\ngame=0\r\nfullscreen=1\r\nmovies=0\r\ngod_mode=1\r\neasy_mode=0\r\nrecord=0\r\ndump_textures=0\r\nkeys_by_letter=1\r\npin_cores=0\r\npic_aa=smaa\r\npic_sharpen=0.50\r\npic_vibrance=off\r\npic_contrast=1.10\r\npic_grade=film\r\npic_vignette=off\r\npic_grain=0.25\r\npic_aniso=16\r\npic_hdr=300\r\nno_rebuild=1\r\nskip_intro=1\r\nomniroll=1\r\nmana_regen=0\r\npower_save=1\r\nvrr=1\r\nboss_rush_souls=5\r\ngpu_smoothing=1\r\ncoop=2\r\ncoop_join=amber-castle-river-moon\r\nextra=PS3_LUT=C:\\luts\\a.png DES_FPS=144\r\nlanguage=fr\r\n[controls]\r\nmove_forward=Z\r\nattack=LMB\r\nroll=F7+SPACE\r\nlock_on=TAB+MMB\r\n";
 
     #[test]
+    fn lower_resolutions_and_window_shape_round_trip() {
+        let env = |ini: &str| env_map(&Ini::parse(ini), &[]);
+        let get = |e: &std::collections::BTreeMap<String, Option<String>>, k: &str| e[k].clone();
+        let e = env("[launcher]\nres_id=480p\nres_q=4\nshadow_scale=1\npic_size=640x480\npic_shape=crop\npic_upscale=nearest\n");
+        assert_eq!(get(&e, "DES_RES_SCALE").as_deref(), Some("0.6667"));
+        assert_eq!(get(&e, "LD_RES_SCALE_SHADOW"), None, "no sharper shadows below 1x");
+        assert_eq!(get(&e, "DES_SIZE").as_deref(), Some("640x480"));
+        assert_eq!(get(&e, "DES_ASPECT").as_deref(), Some("crop"));
+        assert_eq!(get(&e, "DES_UPSCALE").as_deref(), Some("nearest"));
+        // an older launcher rewrote res_q: the newer word
+        assert_eq!(get(&env("[launcher]\nres_id=360p\nres_q=8\n"), "DES_RES_SCALE").as_deref(), Some("2"));
+        // saving writes what both launchers read
+        let mut ini = Ini::parse("[launcher]\n");
+        let old = Settings::default();
+        let new = Settings { res_scale: "0.5".into(), window_size: "800x600".into(), aspect: "stretch".into(), ..Default::default() };
+        sync_changes(&old, &new, &mut ini);
+        let mut back = Settings::default();
+        to_settings(&ini, &mut back);
+        assert_eq!((back.res_scale.as_str(), back.window_size.as_str(), back.aspect.as_str()), ("0.5", "800x600", "stretch"));
+        assert_eq!(ini.get("launcher", "res_id").as_deref(), Some("360p"));
+    }
+
+    #[test]
     fn a_fixture_ini_gives_the_classic_s_environment() {
         let ini = Ini::parse(FIXTURE);
         let e = env_map(&ini, &[("PS3_LANG".into(), "fr".into())]);
         let want: &[(&str, Option<&str>)] = &[
             ("DES_FPS", Some("144")), // the extra settings win over the choice (90)
             ("LD_RES_SCALE", None),
+            ("LD_ASPECT", None),
+            ("LD_UPSCALE", None),
             ("DES_RES_SCALE", Some("1.5")),
             ("LD_RES_SCALE_SHADOW", Some("1")),
             ("DES_GAME", Some("game")),
@@ -571,6 +650,9 @@ mod tests {
             ("PAD_KEYS_BY_LETTER", Some("1")),
             ("PAD_KEYS", Some("move_forward=Z")),
             ("DES_AFFINITY", Some("0")),
+            ("DES_SIZE", None),
+            ("DES_ASPECT", None),
+            ("DES_UPSCALE", None),
             ("PS3_AA", Some("smaa")),
             ("PS3_SHARPEN", Some("0.50")),
             ("PS3_VIBRANCE", None),
@@ -640,12 +722,21 @@ mod tests {
                 names.push(n);
             }
         }
+        // the resolution and picture variables are set from launcher_res.h's tables
+        let res_h = std::fs::read_to_string(src.with_file_name("launcher_res.h")).expect("launcher_res.h");
+        for (i, _) in res_h.match_indices("L\"") {
+            let rest = &res_h[i + 2..];
+            let n: String = rest.chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
+            if ["DES_", "LD_", "PS3_"].iter().any(|p| n.starts_with(p)) && rest[n.len()..].starts_with('"') {
+                names.push(n);
+            }
+        }
         assert!(names.len() > 25, "{names:?}");
         for n in &names {
             assert!(ENV_NAMES.contains(&n.as_str()), "launcher.cpp sets {n}, launcher_ini.rs does not");
         }
         // and the PICS table's variables
-        let pics_src = &text[text.find("static const PicOpt PICS").unwrap()..];
+        let pics_src = &res_h[res_h.find("inline constexpr PicOpt PICS[]").unwrap()..];
         for (_, var, _, _) in PICS {
             assert!(pics_src.contains(&format!("L\"{var}\"")), "{var}");
             assert!(ENV_NAMES.contains(var));

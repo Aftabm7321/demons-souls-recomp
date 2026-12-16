@@ -171,6 +171,8 @@
             <div class="opt" data-feature="DES_RES_SCALE">
               <span class="opt-text"><label class="opt-label" for="res-scale"><span data-i18n="settings.resScaleShort">Resolução</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></label><span class="hint" data-i18n="settings.resScaleHint"></span></span>
               <select id="res-scale">
+                <option value="0.5" data-os="windows linux">360p</option>
+                <option value="0.6667" data-os="windows linux">480p</option>
                 <option value="" data-i18n="settings.resScaleNative">720p (nativa)</option>
                 <option value="1.25" data-os="windows">900p (1,25×)</option>
                 <option value="1.5">1080p (1,5×)</option>
@@ -187,7 +189,7 @@
                 <option value="borderless" data-i18n="settings.borderless">Tela cheia sem bordas</option>
               </select>
             </div>
-            <div class="opt" data-os="macos">
+            <div class="opt">
               <span class="opt-text"><label class="opt-label" for="window-size" data-i18n="settings.windowSize">Tamanho da janela</label><span class="hint" data-i18n="settings.windowSizeHint"></span></span>
               <select id="window-size" class="size-select"></select>
             </div>
@@ -319,6 +321,21 @@
                 <select id="upscale">
                   <option value="" data-i18n="settings.upscaleOff">Simples</option>
                   <option value="metalfx">MetalFX</option>
+                </select>
+              </div>
+              <div class="opt" data-os="windows linux">
+                <span class="opt-text"><label class="opt-label" for="aspect" data-i18n="settings.aspect">Formato da imagem</label><span class="hint" data-i18n="settings.aspectHint"></span></span>
+                <select id="aspect">
+                  <option value="" data-i18n="settings.aspectLetterbox">Barras pretas</option>
+                  <option value="stretch" data-i18n="settings.aspectStretch">Esticar</option>
+                  <option value="crop" data-i18n="settings.aspectCrop">Cortar</option>
+                </select>
+              </div>
+              <div class="opt" data-os="windows linux">
+                <span class="opt-text"><label class="opt-label" for="scale-filter" data-i18n="settings.scaleFilter">Filtro de ampliação</label><span class="hint" data-i18n="settings.scaleFilterHint"></span></span>
+                <select id="scale-filter">
+                  <option value="" data-i18n="settings.scaleSmooth">Suave</option>
+                  <option value="nearest" data-i18n="settings.scaleNearest">Pixels nítidos</option>
                 </select>
               </div>
               <div class="opt" data-feature="PS3_AA">

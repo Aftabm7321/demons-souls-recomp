@@ -5422,6 +5422,12 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      scripted scene; the boss rush timer and text overlay at the new placements and the menu mouse at the new mapping were
      checked in pure functions and a mock window, not in the game; FXAA / SMAA / grain still act on the low-resolution picture
      before the enlargement (so grain is 2-3 window pixels at 360p), and the vignette is computed on the uncropped picture.
+    - **In the Tauri window too (merge, 2026-12-16).** Resolution has 360p / 480p (not on the Mac), Window size is
+      offered on Windows and Linux with the classic's list, and Picture shape / Upscale filter are new rows.
+      `launcher.ini` keeps the classic's keys (`res_id`, `res_q`, `res_scale`, `pic_size`, `pic_shape`,
+      `pic_upscale`), so either launcher reads the other's choice. DES_SCREEN (fix 248) has no row in either one.
+      Also from the merge: `des_screen.c` used `clock_gettime`, which did not compile for Windows; it has a
+      Windows clock now. The merged tree has not been built or run as a game.
 
 250. **True 4:3, stage 1: the 2D layer is un-squeezed and movies are letterboxed (`DES_SCREEN`, branch true-4x3, 2026-12-13; Linux
      Vulkan, US lift; host side only, no new lifted-code hunk):** fix 248 left the HUD / menus squeezed to 75% width and the

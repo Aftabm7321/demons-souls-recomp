@@ -95,6 +95,10 @@ pub struct Settings {
     pub res_scale: String,
     /// PS3_UPSCALE: "" (a plain scale) or "metalfx" (macOS 13+).
     pub upscale: String,
+    /// DES_ASPECT (Windows, Linux): "" (letterbox), "stretch" or "crop" (launcher.ini pic_shape).
+    pub aspect: String,
+    /// DES_UPSCALE (Windows, Linux): "" (smooth) or "nearest" (launcher.ini pic_upscale).
+    pub scale_filter: String,
     /// PS3_WINDOW_ICON=<game/PS3_GAME/ICON0.PNG>: the game's own window shows the player's icon
     /// in the Dock instead of a generic one.
     pub game_window_icon: bool,
@@ -215,6 +219,8 @@ impl Default for Settings {
             vsync: true,
             res_scale: String::new(),
             upscale: String::new(),
+            aspect: String::new(),
+            scale_filter: String::new(),
             game_window_icon: true,
             game_icon: false,
             aa: String::new(),
@@ -928,9 +934,12 @@ fn valid_window_size(v: &str) -> bool {
     matches!((it.next(), it.next()), (Some(Some(w)), Some(Some(h))) if (320..=8192).contains(&w) && (180..=8192).contains(&h))
 }
 
-/// DES_RES_SCALE for the `res_scale` setting: a multiple above 1 and up to 4 (the runtime's
-/// range, in quarter steps), or None for native (also for anything unparsable).
+/// DES_RES_SCALE for the `res_scale` setting: 360p ("0.5"), 480p ("0.6667"), or a multiple above 1
+/// and up to 4 (the runtime's range, in quarter steps); None for native (also for anything unparsable).
 fn res_scale_value(v: &str) -> Option<String> {
+    if let "0.5" | "0.6667" = v.trim() {
+        return Some(v.trim().to_string());
+    }
     let x: f32 = v.trim().parse().ok()?;
     (x > 1.0 && x <= 4.0).then(|| format!("{}", (x * 4.0).round() / 4.0))
 }
@@ -963,8 +972,17 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
     if let Some(n) = valid_name(&s.char_name) {
         env.push(("DES_NAME".into(), n));
     }
-    if platform::OS == platform::Os::Mac && valid_window_size(&s.window_size) && s.window_size != "1280x720" {
+    // (on Windows these three come from launcher.ini, like every key there: launcher_ini.rs)
+    if platform::OS != platform::Os::Windows && valid_window_size(&s.window_size) && s.window_size != "1280x720" {
         env.push(("DES_SIZE".into(), s.window_size.clone()));
+    }
+    if platform::OS == platform::Os::Linux {
+        if matches!(s.aspect.as_str(), "stretch" | "crop") {
+            env.push(("DES_ASPECT".into(), s.aspect.clone()));
+        }
+        if s.scale_filter == "nearest" {
+            env.push(("DES_UPSCALE".into(), "nearest".into()));
+        }
     }
     if s.verbose_log {
         env.push(("DES_LOG".into(), "1".into()));

@@ -175,8 +175,8 @@ fn launch_env_maps_the_settings() {
     ] {
         assert_eq!(e.get(k).map(String::as_str), Some(want), "{k}");
     }
-    // the window size is the macOS window host's --size; elsewhere the game's own window
-    assert_eq!(e.get("DES_SIZE").is_some(), platform::OS == platform::Os::Mac);
+    // DES_SIZE: the Mac window host's --size, the game's own window on Linux (Windows: from launcher.ini)
+    assert_eq!(e.get("DES_SIZE").is_some(), platform::OS != platform::Os::Windows);
     // the movies are off, so their libraries are not passed; the extra variables come last
     assert!(!e.contains_key("PS3RECOMP_FFMPEG_AVCODEC"));
     assert_eq!(v.iter().filter(|(k, _)| k == "DES_FPS").map(|(_, v)| v.as_str()).collect::<Vec<_>>(), ["30", "60"]);
