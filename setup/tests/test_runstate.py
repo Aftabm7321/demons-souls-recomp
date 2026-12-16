@@ -86,8 +86,22 @@ class Stale(Tree):
 
     def test_update_pending(self):
         self.build()
+        exe = runstate.built_exe(self.root)
+        os.utime(exe, (time.time() - 60, time.time() - 60))
         touch(self.root, 'update_pending.txt')
         self.assertTrue(runstate.stale(self.root))
+        # an exe built after the marker (BUILD.bat by hand, the classic launcher's rule): not stale any more
+        os.utime(exe, (time.time() + 60, time.time() + 60))
+        self.assertFalse(runstate.stale(self.root))
+
+    def test_update_pending_is_set_and_cleared(self):
+        self.build()
+        os.utime(runstate.built_exe(self.root), (time.time() - 60, time.time() - 60))
+        runstate.set_update_pending(self.root, True)
+        self.assertTrue(runstate.stale(self.root))
+        runstate.set_update_pending(self.root, False)
+        self.assertFalse(os.path.exists(os.path.join(self.root, 'update_pending.txt')))
+        self.assertFalse(runstate.stale(self.root))
 
     def test_no_build_is_not_stale_but_todo(self):
         st = runstate.status(self.root)

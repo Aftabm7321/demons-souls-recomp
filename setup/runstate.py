@@ -90,9 +90,38 @@ def _same_file(a, b):
         return False
 
 
+PENDING = 'update_pending.txt'
+
+
+def update_pending(root):
+    """update_pending.txt (an update applied, its build not finished) is there and newer than the exe: the classic
+    launcher's build_pending() rule (an exe built after it means it was built by hand since)."""
+    m = _p(root, PENDING)
+    if not os.path.isfile(m):
+        return False
+    try:
+        return os.path.getmtime(built_exe(root)) <= os.path.getmtime(m)
+    except OSError:
+        return True
+
+
+def set_update_pending(root, on):
+    """Written by run.py update when a build must follow, removed by a good full build (as the classic launcher's
+    update script does): a build stopped half-way is still offered after a restart, by either launcher."""
+    m = _p(root, PENDING)
+    try:
+        if on:
+            with open(m, 'w', encoding='utf-8') as f:
+                f.write('An update was applied and has not finished building yet.\n')
+        elif os.path.isfile(m):
+            os.remove(m)
+    except OSError:
+        pass
+
+
 def stale(root):
     """True when the kit's files are newer than its build (PLAY.bat's :stale, plus update_pending.txt)."""
-    if os.path.isfile(_p(root, 'update_pending.txt')):
+    if update_pending(root):
         return True
     for n in PLAY_STALE_PATCHES:
         if not _same_file(_p(root, 'patches', n), _p(root, 'port', 'build_opt', 'built', n)):

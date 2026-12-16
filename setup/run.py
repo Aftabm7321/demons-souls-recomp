@@ -581,6 +581,7 @@ def op_build(a, root):
             S.fail_build()
     if a.plan_only or a.rest:
         return 0, {}
+    runstate.set_update_pending(root, False)   # the update's build is done (both launchers read it)
     import cleanup
     with progress.stage('cleanup'):
         cleanup.safe_run(root=root)
@@ -630,6 +631,8 @@ def op_update(a, root):
         if why:
             st.skip(why)
     rebuild = bool(changed) or before or runstate.stale(root) or not os.path.isfile(runstate.built_exe(root))
+    if rebuild:   # remembered until a build finishes (a closed window or Play the old build: still offered)
+        runstate.set_update_pending(root, True)
     return 0, {'rebuild': rebuild, 'changed': changed}
 
 
