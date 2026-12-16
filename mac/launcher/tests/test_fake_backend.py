@@ -77,5 +77,14 @@ class FakeBackend(unittest.TestCase):
         self.assertEqual([e for e in events(r.stdout) if e['ev'] == 'error'][0]['host'], 'github.com')
 
 
+    def test_plan_fail_once_fails_the_first_plan_only(self):
+        env = dict(os.environ, DS_FAKE_PLAN_FAIL_ONCE='1')
+        first = self.run_fake('--delay', '1', 'build', '--plan-only', env=env)
+        self.assertEqual(first.returncode, 1)
+        self.assertEqual(events(first.stdout)[-1], {**events(first.stdout)[-1], 'ev': 'done', 'ok': False})
+        again = self.run_fake('--delay', '1', 'build', '--plan-only', env=env)
+        self.assertEqual(again.returncode, 0)
+        self.assertIn('buildplan', [e['ev'] for e in events(again.stdout)])
+
 if __name__ == '__main__':
     unittest.main()

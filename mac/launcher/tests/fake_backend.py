@@ -9,7 +9,8 @@ The launcher appends `<op> [options] --progress jsonl`; the op picks the fixture
     install -> full_install, build -> build_after_update (--plan-only: build_plan_only),
     update --install -> update_install, update --check / check / status / cleanup -> made here.
 DS_FAKE_<OP> (DS_FAKE_INSTALL=network_error, ...) picks another fixture for that op. DS_FAKE_PLAN_COMPILES=N
-sets the buildplan event's file count (0: Advanced's Rebuild with nothing to compile).
+sets the buildplan event's file count (0: Advanced's Rebuild with nothing to compile). DS_FAKE_PLAN_FAIL_ONCE=1
+makes the first build --plan-only in this folder fail (logs/plan_failed.once marks it), for Try again.
 
 Like run.py it holds logs/setup.lock while it runs (install, build, update --install, cleanup) and stops on
 logs/cancel.request (error cancelled + done exit 2), unless --ignore-cancel. --crash-at N exits with 0xC0000409
@@ -62,6 +63,13 @@ def made(op, a):
         return [hello, ev('update', kind='zip', current='v1.9.0', latest='v1.9.1', notes='- Faster loading\n- Fixes',
                           size=12345678, available=True, behind=None, dirty=False),
                 ev('done', ok=True, exit=0), '@@EXIT {"code":0,"sawDone":true}']
+    if op == 'build' and a.plan_only and os.environ.get('DS_FAKE_PLAN_FAIL_ONCE') == '1':
+        mark = os.path.join('logs', 'plan_failed.once')
+        if not os.path.exists(mark):
+            os.makedirs('logs', exist_ok=True)
+            open(mark, 'w').close()
+            return [hello, ev('error', step='plan', code='internal', text='fake backend: the plan failed once', hint=None),
+                    ev('done', ok=False, exit=1), '@@EXIT {"code":1,"sawDone":true}']
     if op == 'cleanup':
         items = [{'path': 'deps/llvm', 'bytes': 2100000000, 'action': 'would_delete' if a.dry_run else 'deleted',
                   'why': 'the compiler (updates download it again)'},
@@ -97,6 +105,10 @@ def main(argv=None):
               '--deep', '--dry-run'):
         p.add_argument(o, action='store_true')
     a = p.parse_args(argv)
+    # each command line, for the GUI smoke checks (e.g. that Parallel jobs reached the build)
+    os.makedirs('logs', exist_ok=True)
+    with open(os.path.join('logs', 'fake_args.log'), 'a', encoding='utf-8') as f:
+        f.write(' '.join(sys.argv[1:] if argv is None else argv) + '\n')
     lines = made(a.op, a) or fixture_for(a.op, a)
     if lines is None:
         print(ev('error', code='internal', text=f'fake backend: no fixture for {a.op}'), flush=True)
