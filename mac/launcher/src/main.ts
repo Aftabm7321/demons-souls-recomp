@@ -11,7 +11,7 @@ import { initMods, refreshMods, renderMods } from "./mods";
 import { initTrophies, refreshTrophies, renderTrophies } from "./trophies";
 import { flashSaved, human } from "./ui";
 import { showCredits } from "./credits";
-import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, setupRebuilds, setupSupported } from "./setup/wire";
+import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
 import { RebuildOutcome, compileFraction, outcomeOf, renderRebuildResult } from "./rebuildResult";
 
 // ---- types shared with src-tauri/src/lib.rs (camelCase) ----------------------
@@ -1697,7 +1697,7 @@ function renderPort() {
   }
   // the rebuild card: only for a checkout that has mac/rebuild.sh
   const canRebuild = !!b?.rebuildSh;
-  $<HTMLButtonElement>("start").disabled = rebuildRunning || !canRebuild || gameRunning;
+  $<HTMLButtonElement>("start").disabled = rebuildRunning || !canRebuild || gameRunning || setupBusy();
   show($("steps-pick"), !setupRebuilds());
   $("run-lead-extra")?.remove();
   if (!canRebuild) {
@@ -1825,7 +1825,7 @@ $("copy-log").addEventListener("click", () => navigator.clipboard.writeText(prog
 
 function renderProgress() {
   show($("cancel"), rebuildRunning);
-  $<HTMLButtonElement>("start").disabled = rebuildRunning || !status?.builds?.rebuildSh || gameRunning;
+  $<HTMLButtonElement>("start").disabled = rebuildRunning || !status?.builds?.rebuildSh || gameRunning || setupBusy();
   // a kit with setup\run.py rebuilds through the Setup view, which always runs every step
   show($("steps-pick"), !setupRebuilds());
   const steps = $("steps");
@@ -1933,8 +1933,8 @@ async function main() {
   });
   initUpdates({
     auto: () => settings.autoUpdateCheck ?? true,
-    busy: () => rebuildRunning || gameRunning,
-    canRebuild: () => !rebuildRunning && !gameRunning && !!status?.builds?.rebuildSh,
+    busy: () => rebuildRunning || gameRunning || setupBusy(),
+    canRebuild: () => !rebuildRunning && !gameRunning && !setupBusy() && !!status?.builds?.rebuildSh,
     rebuild,
     pull: async () => {
       showView("advanced", "install");

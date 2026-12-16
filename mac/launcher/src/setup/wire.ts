@@ -65,12 +65,24 @@ export function setupRebuilds(): boolean {
  *  the plan card, build, the finished screen, as after an update. */
 export async function rebuildInSetup(jobs = 0) {
   if (!ctl) return;
+  // an update, install or build of the Setup view is still going on: show it instead of starting
+  // a second run over it (setup_start would refuse, and its error would land on that run's screen)
+  if (ctl.busy()) {
+    hooks.showView("setup");
+    if (ctl.screen !== "progress") ctl.go("progress");
+    return;
+  }
   if (hooks.gameRunning()) {
     $("win-check-msg").textContent = st("err.game_running.do");
     return;
   }
   hooks.showView("setup");
   await ctl.rebuild(jobs);
+}
+
+/** A run of the Setup view is going on (Rebuild buttons wait for it). */
+export function setupBusy(): boolean {
+  return !!ctl?.busy();
 }
 
 export function setupController(): SetupController | null {

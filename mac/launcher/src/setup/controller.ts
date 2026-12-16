@@ -339,6 +339,11 @@ export class SetupController {
     if (p.phase === "done") this.go(why === "play" ? "stale" : "plancard");
   }
 
+  /** A run of this view is going on (install, update, build, cleanup). */
+  busy(): boolean {
+    return this.run.phase === "running";
+  }
+
   /** Advanced's Rebuild: build --plan-only and the plan card (Build now / Cancel), then build.
    *  `jobs` is Install / rebuild's "Parallel jobs" (0 = this view's own choice). */
   async rebuild(jobs = 0) {
