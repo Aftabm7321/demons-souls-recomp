@@ -1,6 +1,6 @@
-// Advanced > Game log: the tail of the log the last game wrote (mac/play.sh's
+// Play > Troubleshooting > Game log: the tail of the log the last game wrote (mac/play.sh's
 // logs/last_run_err.txt in the port folder, or the session folder's in debug
-// mode), read by src-tauri's read_game_log. Followed every 2 s while the tab is
+// mode), read by src-tauri's read_game_log. Followed every 2 s while the section is
 // open. The previous session is beside it, as last_run_err_prev.txt.
 import { invoke } from "@tauri-apps/api/core";
 import { lang, t } from "./i18n";
@@ -26,8 +26,9 @@ let log: GameLog | null = null;
 let timer = 0;
 let lastKey = "";
 
+/** Play page > Troubleshooting, open. */
 const visible = () =>
-  $("view-advanced").classList.contains("active") && $("tab-log").classList.contains("active");
+  $("view-home").classList.contains("active") && ($("more-trouble") as HTMLDetailsElement).open;
 
 function render() {
   const pre = $("glog");

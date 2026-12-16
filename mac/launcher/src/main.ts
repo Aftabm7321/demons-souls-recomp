@@ -13,6 +13,7 @@ import { flashSaved, human } from "./ui";
 import { showCredits } from "./credits";
 import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
 import { RebuildOutcome, compileFraction, outcomeOf, renderRebuildResult } from "./rebuildResult";
+import { resolveGo, withOpen } from "./nav";
 
 // ---- types shared with src-tauri/src/lib.rs (camelCase) ----------------------
 export interface Settings {
@@ -76,6 +77,8 @@ export interface Settings {
   saveBackupsKeep: number;
   autoUpdateCheck: boolean;
   install: InstallInputs;
+  /** The Play page's folded sections that are open (details.more ids). */
+  uiOpen: string[];
 }
 interface Builds {
   root: string;
@@ -208,49 +211,89 @@ let rebuildRunning = false;
 const progress = new RebuildProgress();
 
 // ---- navigation ----------------------------------------------------------------
-let advancedTab = "install";
+// Play is one open page: the everyday settings in cards, the rarer ones in folded sections
+// (details.more) under them. Saves & trophies, Controls, Updates and Credits are pages of their own.
 
-function showView(view: string, tab?: string) {
+function showView(view: string) {
   document.querySelectorAll<HTMLElement>(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
   document.querySelectorAll<HTMLElement>(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   document.querySelector("main")!.scrollTop = 0;
-  if (view === "home") refreshStatus();
-  if (view === "graphics") {
+  if (view === "home") {
+    refreshStatus();
     refreshScreens();
-    refreshMods();
-  }
-  if (view === "performance") refreshShaderCache();
-  if (view === "game") {
     refreshGame();
+    moreSections().forEach((d) => d.open && moreOpened(d.id));
+  }
+  if (view === "saves") {
     refreshSaves();
     refreshTrophies();
   }
   showControls(view === "controls");
-  if (view === "advanced") showTab(tab ?? advancedTab);
-  if (view === "credits") showCredits();
-}
-
-function showTab(tab: string) {
-  advancedTab = tab;
-  document.querySelectorAll<HTMLElement>(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  document.querySelectorAll<HTMLElement>(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
-  if (tab === "env") updatePreview();
-  if (tab === "log") showLog();
-  if (tab === "updates") renderUpdates();
-  if (tab === "diagnostics") refreshReport();
-  if (tab === "install") {
+  if (view === "updates") {
+    renderUpdates();
     refreshPrereqs();
     renderPort();
   }
+  if (view === "credits") showCredits();
+}
+
+/** A page by name, old names included (nav.ts): opens the folded section it is in and scrolls to it. */
+function goTo(name: string): boolean {
+  const to = resolveGo(name);
+  if (!to) return false;
+  showView(to.view);
+  const fold = to.open ? document.getElementById(to.open) : null;
+  if (fold instanceof HTMLDetailsElement && !fold.open) fold.open = true;
+  const anchor = document.getElementById(to.anchor ?? to.open ?? "");
+  if (anchor) requestAnimationFrame(() => anchor.scrollIntoView({ block: "start" }));
+  return true;
+}
+
+const moreSections = () => Array.from(document.querySelectorAll<HTMLDetailsElement>("details.more"));
+const troubleOpen = () => $<HTMLDetailsElement>("more-trouble").open && $("view-home").classList.contains("active");
+
+/** What a folded section shows is read when it opens. */
+function moreOpened(id: string) {
+  if (id === "more-trouble") {
+    showLog();
+    refreshReport();
+    updatePreview();
+  }
+  if (id === "more-mods") refreshMods();
+  if (id === "more-window") refreshShaderCache();
+  if (id === "more-status") refreshGame();
+}
+
+/** Each folded section opens as it was left (settings.uiOpen). */
+function initMoreSections() {
+  for (const d of moreSections()) {
+    d.open = (settings.uiOpen ?? []).includes(d.id);
+    d.addEventListener("toggle", () => {
+      const was = settings.uiOpen ?? [];
+      const now = withOpen(was, d.id, d.open);
+      if (now.join() !== was.join()) {
+        settings.uiOpen = now;
+        persist();
+      }
+      if (d.open) moreOpened(d.id);
+    });
+  }
+}
+
+/** The everyday cards show only the setting's name: its hint (and a note that the build lacks it)
+ *  go in the tooltip. */
+function compactTooltips() {
+  document.querySelectorAll<HTMLElement>(".set-card .opt-text").forEach((txt) => {
+    const name = txt.querySelector(".opt-label")?.textContent?.trim() ?? "";
+    const more = Array.from(txt.querySelectorAll<HTMLElement>(":scope > .hint, :scope > .small, .pill"))
+      .filter((h) => !h.classList.contains("hidden") && h.textContent?.trim())
+      .map((h) => h.textContent!.trim());
+    txt.title = [name, ...more].join("\n\n");
+  });
 }
 
 document.querySelectorAll<HTMLElement>(".nav").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view!)));
-document.querySelectorAll<HTMLElement>(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab!)));
-document.querySelectorAll<HTMLElement>("[data-go]").forEach((b) =>
-  b.addEventListener("click", () => {
-    const [view, tab] = b.dataset.go!.split(":");
-    showView(view, tab);
-  }));
+document.querySelectorAll<HTMLElement>("[data-go]").forEach((b) => b.addEventListener("click", () => goTo(b.dataset.go!)));
 document.querySelectorAll<HTMLElement>("[data-url]").forEach((b) =>
   b.addEventListener("click", () => invoke("open_url", { url: b.dataset.url })));
 
@@ -299,8 +342,7 @@ $("sc-clear").addEventListener("click", async () => {
   }
 });
 
-/** A setting can have more than one control (Home's quick settings repeat a
- * few of the pages'): after every change each control is set again. */
+/** After every change each control is set again (a change can move others: the profile, boss rush). */
 const syncers: (() => void)[] = [];
 function syncAll() {
   for (const f of syncers) f();
@@ -465,6 +507,11 @@ function renderFeatures() {
       show(note, missing);
     }
   });
+  document.querySelectorAll<HTMLElement>("details.more[data-hide-if-off]").forEach((d) => {
+    const parts = Array.from(d.querySelectorAll<HTMLElement>("[data-feature]:not(option)"));
+    show(d, !parts.length || parts.some((p) => !p.classList.contains("feature-off")));
+  });
+  compactTooltips();
   lockFeatures();
 }
 
@@ -480,9 +527,7 @@ function bindSettings() {
   bindCheck("game-icon", "gameIcon");
   bindCheck("gamma-on", "gammaOverride");
   bindCheck("show-fps", "showFps");
-  bindCheck("q-fps", "showFps");
   bindCheck("keep-awake", "keepAwake");
-  bindCheck("q-awake", "keepAwake");
   bindCheck("pad-log", "padLog");
   bindCheck("video", "movies");
   bindCheck("skip-intro", "skipIntro");
@@ -512,10 +557,8 @@ function bindSettings() {
   bindSelect("upscale", "upscale");
   bindSelect("lut-preset", "lutPreset");
   bindSelect("fps-rate", "fps");
-  bindSelect("q-fps-rate", "fps");
   bindSelect("input-mode", "inputMode");
   bindSelect("window-size", "windowSize");
-  bindSelect("q-window-size", "windowSize");
   bindSelect("game-lang", "gameLang");
   bindSelect("aa", "aa");
   bindSelect("aniso", "aniso");
@@ -597,6 +640,7 @@ function bindSettings() {
       install: settings.install,
       saveBackupsKeep: settings.saveBackupsKeep,
       charName: settings.charName,
+      uiOpen: settings.uiOpen,
     };
     Object.assign(settings, DEFAULTS, keep);
     await invoke("save_settings", { settings });
@@ -720,6 +764,7 @@ function applyLang(l: Lang) {
   renderSessions();
   renderLog();
   renderUpdates();
+  compactTooltips();
 }
 
 // ---- the Dock / Finder icon from the disc ----------------------------------------
@@ -763,7 +808,7 @@ async function refreshStatus() {
   refreshSteam();
 }
 
-/** Game > Play mode: boss rush's souls only with boss rush; co-op not with boss rush; Join's code box
+/** World and Co-op: boss rush's souls only with boss rush; co-op not with boss rush; Join's code box
  *  only with Join; Host shows this PC's join code on its network. */
 let coopCode: string | null | undefined;
 function renderPlayMode() {
@@ -789,7 +834,10 @@ function applyOs(s: Status) {
   document.documentElement.dataset.os = s.os;
   document.querySelectorAll<HTMLElement>("[data-os]").forEach((el) => {
     if (el === document.documentElement) return;
-    el.classList.toggle("hidden", !(el.dataset.os ?? "").split(/\s+/).includes(s.os));
+    const here = (el.dataset.os ?? "").split(/\s+/).includes(s.os);
+    el.classList.toggle("hidden", !here);
+    // an <option> of one system only: not offered elsewhere (hidden is not enough in every web view)
+    if (el instanceof HTMLOptionElement) el.disabled = !here;
   });
   const sub = document.querySelector<HTMLElement>(".brand-sub");
   if (sub) sub.textContent = `recomp · ${s.osName}`;
@@ -812,12 +860,12 @@ function blocker(): { title: Key; text: string; act: Key; run: () => void } | nu
       title: "block.builds",
       text: b ? t("block.buildsText", { dir: tilde(b.root), missing: b.missing.join(", ") }) : t("block.noPort"),
       act: "block.buildsAct",
-      run: () => showView("advanced", "install"),
+      run: () => void goTo("updates:install"),
     };
   }
   const g = status.game;
   if (g.root && !g.ours) {
-    return { title: "block.notOurs", text: t("block.notOursText", { id: g.titleId || "?", dir: tilde(g.root) }), act: "block.buildsAct", run: () => showView("advanced", "install") };
+    return { title: "block.notOurs", text: t("block.notOursText", { id: g.titleId || "?", dir: tilde(g.root) }), act: "block.buildsAct", run: () => void goTo("updates:install") };
   }
   return null;
 }
@@ -861,21 +909,18 @@ function renderHome() {
   renderReport();
   renderUpdates();
 
+  // the last save, one line in the header: the character, the area, when
   const s = status.lastSave;
   const box = $("save-info");
-  box.innerHTML = "";
-  if (!s) {
-    box.textContent = t("home.noSave");
-    box.classList.add("muted");
-  } else {
-    box.classList.remove("muted");
-    const st = document.createElement("strong");
-    st.textContent = s.subtitle || s.title || s.name;
-    const w = document.createElement("div");
-    w.className = "small";
-    w.textContent = (s.subtitle && s.title ? `${s.title} · ` : "") + (s.modified ? new Date(s.modified * 1000).toLocaleString(lang()) : "");
-    box.append(st, w);
+  box.replaceChildren();
+  box.classList.toggle("muted", !s);
+  if (!s) box.textContent = t("home.noSave");
+  else {
+    const st = el("strong", "", s.subtitle || s.title || s.name);
+    const rest = [s.subtitle && s.title ? s.title : "", s.modified ? new Date(s.modified * 1000).toLocaleString(lang()) : ""].filter(Boolean);
+    box.append(st, rest.length ? ` · ${rest.join(" · ")}` : "");
   }
+  box.title = box.textContent ?? "";
 }
 
 function renderStatusList() {
@@ -951,10 +996,7 @@ $("make-shortcut").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
-$("go-saves").addEventListener("click", () => {
-  showView("game");
-  $("saves-section").scrollIntoView({ behavior: "smooth", block: "start" });
-});
+$("go-saves").addEventListener("click", () => showView("saves"));
 $("open-saves").addEventListener("click", async () => {
   const p = await invoke<Record<string, string>>("log_paths");
   if (status?.lastSave?.folder ?? p.saves) invoke("reveal", { path: status?.lastSave?.folder ?? p.saves });
@@ -1085,7 +1127,7 @@ async function refreshReport() {
     window.clearInterval(reportPoll);
     reportPoll = 0;
   }
-  if (advancedTab === "diagnostics") refreshSessions();
+  if (troubleOpen()) refreshSessions();
 }
 
 function renderReport() {
@@ -1453,7 +1495,7 @@ async function installGame() {
   }
 }
 
-/** brew install of what is missing, followed in Advanced's log; true when it ended well. */
+/** brew install of what is missing, followed in Updates > Install / rebuild; true when it ended well. */
 let brewDone: ((ok: boolean) => void) | null = null;
 function brewInstall(): Promise<boolean> {
   const pre = $("setup-log");
@@ -1717,7 +1759,7 @@ function setPortDir(p: string) {
 }
 
 async function pickPortDir() {
-  showView("advanced", "install");
+  goTo("updates:install");
   const p = await open({ directory: true, title: t("port.title"), defaultPath: settings.portDir || undefined });
   if (typeof p === "string") setPortDir(p);
 }
@@ -1768,7 +1810,7 @@ function rebuild() {
     void rebuildInSetup(settings.jobs || 0);
     return;
   }
-  showView("advanced", "install");
+  goTo("updates:install");
   void startRebuild();
 }
 
@@ -1896,7 +1938,7 @@ listen<number>("game-exit", (ev) => {
   $("home-msg").textContent = t("home.exited", { code: ev.payload });
   refreshStatus();
   refreshReport();
-  if ($("tab-log").classList.contains("active")) showLog();
+  if (troubleOpen()) showLog();
 });
 
 // ---- start ---------------------------------------------------------------------
@@ -1937,7 +1979,7 @@ async function main() {
     canRebuild: () => !rebuildRunning && !gameRunning && !setupBusy() && !!status?.builds?.rebuildSh,
     rebuild,
     pull: async () => {
-      showView("advanced", "install");
+      goTo("updates:install");
       progress.reset([], "pull");
       rebuildOutcome = null;
       $("log").textContent = "";
@@ -1951,8 +1993,13 @@ async function main() {
     },
   });
   initTrophies();
+  initMoreSections();
   applyLang(settings.uiLang as Lang);
   await refreshStatus();
+  // the Play page's cards (showView("home") reads them again on every later visit; an open folded
+  // section reads its own when initMoreSections opens it)
+  refreshScreens();
+  refreshGame();
   // Windows: the Setup view (it takes over while the kit has no build)
   const winSetup = await initWindowsSetup({ showView, startGame: () => startGame(false), gameRunning: () => gameRunning }).catch((e) => {
     reportError(e);
@@ -1964,10 +2011,7 @@ async function main() {
       if (!gameRunning && !(setupSupported() && (await playChecked().catch(() => false)))) await startGame(false);
     }
   });
-  listen<string>("start-view", (e) => {
-    const [pg, tb] = (e.payload ?? "").split(":");
-    if (["home", "graphics", "performance", "game", "controls", "advanced"].includes(pg)) showView(pg, tb || undefined);
-  });
+  listen<string>("start-view", (e) => void goTo(e.payload ?? ""));
   void refreshInstallFacts();
   refreshReport();
   refreshShaderCache();
@@ -1976,14 +2020,13 @@ async function main() {
   if (status && !status.builds) void findPortDirs();
   // opened by the Play shortcut (--play): start the game as the Play button would
   const playNow = await invoke<boolean>("take_play_request").catch(() => false);
-  // --view <page>[:<tab>] on the command line (docs screenshots)
+  // --view <page>[:<section>] on the command line (docs screenshots; the old page names still work, nav.ts)
   const view = await invoke<string | null>("take_start_view").catch(() => null);
-  const [page, tab] = (view ?? "").split(":");
   if (playNow && status?.builds?.ok && status.hostSupported && !gameRunning && !rebuildRunning) {
     if (!(winSetup && (await playChecked().catch(() => false)))) await startGame(false);
   } else if (winSetup && document.getElementById("view-setup")!.classList.contains("active")) {
     // the Setup view is open (no build yet, or a run is going on)
-  } else if (status && !status.builds?.ok && !installCard() && !winSetup) showView("advanced", "install");
-  else if (page && ["home", "graphics", "performance", "game", "controls", "advanced"].includes(page)) showView(page, tab || undefined);
+  } else if (status && !status.builds?.ok && !installCard() && !winSetup) goTo("updates:install");
+  else if (view) goTo(view);
 }
 main().catch(reportError);

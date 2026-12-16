@@ -1,4 +1,4 @@
-// Advanced > Install / rebuild: the result of a rebuild run through the old runner (macOS's
+// Updates > Install / rebuild: the result of a rebuild run through the old runner (macOS's
 // rebuild.sh, Linux's build.sh, and a Windows kit without setup\run.py: BUILD.bat). A card at the
 // top of the tab, so the page the player lands on (Updates' "Rebuild the game" opens it scrolled to
 // the top) says what is going on and how it ended: rebuilt (and whether anything needed compiling),

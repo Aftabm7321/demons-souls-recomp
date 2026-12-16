@@ -1,4 +1,4 @@
-// Advanced > Updates (src-tauri/src/update.rs): the port checkout's sources
+// The Updates page (src-tauri/src/update.rs): the port checkout's sources
 // (git fetch; behind its upstream, or newer than the builds) and the newest
 // launcher release. This port's folder is not a git checkout and it has no
 // releases, so today the page says that and asks nothing of the network.
@@ -132,7 +132,6 @@ export function initUpdates(o: typeof opts) {
   $("src-rebuild").addEventListener("click", () => opts.rebuild());
   $("app-open").addEventListener("click", () => info?.app.url && invoke("open_url", { url: info.app.url }));
   $("home-update-go").addEventListener("click", () => {
-    document.querySelector<HTMLElement>('.nav[data-view="advanced"]')?.click();
-    document.querySelector<HTMLElement>('.tab[data-tab="updates"]')?.click();
+    document.querySelector<HTMLElement>('.nav[data-view="updates"]')?.click();
   });
 }

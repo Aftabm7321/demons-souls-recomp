@@ -195,7 +195,7 @@ const en = {
   "setup.newer": "The game folder's setup is newer than this launcher: some details may not show.",
   "setup.buildplan": "This build compiles {n} files, about {min} minutes on {jobs} cores.",
   "setup.downloading": "{done} / {total}, {rate}/s",
-  "setup.unsupported": "The install screens run on Windows; on this system use Advanced > Install / rebuild.",
+  "setup.unsupported": "The install screens run on Windows; on this system use Updates > Install / rebuild.",
   // updates and Play
   "upd.available": "Update {latest} is available",
   "upd.notes": "What's new",
@@ -405,7 +405,7 @@ const ptBR: Record<SKey, string> = {
   "setup.newer": "A instalação da pasta do jogo é mais nova que este launcher: alguns detalhes podem não aparecer.",
   "setup.buildplan": "Esta compilação tem {n} arquivos, cerca de {min} minutos em {jobs} núcleos.",
   "setup.downloading": "{done} / {total}, {rate}/s",
-  "setup.unsupported": "As telas de instalação funcionam no Windows; neste sistema use Avançado > Instalar / recompilar.",
+  "setup.unsupported": "As telas de instalação funcionam no Windows; neste sistema use Atualizações > Instalar / recompilar.",
   "upd.available": "A atualização {latest} está disponível",
   "upd.notes": "Novidades",
   "upd.install": "Atualizar agora",

@@ -7,7 +7,7 @@
 
 export const STEP_IDS = ["sources", "deps", "venv", "game", "decrypt", "toolkit", "lift", "build"] as const;
 export type StepId = (typeof STEP_IDS)[number];
-/** The steps Advanced > Install / rebuild lets the player pick (deps and venv always run first). */
+/** The steps Updates > Install / rebuild lets the player pick (deps and venv always run first). */
 export const PICK_IDS: StepId[] = ["decrypt", "toolkit", "lift", "build"];
 const INSTALL_ONLY: StepId[] = ["sources", "game"];
 const WEIGHT: Record<StepId, number> = { sources: 1, deps: 1, venv: 3, game: 12, decrypt: 1, toolkit: 3, lift: 15, build: 60 };
