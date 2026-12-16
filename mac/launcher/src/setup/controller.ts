@@ -41,7 +41,7 @@ export interface SetupInfo {
   running: string | null;
   launcherVersion: string;
   classic: string | null;
-  /** The kit has setup\run.py (Rebuild runs here; an older kit uses BUILD.bat in Advanced). */
+  /** The kit has setup\run.py (Rebuild runs here; an older kit uses BUILD.bat in Updates > Install / rebuild). */
   runPy?: boolean;
 }
 
@@ -94,7 +94,7 @@ export class SetupController {
   onPlay: () => void = () => undefined;
   onLeave: () => void = () => undefined;
   private afterPlan: "update" | "play" | "rebuild" | null = null;
-  /** Advanced's Rebuild started the runs on screen: the plan card and the finished screen say "rebuild". */
+  /** Updates' Rebuild started the runs on screen: the plan card and the finished screen say "rebuild". */
   private rebuilding = false;
   /** When the build after the plan card started, and how many files the plan said it compiles. */
   private buildStart = 0;
@@ -344,7 +344,7 @@ export class SetupController {
     return this.run.phase === "running";
   }
 
-  /** Advanced's Rebuild: build --plan-only and the plan card (Build now / Cancel), then build.
+  /** Updates > Install / rebuild's Rebuild: build --plan-only and the plan card (Build now / Cancel), then build.
    *  `jobs` is Install / rebuild's "Parallel jobs" (0 = this view's own choice). */
   async rebuild(jobs = 0) {
     if (jobs > 0) this.jobs = jobs;

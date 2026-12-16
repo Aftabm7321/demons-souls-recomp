@@ -160,20 +160,27 @@
           <div class="card set-card" id="sec-picture">
             <h3 class="card-title" data-i18n="sec.picture">Imagem</h3>
             <div class="opt">
-              <span class="opt-text"><label class="opt-label" for="fps-rate" data-i18n="settings.fps">Taxa de quadros</label><span class="hint" data-i18n="settings.fpsHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="fps-rate" data-i18n="settings.fps">Taxa de quadros</label><span class="hint" data-os="macos linux" data-i18n="settings.fpsHint"></span><span class="hint" data-os="windows" data-i18n="settings.fpsHintWin"></span></span>
               <select id="fps-rate" class="fps-select"></select>
             </div>
+            <!-- Windows: the classic's Custom... rate (launcher.ini custom_fps), shown with Custom only -->
+            <div class="opt sub hidden" id="custom-fps-row">
+              <span class="opt-text"><label class="opt-label" for="custom-fps" data-i18n="settings.customFps">Taxa personalizada</label><span class="hint" data-i18n="settings.customFpsHint"></span></span>
+              <input id="custom-fps" type="number" min="31" max="240" step="1" />
+            </div>
             <div class="opt" data-feature="DES_RES_SCALE">
-              <span class="opt-text"><label class="opt-label" for="res-scale"><span data-i18n="settings.resScale">Resolução interna</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></label><span class="hint" data-i18n="settings.resScaleHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="res-scale"><span data-i18n="settings.resScaleShort">Resolução</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></label><span class="hint" data-i18n="settings.resScaleHint"></span></span>
               <select id="res-scale">
                 <option value="" data-i18n="settings.resScaleNative">720p (nativa)</option>
+                <option value="1.25" data-os="windows">900p (1,25×)</option>
                 <option value="1.5">1080p (1,5×)</option>
                 <option value="2">1440p (2×)</option>
                 <option value="3">4K (3×)</option>
+                <option value="4" data-os="windows">5K (4×)</option>
               </select>
             </div>
             <div class="opt" data-feature="PS3_WINDOW_MODE">
-              <span class="opt-text"><label class="opt-label" for="window-mode" data-i18n="settings.windowMode">Modo de exibição</label><span class="hint" data-i18n="settings.windowModeHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="window-mode" data-i18n="settings.windowModeShort">Exibição</label><span class="hint" data-i18n="settings.windowModeHint"></span></span>
               <select id="window-mode">
                 <option value="windowed" data-i18n="settings.windowed">Janela</option>
                 <option value="fullscreen" data-os="macos" data-i18n="settings.fullscreenMac">Tela cheia (macOS)</option>
@@ -193,7 +200,7 @@
               <span class="switch"><input id="vsync" type="checkbox" /><i></i></span>
             </label>
             <div class="opt">
-              <span class="opt-text"><label class="opt-label" for="preset" data-i18n="settings.presetShort">Perfil de qualidade</label><span class="hint" data-i18n="settings.presetHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="preset" data-i18n="settings.presetShort">Qualidade</label><span class="hint" data-i18n="settings.presetHint"></span></span>
               <select id="preset">
                 <option value="custom" data-i18n="settings.presetCustom">Personalizado</option>
                 <option value="native" data-i18n="settings.presetNative">Original (PS3)</option>
@@ -223,17 +230,19 @@
               <select id="br-souls"><option value="1">x1</option><option value="2">x2</option><option value="3">x3</option><option value="5">x5</option><option value="10">x10</option></select>
             </div>
             <div class="opt" data-feature="PS3_LANG">
-              <span class="opt-text"><label class="opt-label" for="game-lang" data-i18n="settings.gameLang">Idioma do console</label><span class="hint" data-i18n="settings.gameLangHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="game-lang" data-i18n="settings.gameLangShort">Idioma</label><span class="hint" data-i18n="settings.gameLangHint"></span></span>
               <select id="game-lang"></select>
             </div>
             <div class="opt" data-feature="OSK_TEXT">
-              <span class="opt-text"><label class="opt-label" for="char-name" data-i18n="settings.charName">Nome do personagem</label><span class="hint" data-i18n="settings.charNameHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="char-name" data-i18n="settings.charNameShort">Nome</label><span class="hint" data-i18n="settings.charNameHint"></span></span>
               <input id="char-name" type="text" spellcheck="false" maxlength="16" placeholder="Slayer" />
             </div>
             <label class="opt">
               <span class="opt-text"><span class="opt-label" data-i18n="settings.video"></span><span class="hint" data-i18n="settings.videoHint"></span><span id="ffmpeg-state" class="small muted"></span></span>
               <span class="switch"><input id="video" type="checkbox" /><i></i></span>
             </label>
+            <!-- no FFmpeg (the movies are skipped): said on the card, not only in the tooltip -->
+            <p id="ffmpeg-warn" class="small warn-text card-warn hidden"></p>
             <label class="opt" data-feature="DES_SKIP_INTRO">
               <span class="opt-text"><span class="opt-label"><span data-i18n="settings.skipIntro"></span> <span class="pill warn" data-i18n="ui.untested">não testado no Mac</span></span><span class="hint" data-i18n="settings.skipIntroHint"></span></span>
               <span class="switch"><input id="skip-intro" type="checkbox" /><i></i></span>
@@ -261,6 +270,15 @@
                 <span class="switch"><input id="mana-regen" type="checkbox" /><i></i></span>
               </label>
             </div>
+            <!-- Windows: the classic launcher's Options (launcher.ini vrr, power_save) -->
+            <label class="opt" data-os="windows">
+              <span class="opt-text"><span class="opt-label" data-i18n="settings.vrr">G-Sync screen</span><span class="hint" data-i18n="settings.vrrHint"></span></span>
+              <span class="switch"><input id="vrr" type="checkbox" /><i></i></span>
+            </label>
+            <label class="opt" data-os="windows">
+              <span class="opt-text"><span class="opt-label" data-i18n="settings.powerSave">Power saving (laptops)</span><span class="hint" data-i18n="settings.powerSaveHint"></span></span>
+              <span class="switch"><input id="power-save" type="checkbox" /><i></i></span>
+            </label>
             <label class="opt" data-feature="AUDIO_MUTE">
               <span class="opt-text"><span class="opt-label" data-i18n="settings.audioMute"></span><span class="hint" data-i18n="settings.audioMuteHint"></span></span>
               <span class="switch"><input id="audio-mute" type="checkbox" /><i></i></span>
@@ -296,7 +314,7 @@
           <details class="card more" id="more-picture">
             <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.picture">Mais opções de imagem</span><span class="more-desc" data-i18n="more.pictureDesc"></span></summary>
             <div class="more-body cols">
-              <div class="opt" data-feature="PS3_UPSCALE">
+              <div class="opt" data-feature="PS3_UPSCALE" data-os="macos linux">
                 <span class="opt-text"><label class="opt-label" for="upscale" data-i18n="settings.upscale">Ampliação</label><span class="hint" data-i18n="settings.upscaleHint"></span></span>
                 <select id="upscale">
                   <option value="" data-i18n="settings.upscaleOff">Simples</option>
@@ -367,11 +385,21 @@
                 <span class="opt-text"><label class="opt-label" for="lut-strength" data-i18n="settings.lutStrength">Força do LUT</label></span>
                 <span class="slider"><input id="lut-strength" type="range" min="0" max="1" step="0.05" /><output id="lut-strength-out"></output></span>
               </div>
+              <!-- Windows: the classic's HDR output (launcher.ini pic_hdr, DES_HDR) -->
+              <div class="opt" data-os="windows">
+                <span class="opt-text"><label class="opt-label" for="hdr" data-i18n="settings.hdr">Saída HDR</label><span class="hint" data-i18n="settings.hdrHint"></span></span>
+                <select id="hdr">
+                  <option value="" data-i18n="settings.off">Desligado</option>
+                  <option value="200" data-i18n="settings.hdrOn">Ligado</option>
+                  <option value="300" data-i18n="settings.hdrBright">Ligado (mais claro)</option>
+                  <option value="120" data-i18n="settings.hdrDim">Ligado (mais escuro)</option>
+                </select>
+              </div>
             </div>
           </details>
 
           <details class="card more" id="more-window">
-            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.window">Janela e sistema</span><span class="more-desc" data-i18n="more.windowDesc"></span></summary>
+            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.window">Janela e sistema</span><span class="more-desc" data-os="macos linux" data-i18n="more.windowDesc"></span><span class="more-desc" data-os="windows" data-i18n="more.windowDescWin"></span></summary>
             <div class="more-body">
               <label class="opt" data-feature="PS3_WINDOW_ICON">
                 <span class="opt-text"><span class="opt-label" data-i18n="settings.gameWindowIcon"></span><span class="hint" data-i18n="settings.gameWindowIconHint"></span></span>
@@ -382,7 +410,41 @@
                 <span class="switch"><input id="game-icon" type="checkbox" /><i></i></span>
               </label>
               <div id="finder-icon-row" class="row sub-row hidden"><button id="finder-icon"></button><span id="finder-icon-msg" class="small muted"></span></div>
-              <section class="section">
+              <!-- Windows: the classic launcher's Advanced (launcher.ini) -->
+              <section class="section" data-os="windows" id="win-advanced">
+                <h2 data-i18n="sec.pcOptions">Opções deste PC</h2>
+                <div class="win-opts">
+                  <label class="opt">
+                    <span class="opt-text"><span class="opt-label" data-i18n="settings.shadowScale"></span><span class="hint" data-i18n="settings.shadowScaleHint"></span></span>
+                    <span class="switch"><input id="shadow-scale" type="checkbox" /><i></i></span>
+                  </label>
+                  <label class="opt">
+                    <span class="opt-text"><span class="opt-label" data-i18n="settings.pinCores"></span><span class="hint" data-i18n="settings.pinCoresHint"></span></span>
+                    <span class="switch"><input id="pin-cores" type="checkbox" /><i></i></span>
+                  </label>
+                  <label class="opt">
+                    <span class="opt-text"><span class="opt-label" data-i18n="settings.gpuWarm"></span><span class="hint" data-i18n="settings.gpuWarmHint"></span></span>
+                    <span class="switch"><input id="gpu-warm" type="checkbox" /><i></i></span>
+                  </label>
+                  <label class="opt">
+                    <span class="opt-text"><span class="opt-label" data-i18n="settings.keysByLetter"></span><span class="hint" data-i18n="settings.keysByLetterHint"></span></span>
+                    <span class="switch"><input id="keys-by-letter" type="checkbox" /><i></i></span>
+                  </label>
+                  <label class="opt">
+                    <span class="opt-text"><span class="opt-label" data-i18n="settings.record"></span><span class="hint" data-i18n="settings.recordHint"></span></span>
+                    <span class="switch"><input id="record" type="checkbox" /><i></i></span>
+                  </label>
+                  <label class="opt">
+                    <span class="opt-text"><span class="opt-label" data-i18n="settings.noRebuild"></span><span class="hint" data-i18n="settings.noRebuildHint"></span></span>
+                    <span class="switch"><input id="no-rebuild" type="checkbox" /><i></i></span>
+                  </label>
+                  <label class="opt">
+                    <span class="opt-text"><span class="opt-label" data-i18n="settings.texDump"></span><span class="hint" data-i18n="settings.texDumpHint"></span></span>
+                    <span class="switch"><input id="tex-dump" type="checkbox" /><i></i></span>
+                  </label>
+                </div>
+              </section>
+              <section class="section" data-os="macos linux">
                 <h2 data-i18n="sec.shaders">Shaders</h2>
                 <p class="hint" data-i18n="sc.hint"></p>
                 <div class="row sub-row"><span id="sc-info" class="grow small muted"></span><button id="sc-clear" data-i18n="sc.clear">Limpar</button></div>

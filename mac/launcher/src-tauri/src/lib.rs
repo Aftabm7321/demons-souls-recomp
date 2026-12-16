@@ -2144,10 +2144,13 @@ async fn check_prereqs() -> Prereqs {
                 CheckItem::new("warn", "disk", "diskLow", format!("only {gb} GB free; an install needs about {} GB", install::NEED_GB)).var("free", gb).var("need", install::NEED_GB)
             });
         }
-        if let Some(lib) = ffmpeg_found(&st) {
-            add(CheckItem::at("ok", "movies", &lib).optional());
-        } else {
-            add(CheckItem::new("info", "movies", "ffmpegMissing", "no FFmpeg: the game runs without its movies (brew install ffmpeg)").optional());
+        // Windows decodes the movies with Media Foundation: no FFmpeg to look for
+        if platform::OS != platform::Os::Windows {
+            if let Some(lib) = ffmpeg_found(&st) {
+                add(CheckItem::at("ok", "movies", &lib).optional());
+            } else {
+                add(CheckItem::new("info", "movies", "ffmpegMissing", "no FFmpeg: the game runs without its movies (brew install ffmpeg)").optional());
+            }
         }
         match &b {
             Some(b) => {

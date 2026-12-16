@@ -29,16 +29,16 @@ const CONTROLS = `ui-lang play hero-capture home-blocker-act inst-key inst-redum
 
 /** The everyday settings, open on the Play page, card by card (the classic launcher's sections). */
 const CARDS: Record<string, string[]> = {
-  "sec-picture": ["fps-rate", "res-scale", "window-mode", "window-size", "display", "vsync", "preset", "show-fps"],
-  "sec-world": ["game-copy", "br-souls", "game-lang", "char-name", "video", "skip-intro"],
-  "sec-options": ["god-mode", "easy-mode", "omniroll", "mana-regen", "audio-mute", "keep-awake"],
+  "sec-picture": ["fps-rate", "custom-fps", "res-scale", "window-mode", "window-size", "display", "vsync", "preset", "show-fps"],
+  "sec-world": ["game-copy", "br-souls", "game-lang", "char-name", "video", "ffmpeg-warn", "skip-intro"],
+  "sec-options": ["god-mode", "easy-mode", "omniroll", "mana-regen", "vrr", "power-save", "audio-mute", "keep-awake"],
   "sec-coop": ["coop", "coop-join", "coop-code"],
 };
 
 /** The rarer ones, in folded sections of the same page. */
 const FOLDS: Record<string, string[]> = {
-  "more-picture": ["upscale", "aa", "sharpen", "aniso", "gamma-on", "gamma", "vibrance", "contrast", "vignette", "grain", "lut-pick", "lut-clear", "lut-preset", "lut-strength"],
-  "more-window": ["game-window-icon", "game-icon", "finder-icon", "sc-clear", "make-shortcut", "steam-add", "steam-remove"],
+  "more-picture": ["upscale", "aa", "sharpen", "aniso", "gamma-on", "gamma", "vibrance", "contrast", "vignette", "grain", "lut-pick", "lut-clear", "lut-preset", "lut-strength", "hdr"],
+  "more-window": ["game-window-icon", "game-icon", "finder-icon", "shadow-scale", "pin-cores", "gpu-warm", "keys-by-letter", "record", "no-rebuild", "tex-dump", "sc-clear", "make-shortcut", "steam-add", "steam-remove"],
   "more-media": ["ffmpeg-avcodec", "pick-avcodec", "ffmpeg-avutil", "pick-avutil"],
   "more-mods": ["mods-refresh", "mods-open", "mods-list", "mods-dump", "mods-dump-open"],
   "more-status": ["disc-path", "disc-open", "status-list", "open-log"],
@@ -171,5 +171,32 @@ describe("open sections (settings.uiOpen)", () => {
     expect(withOpen(["more-mods"], "more-mods", true)).toEqual(["more-mods"]);
     expect(withOpen(["more-mods", "more-trouble"], "more-mods", false)).toEqual(["more-trouble"]);
     expect(withOpen(["more-trouble"], "more-mods", false)).toEqual(["more-trouble"]);
+  });
+});
+
+describe("the classic launcher's Windows-only choices (launcher.ini)", () => {
+  /** On the classic's main page: everyday cards; on its Advanced page: folded sections. */
+  const WIN: Record<string, string> = {
+    vrr: "sec-options", "power-save": "sec-options", hdr: "more-picture", "shadow-scale": "more-window", "pin-cores": "more-window",
+    "gpu-warm": "more-window", "keys-by-letter": "more-window", record: "more-window", "no-rebuild": "more-window", "tex-dump": "more-window",
+  };
+  it("are on the page, shown on Windows only", () => {
+    for (const [id, where] of Object.entries(WIN)) {
+      expect(inside(id, `#${where}`), `${id} in ${where}`).toBe(true);
+      expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("windows");
+    }
+  });
+  it("include the 1.25x and 4x resolutions, Windows only", () => {
+    const opts = Array.from(doc.querySelectorAll<HTMLOptionElement>("#res-scale option"));
+    expect(opts.map((o) => o.value)).toEqual(["", "1.25", "1.5", "2", "3", "4"]);
+    for (const o of opts) expect(o.dataset.os, o.value).toBe(o.value === "1.25" || o.value === "4" ? "windows" : undefined);
+  });
+  it("have words in both languages", () => {
+    const keys = Array.from(doc.querySelectorAll<HTMLElement>("#sec-options [data-os=windows] [data-i18n], #more-window [data-os=windows] [data-i18n], #more-picture [data-os=windows] [data-i18n], #custom-fps-row [data-i18n]")).map((e) => e.dataset.i18n!);
+    expect(keys.length).toBeGreaterThan(20);
+    for (const k of keys) {
+      expect(STRINGS.en[k as keyof typeof STRINGS.en], k).toBeTruthy();
+      expect(STRINGS.ptBR[k as keyof typeof STRINGS.en], k).toBeTruthy();
+    }
   });
 });

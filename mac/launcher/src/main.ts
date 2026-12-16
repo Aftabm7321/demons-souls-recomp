@@ -11,7 +11,7 @@ import { initMods, refreshMods, renderMods } from "./mods";
 import { initTrophies, refreshTrophies, renderTrophies } from "./trophies";
 import { flashSaved, human } from "./ui";
 import { showCredits } from "./credits";
-import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
+import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, relabelWindowsSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
 import { RebuildOutcome, compileFraction, outcomeOf, renderRebuildResult } from "./rebuildResult";
 import { resolveGo, withOpen } from "./nav";
 
@@ -79,6 +79,18 @@ export interface Settings {
   install: InstallInputs;
   /** The Play page's folded sections that are open (details.more ids). */
   uiOpen: string[];
+  /** Windows only (launcher.ini, the classic launcher's choices): fps "custom"'s rate and the rest. */
+  customFps: number;
+  vrr: boolean;
+  powerSave: boolean;
+  hdr: string;
+  pinCores: boolean;
+  shadowScale: boolean;
+  keysByLetter: boolean;
+  record: boolean;
+  noRebuild: boolean;
+  gpuWarm: boolean;
+  texDump: boolean;
 }
 interface Builds {
   root: string;
@@ -127,7 +139,7 @@ interface Status {
   version: string;
   /** The feature markers (environment variable names) the build contains. */
   features: string[];
-  /** libavcodec for the movies, as mac/play.sh finds it. */
+  /** libavcodec for the movies, as mac/play.sh finds it (the Mac and Linux; Windows uses Media Foundation). */
   ffmpeg: string | null;
 }
 interface CheckItem {
@@ -243,14 +255,22 @@ function goTo(name: string): boolean {
   if (!to) return false;
   showView(to.view);
   const fold = to.open ? document.getElementById(to.open) : null;
-  if (fold instanceof HTMLDetailsElement && !fold.open) fold.open = true;
+  if (fold instanceof HTMLDetailsElement && !fold.open) {
+    // opened for this visit only (a --view run, a link): the next start shows it as the player left it
+    navOpened.add(fold.id);
+    fold.open = true;
+  }
   const anchor = document.getElementById(to.anchor ?? to.open ?? "");
   if (anchor) requestAnimationFrame(() => anchor.scrollIntoView({ block: "start" }));
   return true;
 }
 
 const moreSections = () => Array.from(document.querySelectorAll<HTMLDetailsElement>("details.more"));
-const troubleOpen = () => $<HTMLDetailsElement>("more-trouble").open && $("view-home").classList.contains("active");
+/** Folded sections goTo opened: their toggle is not saved in settings.uiOpen. */
+const navOpened = new Set<string>();
+/** Troubleshooting's body is on screen (scrolled into the window), not only open. */
+let troubleInView = true;
+const troubleOpen = () => $<HTMLDetailsElement>("more-trouble").open && $("view-home").classList.contains("active") && troubleInView;
 
 /** What a folded section shows is read when it opens. */
 function moreOpened(id: string) {
@@ -271,24 +291,44 @@ function initMoreSections() {
     d.addEventListener("toggle", () => {
       const was = settings.uiOpen ?? [];
       const now = withOpen(was, d.id, d.open);
-      if (now.join() !== was.join()) {
+      const fromNav = navOpened.delete(d.id) && d.open;
+      if (!fromNav && now.join() !== was.join()) {
         settings.uiOpen = now;
         persist();
       }
       if (d.open) moreOpened(d.id);
     });
   }
+  // the debug sessions and the variables are read again when Troubleshooting scrolls into view, not
+  // while it is open far below the cards
+  if (typeof IntersectionObserver !== "undefined") {
+    troubleInView = false;
+    new IntersectionObserver((es) => {
+      const was = troubleInView;
+      troubleInView = es.some((e) => e.isIntersecting);
+      if (troubleInView && !was && troubleOpen()) {
+        refreshSessions();
+        updatePreview();
+      }
+    }).observe(document.querySelector("#more-trouble > .more-body")!);
+  }
 }
 
 /** The everyday cards show only the setting's name: its hint (and a note that the build lacks it)
- *  go in the tooltip. */
+ *  go in the tooltip, and stay in the page for screen readers (visually hidden, the control's
+ *  aria-describedby). */
+let hintSeq = 0;
 function compactTooltips() {
   document.querySelectorAll<HTMLElement>(".set-card .opt-text").forEach((txt) => {
     const name = txt.querySelector(".opt-label")?.textContent?.trim() ?? "";
-    const more = Array.from(txt.querySelectorAll<HTMLElement>(":scope > .hint, :scope > .small, .pill"))
-      .filter((h) => !h.classList.contains("hidden") && h.textContent?.trim())
-      .map((h) => h.textContent!.trim());
-    txt.title = [name, ...more].join("\n\n");
+    const parts = Array.from(txt.querySelectorAll<HTMLElement>(":scope > .hint, :scope > .small, .pill"))
+      .filter((h) => !h.classList.contains("hidden") && h.textContent?.trim());
+    txt.title = [name, ...parts.map((h) => h.textContent!.trim())].join("\n\n");
+    const control = txt.parentElement?.querySelector<HTMLElement>(":scope > select, :scope > input, :scope > .switch > input");
+    if (!control) return;
+    const ids = parts.filter((h) => !h.classList.contains("pill")).map((h) => (h.id ||= `opt-hint-${++hintSeq}`));
+    if (ids.length) control.setAttribute("aria-describedby", ids.join(" "));
+    else control.removeAttribute("aria-describedby");
   });
 }
 
@@ -350,7 +390,17 @@ function syncAll() {
 }
 
 const WINDOW_SIZES = ["", "1600x900", "1920x1080", "2560x1440", "3840x2160"];
-const FPS_RATES = ["60", "30"];
+/** The Frame rate list: the Mac and Linux builds have 60 and 30; Windows has the classic's whole list. */
+const FPS_RATES: Record<string, Key> = { "60": "settings.fps60", "30": "settings.fps30" };
+const FPS_RATES_WIN: Record<string, Key> = {
+  auto: "settings.fpsAuto", "30": "settings.fps30", "50": "settings.fps50", "60": "settings.fps60", unlimited: "settings.fpsUnlimited", custom: "settings.fpsCustom",
+};
+const fpsRates = () => (currentOs() === "windows" ? FPS_RATES_WIN : FPS_RATES);
+/** The rate as the header says it. */
+function fpsLabel(): string {
+  if (settings.fps === "custom") return `${settings.customFps || 72} fps`;
+  return t(fpsRates()[settings.fps] ?? "settings.fps60");
+}
 
 function fillFixedSelects() {
   document.querySelectorAll<HTMLSelectElement>("select.size-select").forEach((sel) => {
@@ -363,7 +413,7 @@ function fillFixedSelects() {
     }
   });
   document.querySelectorAll<HTMLSelectElement>("select.fps-select").forEach((sel) => {
-    sel.replaceChildren(...FPS_RATES.map((v) => new Option(t(v === "60" ? "settings.fps60" : "settings.fps30"), v)));
+    sel.replaceChildren(...Object.entries(fpsRates()).map(([v, k]) => new Option(t(k), v)));
   });
   const gl = $<HTMLSelectElement>("game-lang");
   gl.innerHTML = "";
@@ -540,6 +590,26 @@ function bindSettings() {
   bindCheck("omniroll", "omniroll");
   bindCheck("mana-regen", "manaRegen");
   syncers.push(renderPlayMode);
+  // Windows (launcher.ini): the classic launcher's own choices
+  for (const [id, key] of [
+    ["vrr", "vrr"], ["power-save", "powerSave"], ["pin-cores", "pinCores"], ["shadow-scale", "shadowScale"], ["keys-by-letter", "keysByLetter"],
+    ["record", "record"], ["no-rebuild", "noRebuild"], ["gpu-warm", "gpuWarm"], ["tex-dump", "texDump"],
+  ] as const) bindCheck(id, key);
+  bindSelect("hdr", "hdr");
+  const customFps = $<HTMLInputElement>("custom-fps");
+  const customSync = () => {
+    customFps.value = String(settings.customFps || 72);
+    show($("custom-fps-row"), currentOs() === "windows" && settings.fps === "custom");
+  };
+  syncers.push(customSync);
+  customSync();
+  customFps.addEventListener("change", () => {
+    const n = Math.round(Number(customFps.value));
+    settings.customFps = Number.isFinite(n) && n > 0 ? Math.min(240, Math.max(31, n)) : 72;
+    syncAll();
+    persist(() => renderHome());
+  });
+  syncers.push(renderFfmpegWarn);
   bindCheck("verbose-log", "verboseLog");
   bindCheck("update-auto", "autoUpdateCheck");
   bindCheck("mouse-on", "mouse");
@@ -706,6 +776,17 @@ const DEFAULTS: Partial<Settings> = {
   rebuildSteps: [],
   jobs: 0,
   autoUpdateCheck: true,
+  customFps: 72,
+  vrr: false,
+  powerSave: false,
+  hdr: "",
+  pinCores: true,
+  shadowScale: false,
+  keysByLetter: false,
+  record: true,
+  noRebuild: false,
+  gpuWarm: false,
+  texDump: false,
 };
 
 function syncDependent() {
@@ -764,6 +845,7 @@ function applyLang(l: Lang) {
   renderSessions();
   renderLog();
   renderUpdates();
+  relabelWindowsSetup();
   compactTooltips();
 }
 
@@ -842,6 +924,11 @@ function applyOs(s: Status) {
   const sub = document.querySelector<HTMLElement>(".brand-sub");
   if (sub) sub.textContent = `recomp · ${s.osName}`;
   translateDom();
+  // the lists and words that depend on the system (the Frame rate list, "this PC's language")
+  fillFixedSelects();
+  fillScreens();
+  syncAll();
+  compactTooltips();
 }
 
 const TITLE_ID = "BLUS30443";
@@ -883,7 +970,7 @@ function renderHome() {
   $("game-id").textContent = `${g.titleId || TITLE_ID} · ${t("home.version")} ${g.appVer || "01.00"}`;
   const meta: string[] = [];
   if (b?.builtAt) meta.push(`${t("home.builtAt")} ${new Date(b.builtAt * 1000).toLocaleString(lang())}`);
-  meta.push(t(settings.fps === "30" ? "settings.fps30" : "settings.fps60"));
+  meta.push(fpsLabel());
   $("game-meta").textContent = meta.join(" · ");
 
   const block = blocker();
@@ -941,7 +1028,8 @@ function renderStatusList() {
     gameRunning || b?.ok ? "ok-text" : "warn-text",
   ]);
   rows.push(["home.st.disc", g.root ? (g.extracted ? tilde(g.root) : t("home.st.partial")) : t("home.st.noDisc"), g.root && g.extracted ? undefined : "warn-text"]);
-  rows.push(["home.st.movies", status.ffmpeg ? (settings.movies ? t("home.st.moviesOn") : t("settings.off")) : t("home.st.noFfmpeg"), status.ffmpeg || !settings.movies ? undefined : "warn-text"]);
+  const decoder = !!status.ffmpeg || status.os === "windows"; // Windows: Media Foundation
+  rows.push(["home.st.movies", decoder ? (settings.movies ? t(status.ffmpeg ? "home.st.moviesOn" : "home.st.moviesOnWin") : t("settings.off")) : t("home.st.noFfmpeg"), decoder || !settings.movies ? undefined : "warn-text"]);
   if (b) rows.push(["home.st.port", tilde(b.root)]);
   const dl = $("status-list");
   dl.replaceChildren();
@@ -1026,7 +1114,20 @@ function renderGame() {
   st.textContent = g.root ? (g.ours ? (g.extracted ? `${g.titleId} ${g.appVer}`.trim() : t("disc.partial")) : t("disc.notOurs")) : t("disc.notMounted");
   $("disc-image").textContent = g.image ? t("disc.fromImage", { img: tilde(g.image) }) : "";
   show($("disc-open"), !!g.root);
-  $("ffmpeg-state").textContent = status.ffmpeg ? t("settings.ffmpegFound", { path: tilde(status.ffmpeg) }) : t("settings.ffmpegMissing");
+  // Windows plays the movies through Media Foundation: no FFmpeg to find
+  $("ffmpeg-state").textContent = status.os === "windows" ? "" : status.ffmpeg ? t("settings.ffmpegFound", { path: tilde(status.ffmpeg) }) : t("settings.ffmpegMissing");
+  renderFfmpegWarn();
+  compactTooltips();
+}
+
+/** Movies on and no FFmpeg (they are skipped): a line on the World card. The Mac and Linux only
+ *  (Windows decodes them with Media Foundation), on Linux once there is a build. */
+function renderFfmpegWarn() {
+  const warn = $("ffmpeg-warn");
+  const known = status?.os === "macos" || (status?.os === "linux" && !!status?.builds?.eboot);
+  const missing = !!status && known && !status.ffmpeg && settings.movies;
+  warn.textContent = missing ? t("settings.ffmpegMissing") : "";
+  show(warn, missing);
 }
 
 $("disc-open").addEventListener("click", () => status?.game.root && invoke("reveal", { path: status.game.root }));

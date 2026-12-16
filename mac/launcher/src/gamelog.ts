@@ -1,7 +1,7 @@
 // Play > Troubleshooting > Game log: the tail of the log the last game wrote (mac/play.sh's
 // logs/last_run_err.txt in the port folder, or the session folder's in debug
 // mode), read by src-tauri's read_game_log. Followed every 2 s while the section is
-// open. The previous session is beside it, as last_run_err_prev.txt.
+// open and on screen. The previous session is beside it, as last_run_err_prev.txt.
 import { invoke } from "@tauri-apps/api/core";
 import { lang, t } from "./i18n";
 import { human } from "./ui";
@@ -26,9 +26,11 @@ let log: GameLog | null = null;
 let timer = 0;
 let lastKey = "";
 
-/** Play page > Troubleshooting, open. */
+/** The log on screen: the Play page, Troubleshooting open and scrolled into the window (an open
+ *  section far below the cards is not read every 2 s). */
+let inView = true;
 const visible = () =>
-  $("view-home").classList.contains("active") && ($("more-trouble") as HTMLDetailsElement).open;
+  $("view-home").classList.contains("active") && ($("more-trouble") as HTMLDetailsElement).open && inView;
 
 function render() {
   const pre = $("glog");
@@ -99,6 +101,15 @@ export function showLog() {
 }
 
 export function initLog() {
+  if (typeof IntersectionObserver !== "undefined") {
+    inView = false;
+    new IntersectionObserver((es) => {
+      const was = inView;
+      inView = es.some((e) => e.isIntersecting);
+      if (inView && !was && visible()) showLog();
+      else follow();
+    }).observe($("trouble-log"));
+  }
   $("glog-refresh").addEventListener("click", showLog);
   $("glog-follow").addEventListener("change", follow);
   $("glog-filter").addEventListener("input", render);

@@ -1,6 +1,6 @@
 // The Windows setup in the launcher window: the SetupController on Tauri's API, the Setup view
 // taking over Home while the kit has no build, updates of the game folder (checked at start and
-// every 6 h; quiet when offline), Play's stale check, and Advanced's Install / repair, Check for
+// every 6 h; quiet when offline), Play's stale check, and Updates' Install / repair, Check for
 // updates, Remove everything but the game, More settings (classic window).
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -56,12 +56,12 @@ export function setupSupported(): boolean {
 }
 
 /** Rebuild goes through the Setup view: the kit has setup\run.py (an older kit rebuilds with
- *  BUILD.bat in Advanced > Install / rebuild). */
+ *  BUILD.bat in Updates > Install / rebuild). */
 export function setupRebuilds(): boolean {
   return setupSupported() && !!info?.runPy && !!ctl;
 }
 
-/** Advanced's Rebuild (Updates' "Rebuild the game", Install / rebuild's Rebuild): build --plan-only,
+/** Updates' Rebuild ("Rebuild the game", or Install / rebuild's Rebuild): build --plan-only,
  *  the plan card, build, the finished screen, as after an update. */
 export async function rebuildInSetup(jobs = 0) {
   if (!ctl) return;
@@ -118,6 +118,14 @@ export async function openSetup() {
   if (!ctl) return;
   hooks.showView("setup");
   await ctl.open();
+}
+
+/** The words this file puts on other pages (the Updates page's cards, the Play page's update bar),
+ *  again in the language just picked. */
+export function relabelWindowsSetup() {
+  if (!ctl || !info?.supported) return;
+  wireAdvanced();
+  renderUpdateBar();
 }
 
 function wireAdvanced() {
