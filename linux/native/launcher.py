@@ -66,8 +66,9 @@ def is_deck():
 DECK = is_deck()
 DEFAULTS = {
     'fps': '60',               # 60 | 30 | unlimited
-    'game': 'game',            # game | game_remaster | bossrush
+    'game': 'game',            # game | game_remaster | bossrush | random | random_enemies | random_both
     'br_souls': '1',
+    'random_hp': 'match',      # DES_RANDOM_HP: match = a randomised enemy has the HP of the one it replaced; own
     'name': 'Slayer',
     'fullscreen': DECK,
     'movies': True,
@@ -190,8 +191,9 @@ def joincode_decode(text):
 
 
 def coop_on(c):
-    """Co-op is on unless Boss rush is the game: the two do not mix, and play.sh ignores DES_COOP with boss rush."""
-    return c['coop'] in ('host', 'join') and c['game'] != 'bossrush'
+    """Co-op is on unless Boss rush or the Randomiser is the game: they play copies of their own, and play.sh ignores
+    DES_COOP with them."""
+    return c['coop'] in ('host', 'join') and c['game'] not in ('bossrush', 'random', 'random_enemies', 'random_both')
 
 
 def coop_problem(c):
@@ -457,13 +459,17 @@ def play_env(c, lang_env=None):
     e['DES_FULLSCREEN'] = '1' if c['fullscreen'] else '0'
     e['DES_MOVIES'] = '1' if c['movies'] else '0'
     e['DES_ASYNC_SHADERS'] = '1' if c['async_shaders'] else '0'
-    for k in ('DES_GAME', 'DES_BOSS_RUSH', 'DES_BR_SOULS', 'DES_SKIP_INTRO', 'DES_GOD', 'DES_EASY', 'DES_OMNIROLL', 'DES_MANA_REGEN',
+    for k in ('DES_GAME', 'DES_BOSS_RUSH', 'DES_BR_SOULS', 'DES_RANDOM', 'DES_RANDOM_HP', 'DES_SKIP_INTRO', 'DES_GOD', 'DES_EASY', 'DES_OMNIROLL', 'DES_MANA_REGEN',
               'DES_COOP', 'DES_COOP_JOIN'):
         e.pop(k, None)
     if c['game'] == 'bossrush':
         e['DES_BOSS_RUSH'] = '1'
         if c['br_souls'] != '1':
             e['DES_BR_SOULS'] = c['br_souls']
+    elif c['game'] in ('random', 'random_enemies', 'random_both'):   # tools/make_random.py, NOTES fix 167 / 168
+        e['DES_RANDOM'] = {'random': 'items', 'random_enemies': 'enemies', 'random_both': 'both'}[c['game']]
+        if c['game'] != 'random' and c.get('random_hp') == 'own':
+            e['DES_RANDOM_HP'] = 'own'
     elif c['game'] != 'game':
         e['DES_GAME'] = c['game']
     if c['skip_intro']:
@@ -900,6 +906,7 @@ def main_window(steam=False):
         'fps': tk.StringVar(value=conf['fps']),
         'game': tk.StringVar(value=conf['game']),
         'br_souls': tk.StringVar(value=conf['br_souls']),
+        'random_hp': tk.StringVar(value=conf['random_hp']),
         'name': tk.StringVar(value=conf['name']),
         'fullscreen': tk.BooleanVar(value=conf['fullscreen']),
         'movies': tk.BooleanVar(value=conf['movies']),
@@ -925,7 +932,8 @@ def main_window(steam=False):
     ttk.Label(opts, text='Game').grid(row=row, column=0, sticky='w', pady=2)
     gr = ttk.Frame(opts)
     gr.grid(row=row, column=1, sticky='w')
-    for val, txt in (('game', 'Normal'), ('game_remaster', 'PC Remaster'), ('bossrush', 'Boss rush')):
+    for val, txt in (('game', 'Normal'), ('game_remaster', 'PC Remaster'), ('bossrush', 'Boss rush'),
+                     ('random', 'Random items'), ('random_enemies', 'Random enemies'), ('random_both', 'Random both')):
         ttk.Radiobutton(gr, text=txt, value=val, variable=v['game']).pack(side='left', padx=(0, 10))
     row += 1
     # Language (NOTES fix 162): the choices translations.py lists for the game folder Play uses. The setting keeps
@@ -981,6 +989,11 @@ def main_window(steam=False):
     ttk.Combobox(opts, textvariable=v['br_souls'], values=('1', '2', '3', '5', '10'), width=5,
                  state='readonly').grid(row=row, column=1, sticky='w')
     row += 1
+    # Random enemies: their HP (match = the HP of the enemy each one replaced, own = their own)
+    ttk.Label(opts, text='Random enemies HP').grid(row=row, column=0, sticky='w', pady=2)
+    ttk.Combobox(opts, textvariable=v['random_hp'], values=('match', 'own'), width=7,
+                 state='readonly').grid(row=row, column=1, sticky='w')
+    row += 1
     ttk.Label(opts, text='Character name').grid(row=row, column=0, sticky='w', pady=2)
     ttk.Entry(opts, textvariable=v['name'], width=24).grid(row=row, column=1, sticky='w')
     row += 1
@@ -1030,9 +1043,9 @@ def main_window(steam=False):
 
     def update_coop(*_):
         """The Co-op row: the address box for Join, this machine's addresses for Host, and a line under them.
-        Boss rush greys it out, as play.sh ignores co-op then."""
+        Boss rush and the Randomiser grey it out, as play.sh ignores co-op then."""
         c = v['coop'].get()
-        rush = v['game'].get() == 'bossrush'
+        rush = v['game'].get() in ('bossrush', 'random', 'random_enemies', 'random_both')
         for rb in coop_radios:
             rb.state(['disabled'] if rush else ['!disabled'])
         coop_join.state(['disabled'] if rush else ['!disabled'])
@@ -1049,7 +1062,8 @@ def main_window(steam=False):
         else:
             coop_info.pack_forget()
             coop_net.grid_remove()
-        coop_hint.configure(text='Not with Boss rush: pick another game to play co-op.' if rush else
+        coop_hint.configure(text='Not with %s: pick another game to play co-op.' % (
+                                'Boss rush' if v['game'].get() == 'bossrush' else 'the Randomiser') if rush else
                             ('Over the internet: forward TCP+UDP 36100 and UDP 3658, or use Tailscale'
                              if os.environ.get('DES_COOP_UPNP', '').startswith('0') else
                              'The game opens its ports on your router by itself (UPnP)') if c == 'host' else
