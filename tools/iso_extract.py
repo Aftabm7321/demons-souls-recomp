@@ -95,6 +95,21 @@ def dec_sector(key, buf, lba):
     return d.update(buf) + d.finalize()
 
 
+def dec_run(key, buf, lba):
+    """dec_sector() for consecutive sectors, in one cipher call: a call per 2 KB made the extraction take half an
+    hour on a handheld. One CBC pass over the run differs from the sector-by-sector result only in each later
+    sector's first block, which it chained to the sector before instead of to that sector's own IV."""
+    out = bytearray(dec_sector(key, buf, lba))
+    for i in range(1, len(buf) // SECT):
+        o = i * SECT
+        fix = int.from_bytes(buf[o - 16:o], 'big') ^ (lba + i)
+        out[o:o + 16] = (int.from_bytes(out[o:o + 16], 'big') ^ fix).to_bytes(16, 'big')
+    return out
+
+
+RUN = 512   # sectors read, decrypted and written at once (1 MB)
+
+
 def iso9660_files(meta):
     files = {}
     def walk(lba, size, path):
@@ -187,17 +202,29 @@ def extract(path, out_dir, wanted, key=None, on_file=None, hash_stream=False):
         nsec = (size + SECT - 1) // SECT
         with open(out, 'wb') as o:
             left = size
-            for k in range(nsec):
+            k = 0
+            while k < nsec:
                 l = lba + k
                 if l < HEAD:   # a file that starts in the metadata part (an image rebuilt from a folder dump)
-                    s = meta[l * SECT:(l + 1) * SECT]
+                    n = 1
+                    buf = meta[l * SECT:(l + 1) * SECT]
                 else:
                     # the stream is sequential (a zip member can't seek): skip forward
                     while pos < l:
                         step = min(l - pos, 8192); f.read(step * SECT); pos += step
-                    s = f.read(SECT); pos += 1
-                if not is_plain(l): s = dec_sector(key, s, l)
-                o.write(s[:min(SECT, left)]); left -= SECT
+                    n = min(nsec - k, RUN)
+                    buf = f.read(n * SECT); pos += n
+                i = 0
+                while i < n:   # runs of plain and of encrypted sectors
+                    enc = not is_plain(l + i); j = i + 1
+                    while j < n and enc == (not is_plain(l + j)):
+                        j += 1
+                    part = buf[i * SECT:j * SECT]
+                    if enc:
+                        part = dec_run(key, part, l + i)
+                    o.write(part[:left]); left -= min(left, len(part))
+                    i = j
+                k += n
         done += 1
         if on_file:
             on_file(done, len(targets), name)
