@@ -151,7 +151,13 @@ The game files and `libmain.so` are in `/sdcard/DemonsSoulsRecomp`; saves stay i
 app that may write shared storage could change that library and so run code inside this app: give that right only
 to apps you trust. Both are made from your disc: never share them.
 
-Measured on an AYN Thor (Snapdragon 8 Gen 2, 16 GB); RESULTS. Devices with less memory have not been tried.
+On an AYN Thor (Snapdragon 8 Gen 2, 16 GB; 2026-12-16) one run from an encrypted USA disc image took 21
+minutes (game files and recompiling about 7, SDL2 and glslang 2, the library 12), the extracted files matched a
+Windows PC's byte for byte, and the library ran at 30 fps in Boletaria. **Not tested yet:** the downloads (the
+test device had no network: the script, its source archive, ps3recomp, SDL2, glslang and the key file were copied
+over), installing the packages into a new Termux, the app reading `/sdcard/DemonsSoulsRecomp` with "All files
+access" on (the test copied the library into the app's folder), the release workflow, a `.zip`, European, Asian or
+Japanese disc, and devices with less memory.
 
 **For the maintainer:** `release.yml` attaches the script to each release, and the shell APK once the repository
 has a signing key (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
