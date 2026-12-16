@@ -5857,6 +5857,12 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
        list there: fixed with fix 260.
      Not built or run as a game.
 
+258. **Northern Limits 1 loads: a bigger file-cache arena (the 980 PC's fix; 2026-12-16).** The game's
+     0xC40000-byte arena (func_0003B3B8, ppu_recomp_012.cpp) is too small for the 13.8 MB
+     m07_0000.tpf.dcx, so NOW LOADING never ended. All three sites now use 0x1800000, in
+     patches/lifted-code.patch (US lift only; EU / Asia / Japan unchanged). Found and tested on Linux by
+     the 980. Northern Limits 2 and 3 still do not load.
+
 260. **Randomiser runs: a world and saves per playthrough (tools/make_random.py; 2026-12-16):**
     - Before: one random/seed.txt and one random/gamedata, so every randomiser character shared one world.
     - Now random/runs/<n>/ = seed.txt, gamedata/ (PS3_GAMEDATA_ROOT), settings.txt (`mode=items|enemies|both`,
