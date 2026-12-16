@@ -18,7 +18,7 @@ Discord, and a special thanks to zackcage6, who has been an immense help in test
   are still known bugs (the sound can drift out of sync).
 - **Windows, Linux (native or Proton), Steam Deck and macOS** all play. Android is in an early phase.
 - **Four discs:** USA, Europe, Asia and Japan ([supported discs](#supported-discs)).
-- **Extras:** boss rush, Easy mode, god mode, OmniRoll, mana regen, texture packs, model import, and an Arabic
+- **Extras:** boss rush, an item and enemy randomiser, Easy mode, god mode, OmniRoll, mana regen, texture packs, model import, and an Arabic
   translation.
 - **HDR10 output (Windows):** on an HDR screen with Windows HDR on, the launcher's **HDR output** setting
   (Advanced, Picture filters) sends the game in HDR10; dark places stay readable the way Windows HDR shows them.
@@ -209,7 +209,7 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 | *Window size* (Advanced) | `DES_SIZE=<width>x<height>` | the size the window opens at, in real pixels (not changed by Windows display scaling): nothing set = 1280x720 (made larger by the display scaling, as before); the 4:3 sizes 640x480, 800x600, 960x720, 1024x768, 1280x960, 1440x1080, the Steam Deck's 1280x800, and 1600x900, 1920x1080, 2560x1440 |
 | *Picture shape* (Advanced) | `DES_ASPECT=letterbox\|stretch\|crop` | what the 16:9 picture does in a window of another shape: nothing set = letterbox on Windows (all of it, black bars; native Linux and the Deck fill the window = stretch, `DES_ASPECT=letterbox` for the bars), stretch fills the window, crop fills it and cuts the edges |
 | *Upscale filter* (Advanced) | `DES_UPSCALE=nearest` | how the picture is enlarged to the window: nothing set = smooth, nearest = hard square pixels |
-| *Game* | `DES_GAME=game_remaster\|game_mod`, `DES_BOSS_RUSH=1` | the PC Remaster mod, your imported models, or [boss rush](#boss-rush) |
+| *Game* | `DES_GAME=game_remaster\|game_mod`, `DES_BOSS_RUSH=1`, `DES_RANDOM=items\|enemies\|both` | the PC Remaster mod, your imported models, [boss rush](#boss-rush) or the [randomiser](#randomiser) |
 | *Skip the intro* | `DES_SKIP_INTRO=1` | starts at PRESS START; story movies still play |
 | *QoL Fixes: Easy mode* | `DES_EASY=1` | hits take half your HP (F7 in game; `DES_EASY_DAMAGE=1-99` sets the percent) |
 | *QoL Fixes: Mana regen* | `DES_MANA_REGEN=1` | 3 MP a second while alive (`DES_MANA_REGEN_RATE` = MP a minute) |
@@ -259,6 +259,30 @@ and upgrade material, priced by tier.
   says so.
 
 It has its own saves in `bossrush\` and its own `game_bossrush\` (hard links, no extra space).
+
+### Randomiser
+
+**Randomiser (items):** pick *Game: Randomiser (items)* in the launcher (`DES_RANDOM=items` elsewhere) and make a
+new character. Every
+item lying in the world (on the ground, on corpses, in chests) and every demon's soul a boss gives -- about 540 in
+all -- is swapped with another one: a boss gives whatever landed in its place, and its soul lies somewhere in the
+world. Keys stay where they are, so nothing needed to get through is moved. Enemy drops, shops and NPC gifts are as
+in the normal game.
+
+- **The seed** is made the first time and kept in `random\seed.txt`, so your world stays the same between
+  sessions. `DES_RANDOM_SEED=<any text>` plays a given seed (the same text gives the same world on every PC);
+  `DES_RANDOM_SEED=new` makes a new one.
+- **Spoilers:** `game_random\RANDOM_SPOILER.txt` lists every place and what it holds now.
+
+**Randomiser (enemies)** (`DES_RANDOM=enemies`; *items + enemies* is `both`): every ordinary enemy in the worlds and
+the tutorial becomes a random enemy type from anywhere in the game -- a Plague Rat where a Dregling stood, a Skeleton
+on the Boletarian walls. Bosses, Phalanx's blobs, the dragons, crystal lizards and human characters (NPCs, phantoms)
+stay. Each area gets at most four types it did not have, to keep its memory use near the original.
+
+- **Enemy HP** (*Matched* by default): a new enemy has the HP of the one it replaced, so an area stays about as hard
+  as before. *Their own* (`DES_RANDOM_HP=own`) keeps each enemy's own HP. Souls and drops are the new enemy's own.
+
+It has its own saves in `random\` and its own `game_random\` (hard links, no extra space).
 
 ### Arabic translation (USA disc)
 

@@ -176,8 +176,12 @@ pub struct Settings {
     /// What the Install card was given last (install.rs), so a second press continues with it.
     pub install: install::Inputs,
     /// What Play runs: "game" (the normal game), "game_remaster" (the PC Remaster copy), "game_mod"
-    /// (your imported models), "bossrush" (DES_BOSS_RUSH=1, game_bossrush and its own saves).
+    /// (your imported models), "bossrush" (DES_BOSS_RUSH=1, game_bossrush and its own saves), or the
+    /// Randomiser: "random" (items), "random_enemies", "random_both" (DES_RANDOM, game_random and its
+    /// own saves).
     pub game_copy: String,
+    /// Randomiser, enemies: "" (a new enemy has the HP of the one it replaced) or "own" (DES_RANDOM_HP).
+    pub random_hp: String,
     /// Boss rush: souls multiplier (DES_BR_SOULS; "1" = the game's own).
     pub br_souls: String,
     /// DES_GOD, DES_EASY, DES_OMNIROLL, DES_MANA_REGEN: read by the port's own code.
@@ -269,6 +273,7 @@ impl Default for Settings {
             install: install::Inputs::default(),
             game_copy: "game".into(),
             br_souls: "1".into(),
+            random_hp: String::new(),
             god_mode: false,
             easy_mode: false,
             omniroll: false,
@@ -968,6 +973,35 @@ fn us_disc(port: &Path) -> bool {
     matches!(game_info(Some(port)).title_id.as_str(), "" | "BLUS30443")
 }
 
+/// The Randomiser's mode (DES_RANDOM) for a game copy, None when it is not one.
+fn random_mode(game_copy: &str) -> Option<&'static str> {
+    match game_copy {
+        "random" => Some("items"),
+        "random_enemies" => Some("enemies"),
+        "random_both" => Some("both"),
+        _ => None,
+    }
+}
+
+/// Boss rush and the Randomiser play copies of their own (with their own saves), which co-op cannot
+/// go with.
+fn own_copy(game_copy: &str) -> bool {
+    game_copy == "bossrush" || random_mode(game_copy).is_some()
+}
+
+/// DES_ASPECT on native Linux, where the game's own default stretches: "" is the launcher's "Letterbox",
+/// so it is asked for by name. None with a true shape (it letterboxes on its own, and DES_ASPECT would
+/// win over it) and with the player's own PS3RECOMP_VK_LETTERBOX.
+fn linux_aspect(s: &Settings, true_shape: bool) -> Option<String> {
+    if true_shape {
+        return None;
+    }
+    match s.aspect.as_str() {
+        "stretch" | "crop" => Some(s.aspect.clone()),
+        _ => extra_var(s, "PS3RECOMP_VK_LETTERBOX").is_none().then(|| "letterbox".into()),
+    }
+}
+
 /// DES_SCREEN and DES_MODMENU (the native Linux build only; the caller checks the system): the game
 /// has the camera hunks and the menu's addresses for the US disc alone.
 fn us_only_env(s: &Settings, features: &Features, us: bool) -> Vec<(String, String)> {
@@ -1007,9 +1041,8 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
     }
     if platform::OS == platform::Os::Linux {
         let extras = us_only_env(s, features, port.is_none_or(us_disc));
-        // a true shape letterboxes on its own; DES_ASPECT would win over it and stretch or crop it
-        if matches!(s.aspect.as_str(), "stretch" | "crop") && !extras.iter().any(|(k, _)| k == "DES_SCREEN") {
-            env.push(("DES_ASPECT".into(), s.aspect.clone()));
+        if let Some(a) = linux_aspect(s, extras.iter().any(|(k, _)| k == "DES_SCREEN")) {
+            env.push(("DES_ASPECT".into(), a));
         }
         env.extend(extras);
         if s.scale_filter == "nearest" {
@@ -1019,14 +1052,19 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
     if s.verbose_log {
         env.push(("DES_LOG".into(), "1".into()));
     }
-    // the game copy, boss rush, co-op and the port's own gameplay options (every play script reads
-    // DES_GAME / DES_BOSS_RUSH / DES_COOP; the game reads the rest)
+    // the game copy, boss rush, the Randomiser, co-op and the port's own gameplay options (every play
+    // script reads DES_GAME / DES_BOSS_RUSH / DES_RANDOM / DES_COOP; the game reads the rest)
     let br = s.game_copy == "bossrush";
     if br {
         env.push(("DES_BOSS_RUSH".into(), "1".into()));
         let souls = s.br_souls.trim();
         if !souls.is_empty() && souls != "1" && souls.chars().all(|c| c.is_ascii_digit()) {
             env.push(("DES_BR_SOULS".into(), souls.into()));
+        }
+    } else if let Some(mode) = random_mode(&s.game_copy) {
+        env.push(("DES_RANDOM".into(), mode.into()));
+        if mode != "items" && s.random_hp == "own" {
+            env.push(("DES_RANDOM_HP".into(), "own".into()));
         }
     } else if matches!(s.game_copy.as_str(), "game_remaster" | "game_mod") {
         env.push(("DES_GAME".into(), s.game_copy.clone()));
@@ -1036,7 +1074,7 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
             env.push((k.into(), "1".into()));
         }
     }
-    if !br && matches!(s.coop.as_str(), "host" | "join") {
+    if !own_copy(&s.game_copy) && matches!(s.coop.as_str(), "host" | "join") {
         env.push(("DES_COOP".into(), s.coop.clone()));
         if s.coop == "join" && !s.coop_join.trim().is_empty() {
             env.push(("DES_COOP_JOIN".into(), s.coop_join.trim().to_string()));
@@ -1253,7 +1291,7 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         return Err("an install or a rebuild is running".into());
     }
     let s = load_settings_file();
-    if s.coop == "join" && s.game_copy != "bossrush" {
+    if s.coop == "join" && !own_copy(&s.game_copy) {
         if let Some(bad) = coop::join_problem(&s.coop_join) {
             return Err(bad);
         }

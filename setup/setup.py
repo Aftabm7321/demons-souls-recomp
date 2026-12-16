@@ -345,7 +345,9 @@ def step_update(args, cfg, auto=False):
     upd = R.get('update')
     if not upd:
         return
-    if progress.gui() and not args.get('no_update'):   # the launcher's switch, on by default: never a question
+    # the launcher's switch, on by default: never a question. Not in a dry run (setup/disc_cleanup.py sets
+    # DS_NO_UPDATE=1), which must not delete the player's game/.no_update ("keep 1.00")
+    if progress.gui() and not args.get('no_update') and os.environ.get('DS_NO_UPDATE') != '1':
         args = dict(args, with_update=True)
     if region.with_update(REGION, GAME) == upd:
         set_region(upd)

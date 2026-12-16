@@ -26,6 +26,7 @@ export interface Settings {
   skipIntro: boolean;
   gameCopy: string;
   brSouls: string;
+  randomHp: string;
   godMode: boolean;
   easyMode: boolean;
   omniroll: boolean;
@@ -589,6 +590,7 @@ function bindSettings() {
   bindCheck("skip-intro", "skipIntro");
   bindSelect("game-copy", "gameCopy");
   bindSelect("br-souls", "brSouls");
+  bindSelect("random-hp", "randomHp");
   bindSelect("coop", "coop");
   bindText("coop-join", "coopJoin");
   bindCheck("god-mode", "godMode");
@@ -737,6 +739,7 @@ const DEFAULTS: Partial<Settings> = {
   skipIntro: false,
   gameCopy: "game",
   brSouls: "1",
+  randomHp: "",
   godMode: false,
   easyMode: false,
   omniroll: false,
@@ -905,15 +908,20 @@ async function refreshStatus() {
   refreshSteam();
 }
 
-/** World and Co-op: boss rush's souls only with boss rush; co-op not with boss rush; Join's code box
+/** Boss rush and the Randomiser play copies of their own, which co-op cannot go with. */
+const ownCopy = () => settings.gameCopy === "bossrush" || settings.gameCopy.startsWith("random");
+
+/** World and Co-op: boss rush's souls only with boss rush; enemy HP only with random enemies; co-op
+ *  not with boss rush or the Randomiser; Join's code box
  *  only with Join; Host shows this PC's join code on its network. */
 let coopCode: string | null | undefined;
 function renderPlayMode() {
-  const br = settings.gameCopy === "bossrush";
-  show($("br-souls-row"), br);
-  $<HTMLSelectElement>("coop").disabled = br;
-  show($("coop-join-row"), !br && settings.coop === "join");
-  const host = !br && settings.coop === "host";
+  const own = ownCopy();
+  show($("br-souls-row"), settings.gameCopy === "bossrush");
+  show($("random-hp-row"), settings.gameCopy === "random_enemies" || settings.gameCopy === "random_both");
+  $<HTMLSelectElement>("coop").disabled = own;
+  show($("coop-join-row"), !own && settings.coop === "join");
+  const host = !own && settings.coop === "host";
   if (host && coopCode === undefined) {
     coopCode = null;
     invoke<string | null>("coop_lan_code").then((c) => {

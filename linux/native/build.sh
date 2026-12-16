@@ -213,6 +213,10 @@ for s in $steps; do
     if [ -z "${DES_NESTED:-}" ] && [ -x "$VPY" ]; then
       "$VPY" "$DES_ROOT/tools/kbm_icons.py" "$DES_USRDIR" "$DES_ROOT/textures/kbm" --if-stale ||
         echo "  keyboard / mouse button icons not made; the game shows the PS3 buttons"
+      # the mod menu's item list, from this copy of the game (setup/setup.py step_item_catalog does it on Windows)
+      "$VPY" "$DES_ROOT/tools/make_item_catalog.py" --game "$DES_ROOT/game" \
+        --gamedata "${PS3_GAMEDATA_ROOT:-$DES_ROOT/gamedata}" ||
+        echo "  mod menu item list not made; its Items page stays empty, the game is not affected"
       # what only the setup needed goes; the compiler, the venv, deps/ps3recomp and port/ stay for updates
       "$VPY" "$DES_ROOT/setup/cleanup.py" || true
     fi ;;

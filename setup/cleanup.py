@@ -50,7 +50,7 @@ SDK_NEEDS = (os.path.join('ndk', NDK_V, 'build', 'cmake', 'android.toolchain.cma
 # never descended into when looking for *.old (setup/update.py's KEEP: never written by an update either)
 SKIP_TOP = {'game', 'game_remaster', 'game_mod', 'game_bossrush', 'game_coop', 'updates', 'bossrush', 'port', 'deps',
             '.venv', '.git', 'hdd0', 'hdd1', 'gamedata', 'logs', 'perf', 'captures', 'mods', 'game_mods',
-            'dev_flash', 'no_flash', 'textures'}
+            'dev_flash', 'no_flash', 'textures', 'game_random', 'random'}
 # files update.py never writes (setup/update.py's KEEP): a "<name>.old" next to one is the player's, not an update's
 KEEP_FILES = {'launcher.ini', 'update_pending.txt'}
 SKIP_ANY = {'.git', '.gradle', 'build', 'node_modules', 'target', '__pycache__'}   # build output, at any depth

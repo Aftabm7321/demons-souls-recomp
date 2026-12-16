@@ -4340,6 +4340,77 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       absolute, backslash, symlink in .zip and .7z, hidden .bat, damaged, not an archive) are all refused.
     - Not done: PARAM / MSG merging by row (two param mods: the later wins the whole file), Warpmod's .patch
       files, Android (no Python there), bsdtar's .rar reading on Windows (not tested).
+167. **Randomiser, items (DES_RANDOM=items, Game: Randomiser; tools/make_random.py; 2026-12-02, RTX 3070 PC, Linux via Proton):**
+    - User request: a randomiser for items, items + enemies, and enemies; items first (enemies risk each map's
+      memory budget: the guest heaps are still the PS3's).
+    - Data (US disc; the paramdefs read from PARAMDEF/paramdef.paramdefbnd.dcx, not hard-coded): ItemLotParam rows
+      are 192 bytes -- lotItem_Rarity u16, 8 slots of (category s32: 0 weapon, 0x10000000 armour, 0x20000000 ring,
+      0x40000000 goods, -1 nothing; id s32; num u16; base point u16 = weight; QWC; luck), a host-only item, eventId
+      (0 on every treasure lot). The maps place treasure as MSB EVENT_PARAM_ST type 4 (+0x14 -> 0, the part index,
+      5 x (item lot, -1)): 561 lots, 512 events. Goods type (EquipParamGoods.goodsType): 1 = key items (the Prison
+      of Hope keys, Copper Key, Iron Ring of Keys, Mausoleum / Bloody Iron keys, Augite of Souls), 3 = demon's souls.
+    - Shuffle: each treasure lot keeps its id (the place, and the game's record of what was picked up there);
+      what it holds -- the bytes from lotItem_Rarity to before hostOnlyItemCate -- comes from another lot,
+      random.Random('des-random/items/' + seed).shuffle. Also in the shuffle (user: the souls do not lock anything):
+      the bosses' rewards -- every proxy:GetRateItem(<lot>) in the SCRIPT/*.luabnd.dcx sources (outside -- comments)
+      whose lot holds a demon's soul: 23 lots, Lead (10110, also Phalanx's NpcParam drop) to the Maiden in Black's and
+      the Beast's (10900 / 10901), the Vanguard's Grey (10800), False King's (10101; the m99 copy aside). A boss then
+      gives what landed in its lot. Kept in place: the test map m99, lots NpcParam also drops unless they hold a
+      demon's soul (the Prison keys 1F-4F), empty lots, any lot with a key item (goods type 1). 542 shuffled.
+      Checked on every build: the multiset of contents is unchanged, no kept lot touched, the bundle and DCX read
+      back equal.
+    - game_random = hard links to game/ (boss rush's link_tree) + gameparamna.parambnd and .dcx (gameparam.parambnd
+      on the Asia disc), each unlinked before writing and checked not to share game/'s inode. RANDOM_SPOILER.txt:
+      place -> before / after with English names (item.msgbnd). Seed: random/seed.txt (8 digits made the first
+      time, then kept: a playthrough's world must not change under its saves); --seed / DES_RANDOM_SEED = text,
+      "new" = a fresh one. Rebuilt only when mode, seed, the tool or a translation change.
+    - PLAY.bat, linux/play.sh, mac/play.sh, linux/native/play.sh: DES_RANDOM=items -> game_random, saves in
+      random/gamedata, title "- Randomiser"; not with boss rush; co-op off with it. Windows launcher (launcher.cpp,
+      GAME_RANDOM, own_copy() for the co-op greying) and linux/native/launcher.py: Game "Randomiser (items)".
+      update.py KEEP / build.py skip: game_random, random. README "Randomiser".
+    - Checked: seed test1, the tutorial's lot 10302 (3 Crescent Moon Grass at 79.71, 7.62, -1.01 in m08_00) now
+      holds an Unknown Hero's Soul; sandbox (a tutorial save, DES_TELEPORT_AT=50:79.71,8.0,-1.01, X): "Examine
+      Remains" -> "Unknown Hero's Soul 1", then the glow is gone. Same seed -> byte-identical bundle; seed kept
+      between runs, "new" changes it. launcher.cpp passes clang-cl -fsyntax-only against the xwin SDK (not linked
+      or run here); launcher.py compiles. Not checked: a full playthrough, the Windows launcher's window, macOS,
+      the Asia / Japan discs.
+168. **Randomiser, enemies (DES_RANDOM=enemies|both, DES_RANDOM_HP; tools/make_random.py; 2026-12-02, RTX 3070 PC, Linux via Proton):**
+    - User: enemies randomised too, each with the HP of the one it replaces (or a toggle). Items stay as in fix 167
+      (both = the two together, one seed).
+    - MSB (DeS): 5 lists (MODEL, EVENT, POINT, PARTS, MAPSTUDIO_TREE), each a header (unk, name offset, count = entries
+      + 1, entry offsets, next list) then its name and entries; every entry's own offsets are relative to it (names,
+      base / type data, the tree's node data). msb_read / msb_write rebuild all 42 MSBs byte for byte. Model entry:
+      +0 name, +4 type (2 = character), +8 index among its type, +0xC .sib path, +0x10 instance count = the parts
+      that use it (checked: all 4580 models). Enemy part (type 2): +0xC model index, +0x58 base data (+0 entity id),
+      +0x5C type data: +0xC NpcParam id, +0x18 CharaInitParam (human models). The AI is NpcParam.aiThinkId.
+    - Swappable: enemy parts not c0000 (human models: NPCs, phantoms, Miralda ...) or c3110 (crystal lizards) whose
+      NpcParam has isDemon 0 (1 = Phalanx's blobs, the dragons, bosses), npcType 0, teamType 0 (enemy) and HP > 0:
+      978 in 17 blocks of m02-m06 / m08 (the Nexus m01, the cut m07 and m99 not touched). The types: (model,
+      NpcParam) seen there with an English name (the nameless ones are set pieces: the Shrine's rays ...).
+    - Per block (random.Random('des-random/enemies/<seed>/<block>')): max(3, its own type count) models drawn from
+      the pool, at most NEW_TYPES = 4 of them new to the block (a new model's entry copied from a map that has it, +8
+      renumbered, appended); each swappable enemy gets one of them and a random NpcParam row of that model; the
+      instance counts are recounted. HP matched (default): a copy of that NpcParam row with the old enemy's hp,
+      ids from 8000000 up (param_add_rows: table, data and names moved, u32 names start at 0 / u16 data start at 4
+      updated) -- 427 rows for seed test1; DES_RANDOM_HP=own / --hp own uses the row as it is. The spoilers list every
+      enemy (old type, HP -> new type).
+    - Checked (sandbox, US disc, seed test1): the tutorial's first Dregling place shows a Giant Bearbug, drawn and
+      animated (that place's enemy never attacks in the normal game either); the block loads chr c3131 / c3060 /
+      c2120 and no longer c2000. One run per block, warped in from a tutorial save (DES_WARP_AT 2,0,999 ... 6,2,996):
+      all 16 load, the player stays in the block to the end, no crash. The game loads a character's chrbnd / anibnd
+      when the player comes near (the same warp into 5-2 in the normal game also opens only the boss's c5080), so
+      what a whole area costs in memory is still unmeasured: not checked: a playthrough of an area with its new
+      enemies all met, the AI fighting, the HP in a fight, both + items, Windows' launcher window (it passes clang-cl
+      -fsyntax-only), macOS (its native launcher is for the Mac session).
+    - Launchers: Windows Game "Randomiser (enemies)" / "(items + enemies)" and Enemy HP (Matched / Their own) on the
+      Boss rush souls row (random_hp in launcher.ini); linux/native/launcher.py Random enemies / both + Random enemies
+      HP; PLAY.bat and the three play.sh take DES_RANDOM=items|enemies|both and pass DES_RANDOM_HP through.
+    - macOS (2026-12-02, MacBook M2 Pro): mac/launcher_native/launcher.m has a "Randomiser" row under Game (Items /
+      Enemies / Items + enemies = game 4 / 5 / 6, as on Windows), Enemy HP beside Boss rush souls for the two enemy
+      choices (random_hp), Co-op greyed out with all three. Checked by `--snapshot` only. tools/make_random.py
+      --mode both built game_random from the Mac's game/ (542 places, 978 enemies in 17 blocks) and it booted from
+      a copied save into 1-1 in a sandbox (95 s, the co-op test runner pointed at game_random). Not checked on the
+      Mac: a run started from the launcher's PLAY, a new character, any fight or pick-up.
 209. **Native Linux / macOS: Storm King beach missing rocks -- fix 64 again, in the draw engine (2026-11-16, user report
     after a full boss rush on the Steam Deck: "missing level geometry in the storm king fight")**
     - rsx_draw_engine.c (Vulkan and Metal) queued a draw's DRAW_ARRAYS / DRAW_INDEX_ARRAY packets in
@@ -5430,8 +5501,8 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       Play page for the US disc only (`launch_env` / `us_only_env`; `launcher.json`, not `launcher.ini`: the classic
       does not know them). With a true shape set, Picture shape is greyed out and DES_ASPECT is not passed; the menu
       switch is greyed out with boss rush and co-op. Neither is offered on Windows (the menu has no input there, the
-      true shape was never built or run there) or macOS. A native Linux build does not make the menu's item list
-      (`linux/native/build.sh`): the Items page says so until `tools/make_item_catalog.py` is run.
+      true shape was never built or run there) or macOS. The native Linux build makes the menu's item list
+      (`linux/native/build.sh`, its build step; fix 257).
       Also from the merge: `des_screen.c` used `clock_gettime`, which did not compile for Windows; it has a
       Windows clock now. The merged tree has not been built or run as a game.
 
@@ -5773,6 +5844,18 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      (11: Baby Stingray, Crystal Lizard, Hawk, Human, Shadow Man / Woman, Skeleton, c3071, c4010, c4021, c4022): near = Baby Stingray, Hawk, c4021, c4022. 5-1 Valley (9: Crystal Lizard, Depraved One, Giant Mosquito, Giant Slug, Giant Tick, Human, Jellyfish, Plague Rat, c2101): near = Depraved One. The Nexus: none (page off). Walking towards other enemies makes them "near".
    - **Not verified:** the character's real facing (placement uses the last walk direction); a long play session with many spawn / despawn cycles (slots are not freed until the next block load); co-op and boss rush (the menu is off there); whether spawned friendlies ever fight; the two humans that Scale Miner / 3-1 offered earlier ("Did not appear") are now "(far)" by rule, not re-tried; EU / JP builds (US addresses only).
 
+
+257. **The merge brought up to main's Randomiser (fixes 167, 168), and review fixes (2026-12-16):**
+     - The Tauri launcher has the Randomiser: Game = items / enemies / both (`launcher.ini game=4..6`, the
+       classic's numbers) and Enemy HP (`random_hp`); DES_RANDOM / DES_RANDOM_HP; no co-op with it.
+       `setup/cleanup.py` leaves `game_random/` and `random/` alone.
+     - Native Linux: "Letterbox" in the Tauri window passes DES_ASPECT=letterbox (the game's own default there
+       stretches); `linux/native/build.sh` makes the mod menu's item list.
+     - `setup/run.py image`'s dry run no longer deletes `game/.no_update` under the launcher (DS_GUI=1).
+     - `SETUP.bat --key ... game.iso` with a .venv from Python older than 3.12.7 (`parse_intermixed_args`).
+     - Open: with the Randomiser the saves are in `random/gamedata`, where there is no `modmenu/items.tsv`, so
+       the mod menu's Items page reports a missing list there.
+     Not built or run as a game.
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor

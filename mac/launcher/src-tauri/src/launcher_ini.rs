@@ -43,14 +43,19 @@ pub const PICS: &[(&str, &str, &[Option<&str>], usize)] = &[
 /// Every variable game_env sets or clears (the test reads launcher.cpp and fails on one missing here).
 pub const ENV_NAMES: &[&str] = &[
     "LD_ASPECT", "LD_UPSCALE", "DES_SIZE", "DES_ASPECT", "DES_UPSCALE", "DES_FPS", "LD_RES_SCALE", "DES_RES_SCALE", "LD_RES_SCALE_SHADOW", "DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS",
-    "DES_FULLSCREEN", "DES_MOVIES", "DES_GOD", "DES_EASY", "DES_RECORD", "LD_TEX_DUMP", "PAD_KEYS_BY_LETTER", "PAD_KEYS",
+    "DES_RANDOM", "DES_RANDOM_HP", "DES_FULLSCREEN", "DES_MOVIES", "DES_GOD", "DES_EASY", "DES_RECORD", "LD_TEX_DUMP", "PAD_KEYS_BY_LETTER", "PAD_KEYS",
     "DES_AFFINITY", "PS3_AA", "PS3_SHARPEN", "PS3_VIBRANCE", "PS3_CONTRAST", "PS3_LUT_PRESET", "PS3_VIGNETTE", "PS3_GRAIN",
     "PS3_ANISO", "DES_HDR", "DES_NO_REBUILD", "DES_SKIP_INTRO", "DES_OMNIROLL", "DES_MANA_REGEN", "DES_POWER_SAVE", "DES_VRR",
     "LD_GPU_WARM", "DES_COOP", "DES_COOP_JOIN", "PS3_LANG", "DES_LAUNCHER",
 ];
 
-const GAME_DIRS: &[&str] = &["game", "game_remaster", "game_mod", "game"];
+const GAME_DIRS: &[&str] = &["game", "game_remaster", "game_mod", "game", "game", "game", "game"];
+/// The launcher's game_copy for each launcher.ini `game` (launcher.cpp's enum: Boss rush, then the
+/// Randomiser's items, enemies, both).
+const GAME_IDS: &[&str] = &["game", "game_remaster", "game_mod", "bossrush", "random", "random_enemies", "random_both"];
 const BOSS_RUSH: i64 = 3;
+const RANDOM: i64 = 4;
+const GAME_MAX: i64 = 6;
 /// launcher_res.h's RES: (res_id, res_q in quarters, DES_RES_SCALE). The entries below 1x save res_q=4, so
 /// that an older launcher reads them as 1x.
 const RES: &[(&str, i64, Option<&str>)] = &[
@@ -277,7 +282,7 @@ pub fn pad_keys(ini: &Ini) -> Option<String> {
 
 /// The game folder the Game choice plays (for the language list).
 pub fn game_dir(ini: &Ini) -> &'static str {
-    GAME_DIRS[ini.int("game", 0).clamp(0, 3) as usize]
+    GAME_DIRS[ini.int("game", 0).clamp(0, GAME_MAX) as usize]
 }
 
 /// The language choice's id (translations.py), "en" by default.
@@ -307,9 +312,13 @@ pub fn game_env(ini: &Ini, lang: &[(String, String)]) -> Vec<(String, Option<Str
     let res = res_load(ini);
     set("DES_RES_SCALE", RES[res].2.map(String::from));
     set("LD_RES_SCALE_SHADOW", (res > RES_1X && on("shadow_scale")).then(|| "1".into()));
-    let game = ini.int("game", 0).clamp(0, 3);
-    set("DES_GAME", (game != BOSS_RUSH).then(|| GAME_DIRS[game as usize].into()));
+    let game = ini.int("game", 0).clamp(0, GAME_MAX);
+    // boss rush and the Randomiser play copies of their own, which PLAY.bat picks
+    let own_copy = game >= BOSS_RUSH;
+    set("DES_GAME", (!own_copy).then(|| GAME_DIRS[game as usize].into()));
     set("DES_BOSS_RUSH", (game == BOSS_RUSH).then(|| "1".into()));
+    set("DES_RANDOM", (game >= RANDOM).then(|| ["items", "enemies", "both"][(game - RANDOM) as usize].into()));
+    set("DES_RANDOM_HP", (game > RANDOM && ini.int("random_hp", 0) >= 1).then(|| "own".into()));
     let souls = ini.int("boss_rush_souls", 2).clamp(1, 100);
     set("DES_BR_SOULS", (game == BOSS_RUSH && souls > 1).then(|| souls.to_string()));
     set("DES_FULLSCREEN", on("fullscreen").then(|| "1".into()));
@@ -334,8 +343,8 @@ pub fn game_env(ini: &Ini, lang: &[(String, String)]) -> Vec<(String, Option<Str
     set("DES_VRR", on("vrr").then(|| "1".into()));
     let (warm, extra) = gpu_warm_and_extra(ini);
     set("LD_GPU_WARM", warm.then(|| "2".into()));
-    // co-op plays game_coop (made from game\), so never with boss rush
-    let coop = if game == BOSS_RUSH { 0 } else { ini.int("coop", 0).clamp(0, 2) };
+    // co-op plays game_coop (made from game\), so never with boss rush or the Randomiser
+    let coop = if own_copy { 0 } else { ini.int("coop", 0).clamp(0, 2) };
     set("DES_COOP", match coop {
         1 => Some("host".into()),
         2 => Some("join".into()),
@@ -389,7 +398,10 @@ pub fn to_settings(ini: &Ini, s: &mut Settings) {
     s.omniroll = flag("omniroll", s.omniroll);
     s.mana_regen = flag("mana_regen", s.mana_regen);
     if has("game") {
-        s.game_copy = ["game", "game_remaster", "game_mod", "bossrush"][ini.int("game", 0).clamp(0, 3) as usize].into();
+        s.game_copy = GAME_IDS[ini.int("game", 0).clamp(0, GAME_MAX) as usize].into();
+    }
+    if has("random_hp") {
+        s.random_hp = if ini.int("random_hp", 0) >= 1 { "own".into() } else { String::new() };
     }
     if has("boss_rush_souls") {
         s.br_souls = ini.int("boss_rush_souls", 2).clamp(1, 100).to_string();
@@ -540,8 +552,11 @@ pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
         }
     }
     if old.game_copy != new.game_copy {
-        let i = ["game", "game_remaster", "game_mod", "bossrush"].iter().position(|g| *g == new.game_copy).unwrap_or(0);
+        let i = GAME_IDS.iter().position(|g| *g == new.game_copy).unwrap_or(0);
         put("game", i.to_string());
+    }
+    if old.random_hp != new.random_hp {
+        put("random_hp", if new.random_hp == "own" { "1".into() } else { "0".into() });
     }
     if old.br_souls != new.br_souls {
         if let Ok(n) = new.br_souls.trim().parse::<i64>() {
@@ -641,6 +656,8 @@ mod tests {
             ("DES_GAME", Some("game")),
             ("DES_BOSS_RUSH", None),
             ("DES_BR_SOULS", None),
+            ("DES_RANDOM", None),
+            ("DES_RANDOM_HP", None),
             ("DES_FULLSCREEN", Some("1")),
             ("DES_MOVIES", Some("0")),
             ("DES_GOD", Some("1")),
@@ -705,6 +722,30 @@ mod tests {
         // older launchers wrote only res_scale (whole numbers)
         let e = env_map(&Ini::parse("[launcher]\nres_scale=2\n"), &[]);
         assert_eq!(e["DES_RES_SCALE"].as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn randomiser_choices_of_the_classic_are_kept_and_played() {
+        for (n, id, mode, hp) in [(4, "random", "items", None), (5, "random_enemies", "enemies", Some("own")), (6, "random_both", "both", Some("own"))] {
+            let mut ini = Ini::parse(&format!("[launcher]\ngame={n}\nrandom_hp=1\ncoop=1\n"));
+            let e = env_map(&ini, &[]);
+            assert_eq!(e["DES_RANDOM"].as_deref(), Some(mode));
+            assert_eq!(e["DES_RANDOM_HP"].as_deref(), hp);
+            assert_eq!((&e["DES_GAME"], &e["DES_BOSS_RUSH"], &e["DES_COOP"]), (&None, &None, &None));
+            assert_eq!(game_dir(&ini), "game");
+            let mut s = Settings::default();
+            to_settings(&ini, &mut s);
+            assert_eq!((s.game_copy.as_str(), s.random_hp.as_str()), (id, "own"));
+            // saving something else keeps the choice; choosing it here writes the classic's number
+            let mut other = s.clone();
+            other.god_mode = true;
+            sync_changes(&s, &other, &mut ini);
+            assert_eq!(ini.get("launcher", "game"), Some(n.to_string()));
+            let mut fresh = Ini::parse("[launcher]\n");
+            sync_changes(&Settings::default(), &s, &mut fresh);
+            assert_eq!(fresh.get("launcher", "game"), Some(n.to_string()));
+            assert_eq!(fresh.get("launcher", "random_hp").as_deref(), Some("1"));
+        }
     }
 
     /// Every DES_/LD_/PS3_/PAD_ name launcher.cpp's game_env sets is in ENV_NAMES (or PICS).

@@ -746,7 +746,7 @@ def main(argv=None):
                                          for i, x in enumerate(argv)):
         os.environ['DS_PROGRESS'] = 'jsonl'   # before parsing: bad arguments are reported as events too
     try:
-        a = parser().parse_args(argv)
+        a = parser().parse_intermixed_args(argv)   # SETUP.bat: the image after --key etc., on Python < 3.12.7 too
     except BadArgs as e:
         progress.emit('error', code='internal', text=f'bad arguments: {e}', detail_code='bad_arguments')
         progress.emit('done', ok=False, exit=3)

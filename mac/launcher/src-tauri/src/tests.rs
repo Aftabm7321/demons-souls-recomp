@@ -12,7 +12,12 @@ fn all_features() -> Features {
 }
 
 fn env_of(s: &Settings, input: &InputEnv, features: &Features) -> BTreeMap<String, String> {
-    launch_env(s, None, input, features).into_iter().collect()
+    let mut e: BTreeMap<String, String> = launch_env(s, None, input, features).into_iter().collect();
+    // native Linux names its default picture shape (play_mode tests linux_aspect itself)
+    if platform::OS == platform::Os::Linux && e.get("DES_ASPECT").is_some_and(|v| v == "letterbox") {
+        e.remove("DES_ASPECT");
+    }
+    e
 }
 
 #[test]
@@ -456,7 +461,10 @@ fn window_picture_and_mods_reach_the_environment() {
     assert!(e["PS3_MODS_DUMP"].replace('\\', "/").ends_with("demons-souls-recomp/texture-dump"));
     assert!(!e.contains_key("PS3_WINDOW_SIZE"), "the size stays DES_SIZE");
     // the defaults pass nothing but the icon, and nothing without the game files
-    let e: BTreeMap<String, String> = launch_env(&Settings::default(), Some(&port), &InputEnv::default(), &all_features()).into_iter().collect();
+    let mut e: BTreeMap<String, String> = launch_env(&Settings::default(), Some(&port), &InputEnv::default(), &all_features()).into_iter().collect();
+    if platform::OS == platform::Os::Linux {
+        assert_eq!(e.remove("DES_ASPECT").as_deref(), Some("letterbox"));
+    }
     assert_eq!(e.keys().map(String::as_str).collect::<Vec<_>>(), ["PS3_WINDOW_ICON"]);
     assert!(env_of(&Settings::default(), &InputEnv::default(), &all_features()).is_empty());
     // values that change nothing stay out
@@ -479,7 +487,7 @@ fn play_mode_reaches_the_environment() {
     let f = Features::new();
     let env = |s: &Settings| -> BTreeMap<String, String> { launch_env(s, None, &InputEnv::default(), &f).into_iter().collect() };
     let base = env(&Settings::default());
-    for k in ["DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS", "DES_COOP", "DES_COOP_JOIN", "DES_GOD", "DES_EASY", "DES_OMNIROLL", "DES_MANA_REGEN"] {
+    for k in ["DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS", "DES_RANDOM", "DES_RANDOM_HP", "DES_COOP", "DES_COOP_JOIN", "DES_GOD", "DES_EASY", "DES_OMNIROLL", "DES_MANA_REGEN"] {
         assert!(!base.contains_key(k), "{k} with the defaults");
     }
     let mut s = Settings { game_copy: "game_remaster".into(), god_mode: true, omniroll: true, coop: "join".into(), coop_join: " amber-tiger-lake-moon ".into(), ..Default::default() };
@@ -496,6 +504,27 @@ fn play_mode_reaches_the_environment() {
     assert_eq!(e["DES_BOSS_RUSH"], "1");
     assert_eq!(e["DES_BR_SOULS"], "5");
     assert!(!e.contains_key("DES_GAME") && !e.contains_key("DES_COOP"));
+    // the Randomiser: its mode, the enemies' HP only with enemies, and no co-op
+    s.random_hp = "own".into();
+    for (copy, mode, hp) in [("random", "items", None), ("random_enemies", "enemies", Some("own")), ("random_both", "both", Some("own"))] {
+        s.game_copy = copy.into();
+        let e = env(&s);
+        assert_eq!(e["DES_RANDOM"], mode);
+        assert_eq!(e.get("DES_RANDOM_HP").map(String::as_str), hp);
+        assert!(!e.contains_key("DES_GAME") && !e.contains_key("DES_COOP") && !e.contains_key("DES_BOSS_RUSH"));
+    }
+}
+
+#[test]
+fn linux_picture_shape_names_letterbox() {
+    let mut s = Settings::default();
+    assert_eq!(linux_aspect(&s, false).as_deref(), Some("letterbox"));
+    assert_eq!(linux_aspect(&s, true), None);
+    s.aspect = "crop".into();
+    assert_eq!(linux_aspect(&s, false).as_deref(), Some("crop"));
+    s.aspect = String::new();
+    s.extra_env = "PS3RECOMP_VK_LETTERBOX=0".into();
+    assert_eq!(linux_aspect(&s, false), None);
 }
 
 #[test]

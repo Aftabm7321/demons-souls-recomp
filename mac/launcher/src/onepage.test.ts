@@ -17,7 +17,7 @@ const CONTROLS = `ui-lang play hero-capture home-blocker-act inst-key inst-redum
   inst-cancel inst-copy inst-showlog home-winupdate-go home-update-go go-saves open-saves open-log make-shortcut steam-add
   steam-remove window-mode window-size display vsync game-window-icon game-icon finder-icon preset res-scale upscale aa
   sharpen aniso gamma-on gamma vibrance contrast vignette grain lut-pick lut-clear lut-preset lut-strength mods-refresh
-  mods-open mods-dump mods-dump-open fps-rate show-fps keep-awake sc-clear disc-open game-copy br-souls coop coop-join
+  mods-open mods-dump mods-dump-open fps-rate show-fps keep-awake sc-clear disc-open game-copy br-souls random-hp coop coop-join
   god-mode easy-mode omniroll mana-regen char-name skip-intro game-lang video ffmpeg-avcodec pick-avcodec ffmpeg-avutil
   pick-avutil audio-mute trophy-refresh saves-refresh saves-backup-all saves-export-zip saves-import-zip saves-open-port
   saves-user saves-open-rpcs3 saves-open-backups saves-keep controls-reset controls-open input-mode mouse-on mouse-sens
@@ -30,7 +30,7 @@ const CONTROLS = `ui-lang play hero-capture home-blocker-act inst-key inst-redum
 /** The everyday settings, open on the Play page, card by card (the classic launcher's sections). */
 const CARDS: Record<string, string[]> = {
   "sec-picture": ["fps-rate", "custom-fps", "res-scale", "window-mode", "window-size", "aspect", "screen-shape", "display", "vsync", "preset", "show-fps"],
-  "sec-world": ["game-copy", "br-souls", "game-lang", "char-name", "video", "ffmpeg-warn", "skip-intro"],
+  "sec-world": ["game-copy", "br-souls", "random-hp", "game-lang", "char-name", "video", "ffmpeg-warn", "skip-intro"],
   "sec-options": ["god-mode", "easy-mode", "omniroll", "mana-regen", "mod-menu", "vrr", "power-save", "audio-mute", "keep-awake"],
   "sec-coop": ["coop", "coop-join", "coop-code"],
 };
