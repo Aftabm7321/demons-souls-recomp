@@ -94,7 +94,7 @@ pub struct SetupInfo {
     /// DemonsSoulsLauncher-classic.exe is next to the launcher.
     classic: Option<String>,
     /// The kit has setup\run.py (the launcher's backend; a kit from before it rebuilds through
-    /// BUILD.bat in Advanced instead). Always true with the fake backend.
+    /// BUILD.bat in Updates > Install / rebuild instead). Always true with the fake backend.
     run_py: bool,
 }
 
@@ -636,7 +636,7 @@ pub fn setup_remember_key(key: String, folder: Option<String>) -> Result<String,
     Ok(crate::s(&p))
 }
 
-/// Start the classic launcher (Advanced > More settings), hidden from nothing: it is a window.
+/// Start the classic launcher (Updates > Install / rebuild > More settings), hidden from nothing: it is a window.
 #[tauri::command]
 pub fn open_classic() -> Result<(), String> {
     let st = crate::load_settings_file();

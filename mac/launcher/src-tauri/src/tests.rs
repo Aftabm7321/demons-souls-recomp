@@ -254,6 +254,27 @@ fn the_play_pages_open_sections_are_kept_and_change_no_game_setting() {
 }
 
 #[test]
+fn another_systems_choices_become_this_ones() {
+    use platform::Os;
+    // macOS's own fullscreen, saved by an earlier build that offered it everywhere: borderless elsewhere
+    let mut s = Settings { window_mode: "fullscreen".into(), fps: "unlimited".into(), ..Settings::default() };
+    for_this_os(&mut s, Os::Windows);
+    assert_eq!((s.window_mode.as_str(), s.fps.as_str()), ("borderless", "unlimited"));
+    let mut s = Settings { window_mode: "fullscreen".into(), fps: "50".into(), ..Settings::default() };
+    for_this_os(&mut s, Os::Mac);
+    assert_eq!((s.window_mode.as_str(), s.fps.as_str()), ("fullscreen", "60"), "the Windows-only rates are 60 on the Mac");
+    let mut s = Settings { window_mode: "fullscreen".into(), fps: "30".into(), ..Settings::default() };
+    for_this_os(&mut s, Os::Linux);
+    assert_eq!((s.window_mode.as_str(), s.fps.as_str()), ("borderless", "30"));
+    // the game plays the same: DES_FULLSCREEN for both off the Mac
+    let none = Features::new();
+    let fs_env = env_of(&Settings { window_mode: "borderless".into(), ..Settings::default() }, &InputEnv::default(), &none);
+    if platform::OS != Os::Mac {
+        assert_eq!(fs_env.get("DES_FULLSCREEN").map(String::as_str), Some("1"));
+    }
+}
+
+#[test]
 fn input_map_starts_from_the_ports_layout() {
     let d = tmp("input");
     let base = d.join("mac/input.toml");

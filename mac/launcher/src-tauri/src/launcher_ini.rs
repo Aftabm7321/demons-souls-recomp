@@ -220,6 +220,11 @@ fn gpu_warm_and_extra(ini: &Ini) -> (bool, String) {
     (false, extra)
 }
 
+/// The extra settings without an `LD_GPU_WARM=2` token (launcher.cpp take_extra_gpu_warm).
+fn gpu_warm_and_extra_tokens(extra: &str) -> String {
+    extra.split_whitespace().filter(|t| !(t.len() == 13 && t[..12].eq_ignore_ascii_case("LD_GPU_WARM=") && t.ends_with('2'))).collect::<Vec<_>>().join(" ")
+}
+
 /// The [controls] bindings that differ from the defaults (F7 is Easy mode's key: dropped).
 pub fn pad_keys(ini: &Ini) -> Option<String> {
     let mut parts = Vec::new();
@@ -316,10 +321,11 @@ pub fn game_env(ini: &Ini, lang: &[(String, String)]) -> Vec<(String, Option<Str
 /// The ini's keys this launcher's own UI has, into its settings (Windows: the ini wins).
 pub fn to_settings(ini: &Ini, s: &mut Settings) {
     let has = |k: &str| ini.get("launcher", k).is_some();
-    match ini.int("fps", -1) {
-        1 => s.fps = "30".into(),
-        3 => s.fps = "60".into(),
-        _ => {}
+    if let Some(f) = FPS.get(ini.int("fps", -1).clamp(-1, 5) as usize) {
+        s.fps = f.to_string();
+    }
+    if has("custom_fps") {
+        s.custom_fps = ini.int("custom_fps", 72).clamp(31, 240) as u32;
     }
     if has("movies") {
         s.movies = ini.int("movies", 1) != 0;
@@ -380,10 +386,31 @@ pub fn to_settings(ini: &Ini, s: &mut Settings) {
     if let Some(v) = pic("pic_grade") {
         s.lut_preset = v;
     }
-    if let Some(v) = ini.get("launcher", "extra") {
-        s.extra_env = v.split_whitespace().collect::<Vec<_>>().join("\n");
+    // the classic's own choices (Windows: shown on the Play page, written back when changed)
+    s.vrr = flag("vrr", s.vrr);
+    s.power_save = flag("power_save", s.power_save);
+    s.shadow_scale = flag("shadow_scale", s.shadow_scale);
+    s.keys_by_letter = flag("keys_by_letter", s.keys_by_letter);
+    s.no_rebuild = flag("no_rebuild", s.no_rebuild);
+    s.tex_dump = flag("dump_textures", s.tex_dump);
+    if has("pin_cores") {
+        s.pin_cores = ini.int("pin_cores", 1) != 0;
+    }
+    if has("record") {
+        s.record = ini.int("record", 1) != 0;
+    }
+    if let Some(v) = pic("pic_hdr") {
+        s.hdr = if PICS.iter().find(|p| p.0 == "pic_hdr").unwrap().2.contains(&Some(v.as_str())) { v } else { String::new() };
+    }
+    let (warm, extra) = gpu_warm_and_extra(ini);
+    s.gpu_warm = warm;
+    if ini.get("launcher", "extra").is_some() {
+        s.extra_env = extra.split_whitespace().collect::<Vec<_>>().join("\n");
     }
 }
+
+/// The classic's Frame rate list, in launcher.ini's order (fps=0..5).
+const FPS: &[&str] = &["auto", "30", "50", "60", "unlimited", "custom"];
 
 /// The nearest of a PICS option's values (the classic has steps, the Tauri UI sliders).
 fn snap(vals: &[Option<&str>], v: f32, off: f32) -> String {
@@ -401,10 +428,43 @@ fn snap(vals: &[Option<&str>], v: f32, off: f32) -> String {
 
 /// Write the settings the player changed here (`old` -> `new`) into the ini; nothing else.
 pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
+    // Smooth GPU power: gpu_smoothing, and an old LD_GPU_WARM=2 token in the extra settings (which
+    // ticked the box before there was a gpu_smoothing line) goes, so it cannot turn it on again
+    let mut extra_written = false;
+    let no_line = ini.int("gpu_smoothing", -1) < 0;
+    if old.gpu_warm != new.gpu_warm || (no_line && old.extra_env != new.extra_env) {
+        let had_token = no_line && gpu_warm_and_extra(ini).0;
+        ini.set("launcher", "gpu_smoothing", if new.gpu_warm { "1" } else { "0" });
+        if had_token && old.extra_env == new.extra_env {
+            let rest = gpu_warm_and_extra_tokens(&ini.get("launcher", "extra").unwrap_or_default());
+            ini.set("launcher", "extra", &rest);
+            extra_written = true;
+        }
+    }
     let mut put = |k: &str, v: String| ini.set("launcher", k, &v);
     let b = |x: bool| if x { "1".to_string() } else { "0".to_string() };
     if old.fps != new.fps {
-        put("fps", if new.fps == "30" { "1" } else { "3" }.into());
+        put("fps", FPS.iter().position(|f| *f == new.fps).unwrap_or(3).to_string());
+    }
+    if old.custom_fps != new.custom_fps {
+        put("custom_fps", new.custom_fps.clamp(31, 240).to_string());
+    }
+    for (k, o, n) in [
+        ("vrr", old.vrr, new.vrr),
+        ("power_save", old.power_save, new.power_save),
+        ("shadow_scale", old.shadow_scale, new.shadow_scale),
+        ("keys_by_letter", old.keys_by_letter, new.keys_by_letter),
+        ("no_rebuild", old.no_rebuild, new.no_rebuild),
+        ("dump_textures", old.tex_dump, new.tex_dump),
+        ("pin_cores", old.pin_cores, new.pin_cores),
+        ("record", old.record, new.record),
+    ] {
+        if o != n {
+            put(k, b(n));
+        }
+    }
+    if old.hdr != new.hdr {
+        put("pic_hdr", if new.hdr.is_empty() { "off".into() } else { new.hdr.clone() });
     }
     if old.movies != new.movies {
         put("movies", b(new.movies));
@@ -470,7 +530,7 @@ pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
     if old.lut_preset != new.lut_preset {
         put("pic_grade", if new.lut_preset.is_empty() { "off".into() } else { new.lut_preset.clone() });
     }
-    if old.extra_env != new.extra_env {
+    if old.extra_env != new.extra_env && !extra_written {
         // the classic's one line of NAME=value tokens; a value with a space cannot be written there
         let toks: Vec<String> = crate::parse_env_lines(&new.extra_env).into_iter().filter(|(_, v)| !v.contains(char::is_whitespace)).map(|(k, v)| format!("{k}={v}")).collect();
         put("extra", toks.join(" "));
@@ -601,7 +661,10 @@ mod tests {
         let mut ini = Ini::parse(FIXTURE);
         let mut s = Settings::default();
         to_settings(&ini, &mut s);
-        assert_eq!(s.fps, "60", "custom fps stays what the Tauri UI had");
+        assert_eq!((s.fps.as_str(), s.custom_fps), ("custom", 90), "the classic's Custom... rate is shown as it is");
+        assert!(s.vrr && s.power_save && s.shadow_scale && s.keys_by_letter && s.no_rebuild && s.gpu_warm);
+        assert!(!s.pin_cores && !s.record && !s.tex_dump);
+        assert_eq!(s.hdr, "300");
         assert_eq!(s.res_scale, "1.5");
         assert_eq!(s.window_mode, "borderless");
         assert!(!s.movies && s.skip_intro && s.god_mode && s.omniroll && !s.mana_regen);
@@ -655,5 +718,62 @@ mod tests {
         assert_eq!(parse_extra("A=1  B_2=x=y"), Some(vec![("A".into(), "1".into()), ("B_2".into(), "x=y".into())]));
         assert_eq!(parse_extra("bad"), None);
         assert_eq!(parse_extra("=1"), None);
+    }
+
+    #[test]
+    fn the_classic_only_choices_are_written_back_when_changed() {
+        let mut ini = Ini::parse("[launcher]\r\nfps=2\r\nmovies=1\r\n");
+        let mut s = Settings::default();
+        to_settings(&ini, &mut s);
+        assert_eq!(s.fps, "50");
+        assert!(s.pin_cores && s.record && !s.vrr && s.hdr.is_empty(), "the classic's defaults with no line");
+        let mut n = s.clone();
+        n.fps = "custom".into();
+        n.custom_fps = 500;
+        n.vrr = true;
+        n.pin_cores = false;
+        n.hdr = "120".into();
+        n.tex_dump = true;
+        sync_changes(&s, &n, &mut ini);
+        for (k, v) in [("fps", "5"), ("custom_fps", "240"), ("vrr", "1"), ("pin_cores", "0"), ("pic_hdr", "120"), ("dump_textures", "1")] {
+            assert_eq!(ini.get("launcher", k).as_deref(), Some(v), "{k}");
+        }
+        for k in ["power_save", "record", "shadow_scale", "keys_by_letter", "no_rebuild", "gpu_smoothing"] {
+            assert_eq!(ini.get("launcher", k), None, "{k} was not changed: not written");
+        }
+        let e = env_map(&ini, &[]);
+        assert_eq!(e["DES_FPS"].as_deref(), Some("240"));
+        assert_eq!(e["DES_VRR"].as_deref(), Some("1"));
+        assert_eq!(e["DES_AFFINITY"].as_deref(), Some("0"));
+        assert_eq!(e["DES_HDR"].as_deref(), Some("120"));
+        assert_eq!(e["LD_TEX_DUMP"].as_deref(), Some("1"));
+        // back to the list's own choices
+        let mut a = n.clone();
+        a.fps = "auto".into();
+        sync_changes(&n, &a, &mut ini);
+        assert_eq!(ini.get("launcher", "fps").as_deref(), Some("0"));
+        assert_eq!(env_map(&ini, &[])["DES_FPS"], None);
+    }
+
+    #[test]
+    fn an_old_gpu_warm_token_ticks_the_box_and_goes_when_it_is_unticked() {
+        let mut ini = Ini::parse("[launcher]\r\nextra=LD_GPU_WARM=2 LD_PSO_ASYNC=0\r\n");
+        let mut s = Settings::default();
+        to_settings(&ini, &mut s);
+        assert!(s.gpu_warm);
+        assert_eq!(s.extra_env, "LD_PSO_ASYNC=0", "the token is the box, not an extra setting");
+        // an unrelated change to the extra settings keeps the GPU warm
+        let mut n = s.clone();
+        n.extra_env = "LD_PSO_ASYNC=1".into();
+        sync_changes(&s, &n, &mut ini);
+        assert_eq!(ini.get("launcher", "gpu_smoothing").as_deref(), Some("1"));
+        assert_eq!(env_map(&ini, &[])["LD_GPU_WARM"].as_deref(), Some("2"));
+        // unticked: off, whatever the extra settings had
+        let mut ini2 = Ini::parse("[launcher]\r\nextra=LD_GPU_WARM=2 LD_PSO_ASYNC=0\r\n");
+        let mut off = s.clone();
+        off.gpu_warm = false;
+        sync_changes(&s, &off, &mut ini2);
+        assert_eq!(ini2.get("launcher", "extra").as_deref(), Some("LD_PSO_ASYNC=0"));
+        assert_eq!(env_map(&ini2, &[])["LD_GPU_WARM"], None);
     }
 }

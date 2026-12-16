@@ -71,8 +71,11 @@ pub struct Settings {
     pub port_dir: String,
     /// PS3_LANG; empty = the Mac's language.
     pub game_lang: String,
-    /// DES_FPS: "60" (play.sh's default) or "30" (the console's own rate).
+    /// DES_FPS: "60" (play.sh's default) or "30" (the console's own rate). Windows (launcher.ini's
+    /// fps, the classic launcher's list) also has "auto", "50", "unlimited" and "custom"
+    /// (`custom_fps`, 31-240).
     pub fps: String,
+    pub custom_fps: u32,
     /// DES_MOVIES=0 when off; on, play.sh plays them whenever FFmpeg is found.
     pub movies: bool,
     /// DES_NAME: the character name the game's on-screen keyboard gets (empty = play.sh's "Slayer").
@@ -154,7 +157,7 @@ pub struct Settings {
     pub stall_sample_ms: u32,
     /// Extra KEY=VALUE lines (diagnostics), one per line; '#' starts a comment.
     pub extra_env: String,
-    /// The rebuild's steps and JOBS (Advanced > Install / rebuild).
+    /// The rebuild's steps and JOBS (Updates > Install / rebuild).
     pub rebuild_steps: Vec<String>,
     pub jobs: u32,
     /// Automatic backups of the saves made before each "Play" that are kept (0 = off).
@@ -180,6 +183,20 @@ pub struct Settings {
     /// The launcher's own state: the Play page's folded sections that are open (their element ids).
     /// Not a game setting: nothing reads it but the window.
     pub ui_open: Vec<String>,
+    /// Windows only: the classic launcher's choices that live in launcher.ini alone (its game_env
+    /// turns them into DES_VRR, DES_POWER_SAVE, DES_HDR, DES_AFFINITY=0, LD_RES_SCALE_SHADOW,
+    /// PAD_KEYS_BY_LETTER, DES_RECORD=0, DES_NO_REBUILD, LD_GPU_WARM and LD_TEX_DUMP).
+    pub vrr: bool,
+    pub power_save: bool,
+    /// "" (off), "200", "300" or "120" (pic_hdr: the paper white in nits).
+    pub hdr: String,
+    pub pin_cores: bool,
+    pub shadow_scale: bool,
+    pub keys_by_letter: bool,
+    pub record: bool,
+    pub no_rebuild: bool,
+    pub gpu_warm: bool,
+    pub tex_dump: bool,
 }
 
 impl Default for Settings {
@@ -246,6 +263,17 @@ impl Default for Settings {
             coop: "off".into(),
             coop_join: String::new(),
             ui_open: Vec::new(),
+            custom_fps: 72,
+            vrr: false,
+            power_save: false,
+            hdr: String::new(),
+            pin_cores: true,
+            shadow_scale: false,
+            keys_by_letter: false,
+            record: true,
+            no_rebuild: false,
+            gpu_warm: false,
+            tex_dump: false,
         }
     }
 }
@@ -333,7 +361,20 @@ fn load_settings_file() -> Settings {
     if let Some(p) = shared_ini(&s).filter(|p| p.is_file()) {
         launcher_ini::to_settings(&launcher_ini::Ini::load(&p), &mut s);
     }
+    for_this_os(&mut s, platform::OS);
     s
+}
+
+/// Values another system's launcher may have saved that this one does not offer: macOS's own
+/// fullscreen is borderless elsewhere (Play passes DES_FULLSCREEN for both), and the Windows-only
+/// frame rates are 60 on the Mac and Linux.
+fn for_this_os(s: &mut Settings, os: platform::Os) {
+    if os != platform::Os::Mac && s.window_mode == "fullscreen" {
+        s.window_mode = "borderless".into();
+    }
+    if os != platform::Os::Windows && !matches!(s.fps.as_str(), "30" | "60") {
+        s.fps = "60".into();
+    }
 }
 
 fn write_settings(s: &Settings) -> Result<(), String> {
@@ -1114,10 +1155,10 @@ fn launch_argv(s: &Settings, b: &Builds) -> Result<Vec<String>, String> {
     Ok(argv)
 }
 
-/// The equivalent command line, shown in Advanced > Environment.
+/// The equivalent command line, shown in Play > Troubleshooting.
 #[tauri::command]
 fn launch_preview(state: State<'_, AppState>, settings: Settings) -> Result<String, String> {
-    let root = port_root(&settings).ok_or("no port folder yet (Advanced > Install / rebuild)")?;
+    let root = port_root(&settings).ok_or("no port folder yet (Updates > Install / rebuild)")?;
     let b = resolve_builds(&root);
     let features = feature_set(&b, &state.features);
     let env = launch_env(&settings, Some(&root), &input_env(Some(&root)), &features);
@@ -1167,7 +1208,7 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
             return Err(bad);
         }
     }
-    let root = port_root(&s).ok_or("no port folder: pick it in Advanced > Install / rebuild")?;
+    let root = port_root(&s).ok_or("no port folder: pick it in Updates > Install / rebuild")?;
     let b = resolve_builds(&root);
     if !b.ok {
         return Err(format!("missing in {}: {}", b.root, b.missing.join(", ")));
@@ -1952,7 +1993,7 @@ async fn steam_quit() -> Result<(), String> {
 // Requirements, the install and the rebuild
 // ---------------------------------------------------------------------------
 
-/// One line of Advanced > Install / rebuild > "What this computer needs". `level`: "ok", "warn",
+/// One line of Updates > Install / rebuild > "What this computer needs". `level`: "ok", "warn",
 /// "fail", "info" (not a problem, only to know) or "optional" (absent, and not needed). The window
 /// shows `key` (an i18n key under `prereq.msg.`, with `vars`) and falls back to the English
 /// `message`; `path` is shown on a line of its own; `optional` marks something only some features
@@ -2126,7 +2167,7 @@ async fn check_prereqs() -> Prereqs {
     .unwrap_or_default()
 }
 
-/// Advanced > Install / rebuild: `brew install` what the build still needs. Only after the player
+/// Updates > Install / rebuild: `brew install` what the build still needs. Only after the player
 /// said yes in the window; streamed as setup-line / setup-exit.
 #[tauri::command]
 fn install_brew_deps(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<String>, String> {
