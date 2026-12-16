@@ -533,7 +533,28 @@ fn is_port_checkout(p: &Path) -> bool {
 /// The repository this launcher was built from: mac/launcher/src-tauri/../../.. .
 fn own_repo() -> Option<PathBuf> {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    is_port_checkout(&p).then(|| p.canonicalize().unwrap_or(p))
+    is_port_checkout(&p).then(|| canonical(p))
+}
+
+/// `canonicalize` without Windows' `\\?\` verbatim prefix: cmd.exe cannot run a .bat from (or cd into) a
+/// `\\?\C:\...` path ("The system cannot find the path specified"), so PLAY.bat / BUILD.bat never started.
+/// `\\?\UNC\server\share` becomes `\\server\share`.
+fn canonical(p: PathBuf) -> PathBuf {
+    let c = p.canonicalize().unwrap_or(p);
+    plain_path(c)
+}
+
+fn plain_path(c: PathBuf) -> PathBuf {
+    let s = c.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        if rest.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(rest);
+        }
+    }
+    c
 }
 
 /// Port folders found on this Mac: DES_ROOT, the folder the launcher comes from, the sources an
@@ -567,7 +588,7 @@ fn find_port_dirs_now() -> Vec<Builds> {
     let mut v: Vec<Builds> = cands
         .into_iter()
         .filter(|p| p.is_dir() && is_port_checkout(p))
-        .map(|p| p.canonicalize().unwrap_or(p))
+        .map(canonical)
         .filter(|p| seen.insert(p.clone()))
         .map(|p| resolve_builds(&p))
         .collect();

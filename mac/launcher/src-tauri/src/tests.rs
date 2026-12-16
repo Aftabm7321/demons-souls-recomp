@@ -505,3 +505,11 @@ fn windows_play_takes_the_ini() {
     assert!(cleared.contains(&"PS3_LANG".to_string()) && !e.contains_key("PS3_LANG"));
     assert!(cleared.contains(&"LD_RES_SCALE".to_string()));
 }
+
+#[test]
+fn plain_path_drops_verbatim_prefix() {
+    use std::path::PathBuf;
+    assert_eq!(plain_path(PathBuf::from(r"\\?\C:\Games\DS")), PathBuf::from(r"C:\Games\DS"));
+    assert_eq!(plain_path(PathBuf::from(r"\\?\UNC\srv\share\DS")), PathBuf::from(r"\\srv\share\DS"));
+    assert_eq!(plain_path(PathBuf::from(r"C:\Games\DS")), PathBuf::from(r"C:\Games\DS"));
+}
