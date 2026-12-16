@@ -9,6 +9,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 
+import org.libsdl.app.SDL;
 import org.libsdl.app.SDLActivity;
 
 /** SDL's activity (it loads libSDL2.so and libmain.so and runs SDL_main, android/android_main.cpp, on its
@@ -20,6 +21,27 @@ public class DeSActivity extends SDLActivity {
     @Override
     protected String[] getLibraries() {
         return new String[] { "SDL2", "main" };
+    }
+
+    /** The shell APK's libmain.so in private storage (GameLibrary); null with a bundled one. */
+    private String mOwnMain;
+
+    @Override
+    public void loadLibraries() {
+        if (GameLibrary.isBundled(this)) { super.loadLibraries(); return; }
+        File dir = GameLibrary.install(this);
+        SDL.loadLibrary("SDL2", this);
+        // By path and before libmain.so, whose NEEDED entry then finds it already loaded.
+        File cxx = new File(dir, GameLibrary.CXX);
+        if (cxx.isFile()) System.load(cxx.getPath());
+        mOwnMain = new File(dir, GameLibrary.MAIN).getPath();
+        System.load(mOwnMain);
+    }
+
+    /** SDL runs SDL_main from the file named here, by default the one in the APK. */
+    @Override
+    protected String getMainSharedObject() {
+        return mOwnMain != null ? mOwnMain : super.getMainSharedObject();
     }
 
     @Override

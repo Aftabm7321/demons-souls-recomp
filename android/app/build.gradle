@@ -2,11 +2,17 @@ plugins {
     id 'com.android.application'
 }
 
+// -PdesShell (android/build_apk.sh shell): an APK with no game library in it, which loads one the player built
+// (GameLibrary.java).
+def shell = project.hasProperty('desShell')
+
 android {
     namespace 'io.github.timboat.desrecomp'
     compileSdk 35
     defaultConfig {
         applicationId 'io.github.timboat.desrecomp'
+        // -PdesSuffix=.name: installed beside the usual app (DES_APP_SUFFIX in build_apk.sh).
+        if (project.hasProperty('desSuffix')) applicationIdSuffix project.property('desSuffix')
         minSdk 29
         targetSdk 35
         versionCode 1
@@ -20,7 +26,8 @@ android {
     // libmain.so (the game, ~400+ MB) and libSDL2.so come prebuilt from android/build_so.sh, copied here by
     // android/build_apk.sh. Stored uncompressed and 16 KB aligned in the APK, loaded in place (no copy to
     // /data/app/.../lib).
-    sourceSets.main.jniLibs.srcDirs = ['jniLibs']
+    sourceSets.main.jniLibs.srcDirs = [shell ? 'jniLibs-shell' : 'jniLibs']
+    if (shell) sourceSets.debug.manifest.srcFile 'src/shell/AndroidManifest.xml'
     // The launcher icon made from the disc's art by android/make_icon.py (build_apk.sh); a build type's
     // resources win over main's, so it replaces SDL's icon there. Empty (SDL's icon) when not made.
     sourceSets.debug.res.srcDirs += ['build/game-res']

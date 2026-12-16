@@ -115,6 +115,25 @@ Also measured: the game's own code uses about 2.5 cores in this walk (simpleperf
 `adb shell simpleperf record --app io.github.timboat.desrecomp -e cpu-clock:u`); no thread is near a full
 core, the busiest being the SPU sound synthesis (0.64), mostly on the mid cores. Thermal status 0 throughout.
 
+## The shell APK: an app without the game (experimental)
+
+`android/build_apk.sh shell` makes `app-shell.apk`: the Java side and SDL2, no `libmain.so`, nothing from a disc.
+It loads a `libmain.so` built elsewhere (`android/build_so.sh` on a computer, or clang in Termux on the device),
+looked for in this order:
+
+1. `/sdcard/Android/data/io.github.timboat.desrecomp/files/lib/` (adb can write there, other apps cannot);
+2. `/sdcard/DemonsSoulsRecomp/lib/`, once the app has "All files access" (Settings > Special app access).
+   Whoever can write that folder can run code in this app. **Not tested yet.**
+
+A `libc++_shared.so` beside it is loaded first (a Termux-built library needs Termux's; the NDK build does not).
+Both are copied into the app's private storage and made read-only; a source with another size or time is copied
+again. The game files go where they always do. `DES_APP_SUFFIX=.name` installs beside the usual app.
+
+Tested on the Thor (2026-12-16) through place 1: a library built in Termux on the Thor itself (clang,
+`CMAKE_BUILD_TYPE=Fast`, `-g0`, `DS_LIFT_OPT=ON`, no profile, 4 jobs, 689 s, 200 MB) booted, loaded a save and
+ran at 30 fps in Boletaria. The lifted code and the sources were copied from a computer: there is no build on the
+device from a disc yet.
+
 ## The first screen
 
 The app opens on a screen of its own (`LauncherActivity`), not the game: the choices of the desktop launchers
