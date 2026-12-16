@@ -91,7 +91,7 @@ fi
 game_done=; [ -f "$root/game/.extracted" ] || [ -f "$root/game/PS3_GAME/USRDIR/EBOOT.elf" ] && game_done=1
 need=$NEED_SPARE
 if [ -z "$game_done" ]; then   # what an earlier, stopped run extracted already counts
-  got=$(du -skL "$root/game" 2>/dev/null | awk '{print int($1 / 1024)}')
+  got=$(du -skL "$root/game" 2>/dev/null | awk '{print int($1 / 1024)}' || true)   # no game/ yet: nothing
   [ "${got:-0}" -ge "$NEED_GAME" ] || need=$((need + NEED_GAME - ${got:-0}))
 fi
 [ -f "$root/port/build_termux/libmain.so" ] || need=$((need + NEED_BUILD))
