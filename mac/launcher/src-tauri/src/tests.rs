@@ -475,3 +475,12 @@ fn moved_kit_is_followed() {
     assert_eq!(moved_to(&dest), None);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn play_tells_play_bat_the_build_was_checked() {
+    let e: BTreeMap<&str, &str> = play_base_env().into_iter().collect();
+    assert_eq!(e["DES_LAUNCHER"], "1");
+    if platform::OS == platform::Os::Windows {
+        assert_eq!(e["DES_BUILD_CHECKED"], "1");
+    }
+}

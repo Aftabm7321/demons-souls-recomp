@@ -1157,12 +1157,13 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         .env_remove("PS3RECOMP_HOST_SURFACES")
         .env_remove("PS3RECOMP_WINDOW_STATE")
         .env_remove("PS3_ARGV")
-        // PLAY.bat: no pause at the end, the launcher shows the log
-        .env("DES_LAUNCHER", "1")
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(out2);
     for (k, v) in &env {
+        cmd.env(k, v);
+    }
+    for (k, v) in play_base_env() {
         cmd.env(k, v);
     }
     own_process_group(&mut cmd);
@@ -1205,6 +1206,18 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         }
     });
     Ok(PlayStarted { log: self::s(&log_path), backup, backup_error, report: report_dir.map(|d| self::s(&d)) })
+}
+
+/// What every Play sets, last (gui_design.md R4): DES_LAUNCHER=1 (PLAY.bat: no pause at the end,
+/// the launcher shows the log) and on Windows DES_BUILD_CHECKED=1: the window already ran
+/// `run.py status` and its plan card, so PLAY.bat skips its own stale test and never opens
+/// rebuild_window.bat's console. (DES_LAUNCHER alone keeps its old meaning for the classic launcher.)
+fn play_base_env() -> Vec<(&'static str, &'static str)> {
+    let mut v = vec![("DES_LAUNCHER", "1")];
+    if platform::OS == platform::Os::Windows {
+        v.push(("DES_BUILD_CHECKED", "1"));
+    }
+    v
 }
 
 /// Stop: SIGTERM to the process group Play started (play.sh, the window host and the game); if

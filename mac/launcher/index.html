@@ -128,6 +128,17 @@
           </div>
         </div>
 
+        <!-- Windows: an update of the game folder (run.py update --check), installed in the Setup view -->
+        <div id="home-winupdate" class="notice-bar hidden">
+          <svg class="ico"><use href="#i-alert" /></svg>
+          <div class="grow">
+            <strong id="home-winupdate-title"></strong>
+            <details id="home-winupdate-notes" class="small hidden"><summary id="home-winupdate-notes-title"></summary><pre class="winupdate-notes"></pre></details>
+            <div id="home-winupdate-msg" class="small muted"></div>
+          </div>
+          <button id="home-winupdate-go" class="primary"></button>
+        </div>
+
         <div id="home-update" class="notice-bar hidden">
           <svg class="ico"><use href="#i-alert" /></svg>
           <div class="grow" id="home-update-text"></div>
@@ -669,6 +680,11 @@
       </section>
 
       <!-- Advanced -------------------------------------------------------->
+      <!-- Windows: install, update and rebuild in the window (src/setup) -->
+      <section id="view-setup" class="view">
+        <div id="setup-root"></div>
+      </section>
+
       <section id="view-advanced" class="view">
         <header class="page-head">
           <div>
@@ -686,6 +702,12 @@
 
         <!-- Install / rebuild -->
         <div id="tab-install" class="tab-panel active">
+          <div id="win-setup-card" class="card hidden">
+            <div class="row"><div class="grow"><strong id="win-setup-title"></strong><p id="win-setup-text" class="hint"></p></div><button id="win-setup-go" class="primary"></button></div>
+            <div class="row"><div class="grow"><strong id="win-check-title"></strong><p id="win-check-msg" class="hint"></p></div><button id="win-check-go"></button></div>
+            <div class="row"><div class="grow"><strong id="win-deep-title"></strong><p id="win-deep-text" class="hint"></p></div><button id="win-deep-go" class="danger"></button></div>
+            <div class="row" id="win-classic-row"><div class="grow"><strong id="win-classic-title"></strong><p id="win-classic-text" class="hint"></p></div><button id="win-classic-go"></button></div>
+          </div>
           <p class="hint" data-i18n="install.lead"></p>
           <div id="install-unsupported" class="banner hidden">
             <strong data-i18n="unsupported.title"></strong>

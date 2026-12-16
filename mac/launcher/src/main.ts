@@ -11,6 +11,7 @@ import { initMods, refreshMods, renderMods } from "./mods";
 import { initTrophies, refreshTrophies, renderTrophies } from "./trophies";
 import { flashSaved, human } from "./ui";
 import { showCredits } from "./credits";
+import { initWindowsSetup, openSetup, playChecked, setupSupported } from "./setup/wire";
 
 // ---- types shared with src-tauri/src/lib.rs (camelCase) ----------------------
 export interface Settings {
@@ -801,6 +802,10 @@ function blocker(): { title: Key; text: string; act: Key; run: () => void } | nu
   if (!status || !status.hostSupported) return null;
   const b = status.builds;
   if ((!b || !b.ok) && installCard()) return null; // the Install the game card says it all
+  // Windows: the Setup view installs and repairs (src/setup)
+  if ((!b || !b.ok) && setupSupported()) {
+    return { title: "block.builds", text: t("block.noPort"), act: "block.buildsAct", run: () => void openSetup() };
+  }
   if (!b || !b.ok) {
     return {
       title: "block.builds",
@@ -927,6 +932,8 @@ $("play").addEventListener("click", async () => {
     await invoke("stop_game").catch((e) => ($("home-msg").textContent = String(e)));
     return;
   }
+  // Windows: run.py status first; a stale build gets the plan card instead (gui_design.md 3.8)
+  if (setupSupported() && (await playChecked().catch(() => false))) return;
   await startGame(false);
 });
 
@@ -1257,7 +1264,7 @@ let cltWait = 0;
 /** The card shows on macOS while nothing is built, or while an install runs or
  * has just ended. */
 function installCard(): boolean {
-  if (!status || !status.hostSupported) return false;
+  if (!status || !status.hostSupported || setupSupported()) return false;
   return !status.builds?.ok || (progress.kind === "install" && (rebuildRunning || installOutcome !== ""));
 }
 
@@ -1902,18 +1909,37 @@ async function main() {
   initTrophies();
   applyLang(settings.uiLang as Lang);
   await refreshStatus();
+  // Windows: the Setup view (it takes over while the kit has no build)
+  const winSetup = await initWindowsSetup({ showView, startGame: () => startGame(false), gameRunning: () => gameRunning }).catch((e) => {
+    reportError(e);
+    return false;
+  });
+  // a second start of the launcher (single instance) passes --play / --view on
+  listen("play-request", async () => {
+    if (await invoke<boolean>("take_play_request").catch(() => false)) {
+      if (!gameRunning && !(setupSupported() && (await playChecked().catch(() => false)))) await startGame(false);
+    }
+  });
+  listen<string>("start-view", (e) => {
+    const [pg, tb] = (e.payload ?? "").split(":");
+    if (["home", "graphics", "performance", "game", "controls", "advanced"].includes(pg)) showView(pg, tb || undefined);
+  });
   void refreshInstallFacts();
   refreshReport();
   refreshShaderCache();
-  void refreshUpdates(settings.autoUpdateCheck ?? true);
+  // Windows checks the game folder through run.py update --check (src/setup/wire.ts)
+  void refreshUpdates((settings.autoUpdateCheck ?? true) && !winSetup);
   if (status && !status.builds) void findPortDirs();
   // opened by the Play shortcut (--play): start the game as the Play button would
   const playNow = await invoke<boolean>("take_play_request").catch(() => false);
   // --view <page>[:<tab>] on the command line (docs screenshots)
   const view = await invoke<string | null>("take_start_view").catch(() => null);
   const [page, tab] = (view ?? "").split(":");
-  if (playNow && status?.builds?.ok && status.hostSupported && !gameRunning && !rebuildRunning) await startGame(false);
-  else if (status && !status.builds?.ok && !installCard()) showView("advanced", "install");
+  if (playNow && status?.builds?.ok && status.hostSupported && !gameRunning && !rebuildRunning) {
+    if (!(winSetup && (await playChecked().catch(() => false)))) await startGame(false);
+  } else if (winSetup && document.getElementById("view-setup")!.classList.contains("active")) {
+    // the Setup view is open (no build yet, or a run is going on)
+  } else if (status && !status.builds?.ok && !installCard() && !winSetup) showView("advanced", "install");
   else if (page && ["home", "graphics", "performance", "game", "controls", "advanced"].includes(page)) showView(page, tab || undefined);
 }
 main().catch(reportError);
