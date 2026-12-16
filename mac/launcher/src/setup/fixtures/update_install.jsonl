@@ -1,0 +1,25 @@
+@@DS {"v":1,"t":1797380000.0,"ev":"hello","op":"update","kit":"v1.9.0","pid":32044,"python":"3.13.17","root":"D:\\Games\\DemonsSouls"}
+@@DS {"v":1,"t":1797380020.0,"ev":"plan","op":"update","steps":[{"id":"download","title":"Download the update","weight":5,"state":"todo"},{"id":"apply","title":"Install the update","weight":2,"state":"todo"},{"id":"patches","title":"Apply the update's patches","weight":5,"state":"todo"},{"id":"launcher","title":"Launcher","weight":1,"state":"todo"}]}
+@@DS {"v":1,"t":1797380040.0,"ev":"step","id":"download","state":"start"}
+@@DS {"v":1,"t":1797380060.0,"ev":"progress","id":"download","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380080.0,"ev":"progress","id":"download","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380100.0,"ev":"progress","id":"download","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380120.0,"ev":"download","id":"download","name":"DemonsSoulsRecomp (dry run)","host":"github.com","done":1,"total":1}
+@@DS {"v":1,"t":1797380140.0,"ev":"step","id":"download","state":"done"}
+@@DS {"v":1,"t":1797380160.0,"ev":"step","id":"apply","state":"start"}
+@@DS {"v":1,"t":1797380180.0,"ev":"progress","id":"apply","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380200.0,"ev":"progress","id":"apply","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380220.0,"ev":"progress","id":"apply","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380240.0,"ev":"step","id":"apply","state":"done"}
+@@DS {"v":1,"t":1797380260.0,"ev":"step","id":"patches","state":"start"}
+@@DS {"v":1,"t":1797380280.0,"ev":"progress","id":"patches","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380300.0,"ev":"progress","id":"patches","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380320.0,"ev":"progress","id":"patches","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380340.0,"ev":"step","id":"patches","state":"done"}
+@@DS {"v":1,"t":1797380360.0,"ev":"step","id":"launcher","state":"start"}
+@@DS {"v":1,"t":1797380380.0,"ev":"progress","id":"launcher","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380400.0,"ev":"progress","id":"launcher","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380420.0,"ev":"progress","id":"launcher","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380440.0,"ev":"step","id":"launcher","state":"done"}
+@@DS {"v":1,"t":1797380460.0,"ev":"done","ok":true,"exit":0,"rebuild":true,"changed":12}
+@@EXIT {"code": 0, "sawDone": true}

@@ -1,0 +1,5 @@
+@@DS {"v":1,"t":1797380000.0,"ev":"hello","op":"check","kit":"v1.9.0","pid":1,"python":"3.13.17","root":"D:\\Games\\DemonsSouls"}
+@@DS {"v":1,"t":1797380001.0,"ev":"status","image":{"kind":"zip","title_id":"BLES00932","supported":true,"region":"EU","serial":"BLES-00932","name":"Europe","encrypted":true,"key_found":"none","update_104":false,"redump_page":"http://redump.org/disc/0/"},"space":{"need":15032385536,"free":9663676416,"drive":"D:"},"compiler":{"have":"none","needs_licence":true,"vcruntime":"python"},"state":{"game":"todo","decrypt":"todo","toolkit":"todo","lift":"todo","patch":"todo","compiler":"todo","build":"todo"},"folder":{"path":"D:\\Games\\DemonsSouls","problem":null,"warnings":[]}}
+@@DS {"v":1,"t":1797380001.1,"ev":"error","step":"check","code":"disk_space","text":"9.0 GB free on D:, 14.0 GB needed","hint":"Free some space or choose another drive.","need":15032385536,"free":9663676416,"drive":"D:"}
+@@DS {"v":1,"t":1797380001.2,"ev":"done","ok":false,"exit":1}
+@@EXIT {"code": 1, "sawDone": true}

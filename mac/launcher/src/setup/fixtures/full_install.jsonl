@@ -1,0 +1,66 @@
+@@DS {"v":1,"t":1797380000.0,"ev":"plan","op":"bootstrap","boot":true,"steps":[{"id":"python","title":"Python","weight":1,"state":"todo","boot":true},{"id":"git","title":"Git","weight":1,"state":"todo","boot":true}]}
+@@DS {"v":1,"t":1797380000.1,"ev":"step","id":"python","state":"start"}
+@@DS {"v":1,"t":1797380001.0,"ev":"download","id":"python","name":"Python 3.13.17","host":"api.nuget.org","done":4000000,"total":15728640}
+@@DS {"v":1,"t":1797380003.0,"ev":"download","id":"python","name":"Python 3.13.17","host":"api.nuget.org","done":15728640,"total":15728640}
+@@DS {"v":1,"t":1797380004.0,"ev":"step","id":"python","state":"done"}
+@@DS {"v":1,"t":1797380004.1,"ev":"step","id":"git","state":"start"}
+@@DS {"v":1,"t":1797380008.0,"ev":"download","id":"git","name":"MinGit 2.56.0.4","host":"github.com","done":41943040,"total":41943040}
+@@DS {"v":1,"t":1797380009.0,"ev":"step","id":"git","state":"done"}
+@@DS {"v":1,"t":1797380000.0,"ev":"hello","op":"install","kit":"v1.9.0","pid":41608,"python":"3.13.17","root":"D:\\Games\\DemonsSouls"}
+@@DS {"v":1,"t":1797380020.0,"ev":"plan","op":"install","steps":[{"id":"venv","title":"Python packages","weight":2,"state":"todo"},{"id":"game","title":"Game files","weight":12,"state":"todo"},{"id":"decrypt","title":"Decrypt the game","weight":1,"state":"todo"},{"id":"toolkit","title":"Recompiler","weight":3,"state":"todo"},{"id":"lift","title":"Recompile the game code","weight":15,"state":"todo"},{"id":"patch","title":"Apply the port's edits","weight":1,"state":"todo"},{"id":"compiler","title":"Compiler","weight":8,"state":"todo"},{"id":"build","title":"Build the game","weight":55,"state":"todo"},{"id":"launcher","title":"Launcher","weight":1,"state":"todo"},{"id":"cleanup","title":"Clean up","weight":1,"state":"todo"}]}
+@@DS {"v":1,"t":1797380040.0,"ev":"step","id":"venv","state":"start"}
+@@DS {"v":1,"t":1797380060.0,"ev":"progress","id":"venv","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380080.0,"ev":"progress","id":"venv","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380100.0,"ev":"progress","id":"venv","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380120.0,"ev":"step","id":"venv","state":"done"}
+@@DS {"v":1,"t":1797380140.0,"ev":"step","id":"game","state":"start"}
+@@DS {"v":1,"t":1797380160.0,"ev":"progress","id":"game","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380180.0,"ev":"progress","id":"game","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380200.0,"ev":"progress","id":"game","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380220.0,"ev":"step","id":"game","state":"done"}
+@@DS {"v":1,"t":1797380240.0,"ev":"step","id":"decrypt","state":"start"}
+@@DS {"v":1,"t":1797380260.0,"ev":"progress","id":"decrypt","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380280.0,"ev":"progress","id":"decrypt","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380300.0,"ev":"progress","id":"decrypt","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380320.0,"ev":"step","id":"decrypt","state":"done"}
+@@DS {"v":1,"t":1797380340.0,"ev":"step","id":"toolkit","state":"start"}
+@@DS {"v":1,"t":1797380360.0,"ev":"progress","id":"toolkit","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380380.0,"ev":"progress","id":"toolkit","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380400.0,"ev":"progress","id":"toolkit","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380420.0,"ev":"step","id":"toolkit","state":"done"}
+@@DS {"v":1,"t":1797380440.0,"ev":"step","id":"lift","state":"start"}
+@@DS {"v":1,"t":1797380460.0,"ev":"progress","id":"lift","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380480.0,"ev":"progress","id":"lift","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380500.0,"ev":"progress","id":"lift","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380520.0,"ev":"step","id":"lift","state":"done"}
+@@DS {"v":1,"t":1797380540.0,"ev":"step","id":"patch","state":"start"}
+@@DS {"v":1,"t":1797380560.0,"ev":"progress","id":"patch","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380580.0,"ev":"progress","id":"patch","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380600.0,"ev":"progress","id":"patch","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380620.0,"ev":"step","id":"patch","state":"done"}
+@@DS {"v":1,"t":1797380640.0,"ev":"step","id":"compiler","state":"start"}
+@@DS {"v":1,"t":1797380660.0,"ev":"progress","id":"compiler","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380680.0,"ev":"progress","id":"compiler","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380700.0,"ev":"progress","id":"compiler","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380720.0,"ev":"step","id":"compiler","state":"done"}
+@@DS {"v":1,"t":1797380740.0,"ev":"step","id":"build","state":"start"}
+@@DS {"v":1,"t":1797380500.0,"ev":"buildplan","compiles":322,"chunks":129,"spu":6,"steps":330,"total_chunks":129,"minutes":45,"jobs":8,"big":true,"first":true,"text":"This build compiles 322 files, about 45 minutes on 8 cores."}
+[12/330] Building C object port/CMakeFiles/x.c.obj
+@@DS {"v":1,"t":1797380520.0,"ev":"progress","id":"build","done":160,"total":330,"unit":"objects"}
+@@DS {"v":1,"t":1797380560.0,"ev":"progress","id":"build","done":330,"total":330,"unit":"objects"}
+@@DS {"v":1,"t":1797380820.0,"ev":"buildplan","compiles":322,"chunks":129,"spu":6,"steps":330,"total_chunks":129,"minutes":45,"jobs":8,"big":true,"first":true,"text":"This build compiles 322 files, about 45 minutes on 8 cores."}
+@@DS {"v":1,"t":1797380840.0,"ev":"step","id":"build","state":"done"}
+@@DS {"v":1,"t":1797380860.0,"ev":"step","id":"launcher","state":"start"}
+@@DS {"v":1,"t":1797380880.0,"ev":"progress","id":"launcher","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380900.0,"ev":"progress","id":"launcher","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380920.0,"ev":"progress","id":"launcher","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380940.0,"ev":"step","id":"launcher","state":"done"}
+@@DS {"v":1,"t":1797380960.0,"ev":"step","id":"cleanup","state":"start"}
+@@DS {"v":1,"t":1797380980.0,"ev":"progress","id":"cleanup","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797381000.0,"ev":"progress","id":"cleanup","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797381020.0,"ev":"progress","id":"cleanup","done":3,"total":3,"unit":"files"}
+  cleanup: nothing to delete; kept what updates need
+@@DS {"v":1,"t":1797381000.0,"ev":"cleanup","freed":1380002048,"items":[{"path":"deps/xwin-cache","bytes":1200000000,"action":"deleted","why":"download cache"},{"path":"deps/rpcs3","bytes":180000000,"action":"deleted","why":"RPCS3 fallback"},{"path":"C:\\Users\\JohnSmith\\AppData\\Roaming\\demons-souls-recomp\\keys\\KEYS","bytes":2048,"action":"deleted","why":"PS3 keys file"},{"path":"deps/llvm","bytes":2100000000,"action":"kept","kind":"compiler","why":"updates rebuild with it"},{"path":"port/recompiled","bytes":1800000000,"action":"kept","kind":"lifted","why":"lifted code"},{"path":"game","bytes":7900000000,"action":"kept","kind":"game","why":"game files"}],"deep":false,"dry_run":false}
+@@DS {"v":1,"t":1797381060.0,"ev":"step","id":"cleanup","state":"done"}
+@@DS {"v":1,"t":1797381080.0,"ev":"done","ok":true,"exit":0}
+@@EXIT {"code": 0, "sawDone": true}

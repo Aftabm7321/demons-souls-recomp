@@ -1,0 +1,8 @@
+=== [1/6] Extracting the game files
+extract 1200/4410
+=== [2/6] Decrypting EBOOT.BIN
+=== [4/6] Lifting the PPU code
+=== [6/6] Building
+[10/300] Building C object x
+Done.
+@@EXIT {"code": 0, "sawDone": false}

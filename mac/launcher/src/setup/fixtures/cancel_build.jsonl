@@ -1,0 +1,24 @@
+@@DS {"v":1,"t":1797380000.0,"ev":"hello","op":"build","kit":"v1.9.0","pid":40648,"python":"3.13.17","root":"D:\\Games\\DemonsSouls"}
+@@DS {"v":1,"t":1797380020.0,"ev":"plan","op":"build","steps":[{"id":"venv","title":"Python packages","weight":2,"state":"todo"},{"id":"patches","title":"Apply the update's patches","weight":5,"state":"todo"},{"id":"compiler","title":"Compiler","weight":8,"state":"todo"},{"id":"build","title":"Build the game","weight":55,"state":"todo"},{"id":"cleanup","title":"Clean up","weight":1,"state":"todo"}]}
+@@DS {"v":1,"t":1797380040.0,"ev":"step","id":"venv","state":"start"}
+@@DS {"v":1,"t":1797380060.0,"ev":"progress","id":"venv","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380080.0,"ev":"progress","id":"venv","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380100.0,"ev":"progress","id":"venv","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380120.0,"ev":"step","id":"venv","state":"done"}
+@@DS {"v":1,"t":1797380140.0,"ev":"step","id":"patches","state":"start"}
+@@DS {"v":1,"t":1797380160.0,"ev":"progress","id":"patches","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380180.0,"ev":"progress","id":"patches","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380200.0,"ev":"progress","id":"patches","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380220.0,"ev":"step","id":"patches","state":"done"}
+@@DS {"v":1,"t":1797380240.0,"ev":"step","id":"compiler","state":"start"}
+@@DS {"v":1,"t":1797380260.0,"ev":"progress","id":"compiler","done":1,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380280.0,"ev":"progress","id":"compiler","done":2,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380300.0,"ev":"progress","id":"compiler","done":3,"total":3,"unit":"files"}
+@@DS {"v":1,"t":1797380320.0,"ev":"step","id":"compiler","state":"done"}
+@@DS {"v":1,"t":1797380340.0,"ev":"step","id":"build","state":"start"}
+@@DS {"v":1,"t":1797380400.0,"ev":"progress","id":"build","done":40,"total":330,"unit":"objects"}
+[40/330] Building C object port/x.c.obj
+@@DS {"v":1,"t":1797380401.0,"ev":"error","step":"build","code":"cancelled","text":"Stopped.","hint":null}
+@@DS {"v":1,"t":1797380401.1,"ev":"step","id":"build","state":"fail"}
+@@DS {"v":1,"t":1797380401.2,"ev":"done","ok":false,"exit":2}
+@@EXIT {"code": 2, "sawDone": true}

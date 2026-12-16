@@ -1,0 +1,9 @@
+@@DS {"v":1,"t":1797380000.0,"ev":"hello","op":"build","kit":"v1.9.1","pid":77,"python":"3.13.17","root":"D:\\Games\\DemonsSouls"}
+@@DS {"v":1,"t":1797380001.0,"ev":"plan","op":"build","steps":[{"id":"venv","title":"Python packages","weight":2,"state":"done"},{"id":"patches","title":"Apply the port's patches","weight":2,"state":"todo"},{"id":"compiler","title":"Compiler","weight":3,"state":"done"},{"id":"plan","title":"Plan the build","weight":1,"state":"todo"}]}
+@@DS {"v":1,"t":1797380002.0,"ev":"step","id":"patches","state":"start"}
+@@DS {"v":1,"t":1797380003.0,"ev":"step","id":"patches","state":"done"}
+@@DS {"v":1,"t":1797380004.0,"ev":"step","id":"plan","state":"start"}
+@@DS {"v":1,"t":1797380009.0,"ev":"buildplan","compiles":3,"chunks":1,"spu":0,"steps":5,"total_chunks":129,"minutes":2,"jobs":8,"big":false,"first":false,"text":"This update recompiles 3 files, about 2 minutes."}
+@@DS {"v":1,"t":1797380009.1,"ev":"step","id":"plan","state":"done"}
+@@DS {"v":1,"t":1797380009.2,"ev":"done","ok":true,"exit":0}
+@@EXIT {"code": 0, "sawDone": true}
