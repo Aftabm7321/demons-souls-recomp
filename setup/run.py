@@ -720,6 +720,11 @@ def main(argv=None):
         return e.code or 0
     if a.progress == 'jsonl':
         os.environ['DS_PROGRESS'] = 'jsonl'
+    if progress.gui():
+        # no window to answer in: git (fetch, the recompiler's clone) must fail rather than wait for credentials
+        # in a hidden prompt or a Git Credential Manager dialog behind the launcher
+        os.environ['GIT_TERMINAL_PROMPT'] = '0'
+        os.environ['GCM_INTERACTIVE'] = 'never'
     if not progress.gui() and not progress.jsonl() and a.op in ('install', 'build'):
         import build
         build.no_quickedit()   # a console: a click in the window must not pause the setup or the build
