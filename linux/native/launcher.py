@@ -1511,6 +1511,8 @@ def main_window(steam=False):
 
     menu.add_command(label='Saves folder', command=lambda: open_path(os.path.join(ROOT, 'gamedata')))
     menu.add_command(label='Logs folder', command=lambda: open_path(LOGS))
+    menu.add_command(label='Mods folder (put mod archives here; see mods/README.txt)',
+                     command=lambda: open_path(os.path.join(ROOT, 'mods')))
     menu.add_command(label='Keyboard and mouse keys (input.toml)',
                      command=lambda: open_path(os.path.join(HERE, 'input.toml')))
     menu.add_separator()
