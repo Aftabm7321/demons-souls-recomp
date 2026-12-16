@@ -1079,7 +1079,8 @@ def choose_folder():
 def target_dir(t):
     """choose_folder's rule for a chosen folder: a folder with other things in it gets a DemonsSouls folder."""
     dest = os.path.abspath(os.path.expandvars(os.path.expanduser(t)))
-    if os.path.isdir(dest) and os.listdir(dest) and not is_kit(dest):
+    # game.dkey alone is the launcher's "Remember the key", written there just before the install starts
+    if os.path.isdir(dest) and [n for n in os.listdir(dest) if n.lower() != 'game.dkey'] and not is_kit(dest):
         dest = os.path.join(dest, KIT_NAME)   # D:\Games -> D:\Games\DemonsSouls
     return dest
 

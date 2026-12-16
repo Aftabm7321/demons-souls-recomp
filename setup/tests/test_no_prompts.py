@@ -123,6 +123,16 @@ class Questions(Gui):
             self.assertEqual(setup_checks.key_beside(img, None, (kit,)), 'beside')
             self.assertEqual(setup_checks.key_beside(img, None, ()), 'none')
 
+    def test_target_with_only_the_remembered_key_is_used_as_it_is(self):
+        d = os.path.join(self.tmp.name, 'Games', 'DemonsSouls')
+        os.makedirs(d)
+        with open(os.path.join(d, 'game.dkey'), 'w') as f:
+            f.write('AB' * 16 + '\n')
+        self.assertEqual(setup.target_dir(d), os.path.abspath(d))
+        with open(os.path.join(d, 'other.txt'), 'w') as f:
+            f.write('x')
+        self.assertEqual(setup.target_dir(d), os.path.join(os.path.abspath(d), setup.KIT_NAME))
+
     def test_unknown_disc(self):
         c, e = self.code_of(setup.use_release, 'BLES09999')
         self.assertEqual((c, e['title_id']), ('not_demons_souls', 'BLES09999'))
