@@ -20,12 +20,14 @@ mod platform;
 mod play_shortcut;
 mod proto;
 mod report;
+mod runner;
 mod saves;
 mod steam;
 mod steam_art;
 mod trophies;
 mod update;
 mod vdf;
+mod win;
 mod zipfile;
 
 use input_map::{Bindings, InputEnv};
