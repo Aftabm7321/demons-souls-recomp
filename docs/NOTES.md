@@ -4830,6 +4830,58 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      are generated from the US one (`tools/port_patch_eu.py`, `--check` now says OUT OF DATE) and have not been regenerated,
      so those releases ignore `DES_SCREEN`; (8) performance was not measured beyond a frame-rate glance.
 
+309. **True 4:3, stage 1: the 2D layer is un-squeezed and movies are letterboxed (`DES_SCREEN`, branch true-4x3, 2026-12-13; Linux
+     Vulkan, US lift; host side only, no new lifted-code hunk):** fix 308 left the HUD / menus squeezed to 75% width and the
+     movies squeezed. Both are fixed now, only when `DES_SCREEN` is active (unset = byte-identical: `des_screen_picture` returns
+     0 first, the fit factor is 0).
+   - **Movies and the title screen (`des_screen.c`, `cellSail.c`, `rsx_vulkan_backend.c`):** the six pre-rendered movies are
+     drawn by the GAME as a full-buffer 1280x720 textured quad (cellSail only copies the decoded frame into one of the title's
+     four buffers), so the presenter cannot tell. `cellSailGraphicsAdapterGetFrame` now calls `des_screen_movie(1)` whenever it
+     returns a frame (the new one or the repeat: exactly the ticks on which the game draws the quad); `des_screen_movie(0)` at
+     `PlayerStop`, at EOS (`sail_check_eos`) and in `sail_free_playback` (Close/Finalize). On = immediate; off = held for 60 ms
+     (`DES_SCREEN_MOVIE_HOLD_MS`) so the last in-flight quad is not shown in 4:3; a 2 s watchdog covers a dead game thread.
+     `des_screen_picture` then returns **3** and 16:9: `vk_pf_layout` uses `RPF_LETTERBOX` 16:9 in the window (a 4:3 window:
+     bars above and below, a 16:9 window: fills it), the pointer map (`pic_aw/pic_ah`, policy) follows, overlays follow
+     (`vk_ovl_record` uses `vk_pf_layout`). The world's aspect (`g_des_screen_aspect`) is untouched. In-engine cutscenes (REMO)
+     never touch cellSail, so they stay 4:3 like the world. **The title screen** (PRESS START, NEW GAME / LOAD GAME) is a
+     full 1280x720 composition that is drawn over the ds_title movie and stays up as the static logo afterwards, so it is shown
+     in the same 16:9 frame (otherwise the picture jumps at the end of the 10 s movie): its per-tick lifted function
+     `func_007D9958` already calls `br_mark(3)`, and `br_mark` (`project/ds_boss_rush.cpp`) now forwards kind 3 to
+     `des_screen_title_pulse()` (holds the frame 150 ms) before its boss-rush check. No lifted-code change, so
+     `patches/lifted-code.patch` is unchanged in this stage (the three camera hunks of fix 308 stay). D3D12: `ld_pres_layout`
+     treats `scr == 3` as 16:9 letterbox (UNTESTED, cannot be built here). While the frame is 16:9 the HUD fit is off (a
+     subtitle drawn over a movie must not be shrunk in an unsqueezed frame).
+   - **HUD / menu fit (`rsx_draw_engine.c` `eng_ui_fit`, `des_screen.c` `des_ui_fit_quad`; `DES_SCREEN_HUD=fix|squeeze`, default
+     fix; `RSX_ENGINE_UI_FIT=0` also off):** every HUD, menu, text, icon and tab quad goes through exactly two vertex programs of
+     the ds_menu bundle (Common, 7 instructions, positions in 1/8 px; Font, 6 instructions, px), with a fixed 1280x720 ortho and
+     no per-dialog GPU matrix (the CPU bakes absolute positions), and they are drawn into the same target as the scene, so no
+     linear map can undo the squeeze (the research with the project's own `rsx_vp_decompile` found this). So the draw engine
+     rewrites the vertices just before the upload: for prim-8 draws whose current vertex program is byte-identical to one of
+     the two ucodes, each axis-aligned quad of at most 70 px tall (any width: a long bar fill is fitted like its caps, review fix) is scaled in HEIGHT about its own centre by
+     s = A / (16/9) (0.75 in 4:3); after the presenter's x squeeze that is a uniform 0.75, so a round icon is round and text is
+     undistorted. Centres never move: world-anchored markers (lock-on cursor, enemy bars) stay on their target, the layout keeps
+     its place and nothing is cut at the edges. Taller or wider quads (backdrops, panels 94+ px tall, list rows, the logo, bar
+     strips) are left alone: they are squeezed but seamless. The fit factor is mixed into the vertex-cache key (cached geometry
+     is the fitted one). Shapes WIDER than 16:9 (21:9, a wide window) shrink x by 1/s about the screen centre column instead (every quad
+     except full-width ones, so glyph cells stay abutting): the 2D layer becomes a centred 16:9 block. There is no width gate any more (a width gate treated the Start menu's two info-bar halves, 765 and 515 wide, differently). Known limit: 9-slice panels with tall (>70 px) edge strips still mismatch their small corners slightly.
+   - **Proven (GTX 980, des-play container, scripted save load, window dump, 1024x768 window, `DES_SCREEN=4:3`):** courtyard
+     HUD (round shield, axe icon, bars, "Boletarian Palace", "Crescent Moon Grass" read undistorted, the eye emblem (tall quad)
+     stays slightly squeezed); Start menu: Inventory tab and item list, System page (buttons, text, tab icons undistorted, no
+     seams); title screen: letterboxed at 16:9, logo and text in proportion, same place as during the ds_title movie; the
+     ds_opening movie with its subtitles letterboxed (96 px bars of 1024x768); with `DES_SCREEN` unset nothing changed. Unit tests
+     `mac/tests/test_des_screen.c` (cases movie, movie_off, hud, hud_squeeze: the movie / title state machine with an explicit
+     clock, the quad fit). Evidence: scratchpad t43-work `h1.png` (HUD), `h2.png` / `h10.png` (movie), `k1.png`, `k2.png`, `k5.png`
+     (menus), `k3.png` (same menu with `DES_SCREEN_HUD=squeeze`), `k4.png` (title), `k6.png` (unset).
+   - **Not done / not proven:** the boot logos (Atlus, Sony, ...) and the loading screens are big 2D art: they stay squeezed to
+     75% (no per-frame marker was found for them: `DsMenuDlgNowLoading_vf03` is never called); tall quads (above 70 px: the eye
+     emblem, tall icons) stay squeezed; a HP bar wider than 400 px (a high-level character) is not fitted and only its small
+     frame parts are; lock-on cursor / enemy and boss bars were not seen in a fight; item-pickup boxes and shops were not
+     opened; other menu pages (Equipment, Status, level up, Archstone) only by analogy; the same text as in the Start menu's
+     bottom hint is clipped at the left edge with `squeeze` as well (not a fit effect); D3D12 and the Metal presenter are not
+     done (D3D12 only has the untested letterbox edit; its draw path has no UI fit); EU / Asia / Japan lifts still ignore
+     `DES_SCREEN`; the 60 ms off-hold at the end of a movie was not measured at the edge frame; the ds_advertise stall seen once
+     at 22.9 s was not investigated.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:
