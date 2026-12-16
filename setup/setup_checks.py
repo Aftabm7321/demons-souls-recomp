@@ -213,6 +213,18 @@ def key_beside(image, check=None):
     return 'none'
 
 
+def vcruntime_for_xwin(root):
+    """Where xwin.exe will get VCRUNTIME140.dll (+ _1) from: 'system' (System32 has it), 'python' (next to the
+    portable Python: copied next to xwin.exe, app-local, nothing installed) or 'missing' (the compiler step then
+    fails with code compiler). The nuget Python package is expected to carry both DLLs; this says whether it did."""
+    names = ('vcruntime140.dll', 'vcruntime140_1.dll')
+    sysdir = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32')
+    if os.name != 'nt' or (os.environ.get('DS_TEST_NO_VCRT') != '1' and os.path.isfile(os.path.join(sysdir, names[0]))):
+        return 'system'
+    py = os.path.join(root, 'deps', 'python', 'tools')
+    return 'python' if all(os.path.isfile(os.path.join(py, n)) for n in names) else 'missing'
+
+
 def check(a, root):
     """run.py check: one status event (gui_design.md 4.4); an error event too when the image is not usable."""
     image = a.image or (a.rest[0] if a.rest else None)
@@ -221,7 +233,8 @@ def check(a, root):
     have, needs_licence = runstate.compiler_state(root)
     payload = {'space': {'need': int(need_bytes(root, st)), 'free': free_bytes(target_dir),
                          'drive': os.path.splitdrive(os.path.abspath(target_dir))[0] or '/'},
-               'compiler': {'have': have, 'needs_licence': bool(have == 'none' and needs_licence)},
+               'compiler': {'have': have, 'needs_licence': bool(have == 'none' and needs_licence),
+                            'vcruntime': vcruntime_for_xwin(root) if have == 'none' else None},
                'state': {k: v for k, v in st.items() if k not in ('venv', 'cleanup', 'launcher')},
                'folder': {'path': target_dir, 'problem': (path_problem(target_dir) or (None,))[0],
                           'warnings': warnings_for(target_dir)}}

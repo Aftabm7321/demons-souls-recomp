@@ -4968,6 +4968,40 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       shortcut on Linux / Windows (hidden there), the internet join code (UPnP; the LAN one only), the Proton
       route on Linux (linux/play.sh), and shipping the app in place of DemonsSoulsLauncher.exe / launcher.py.
 
+244. **Setup and updates for the launcher's GUI: setup/run.py + progress protocol v1 (2026-12-15; the user: setup
+    and updates must be a proper GUI, no terminal window; gui_design.md revision 2, Phase 1 backend).** The
+    contract is docs/LAUNCHER.md. What the backend does now:
+    - **setup/progress.py:** `@@DS {json}` events on stdout with DS_PROGRESS=jsonl (always also
+      logs/setup_events.jsonl): hello, plan, step, progress, download, buildplan, msg, error, cleanup, update,
+      status, moved, done. Error codes with English hints; exceptions and tool output mapped to them (ENOSPC /
+      LNK1180 -> disk_space, winerror 4551/1260 -> app_control, SSL -> tls, URLError -> network + host, a held
+      rename -> file_in_use, a just-written exe gone -> quarantined). Text mode prints exactly what it did.
+    - **setup/run.py** (check, install, build, update, status, cleanup): the supervisor takes logs/setup.lock,
+      refuses while this kit's game runs, runs the launcher's install checks before any download (path
+      characters `[ ] & % !`, UNC, writable, image, need_gb, the licence), makes .venv, then runs the op in a
+      worker under .venv's Python, forwarding its output (split on \n and \r) and logging the text. Exactly one
+      done; a dead worker gets crashed + done. `update --install` never builds (the new build.py runs in a new
+      process: patches via `build.py --sync-only`, then the launcher starts `build`). `--dry-run` for every op.
+      SETUP.bat / BUILD.bat call it in text mode, so they take the lock too.
+    - **No prompts under DS_GUI=1:** every ask() is an option (`--target`, `--update yes|no`, the key in
+      DS_DISC_KEY, the keys download listed on Ready, the portable compiler always) or an error code.
+      Microsoft's licence: `--accept-microsoft-license` -> `xwin --accept-license`; without it `licence_needed`
+      before the first byte of LLVM. xwin's VCRUNTIME140.dll stays app-local from the portable Python (check
+      reports `vcruntime: system|python|missing`; still unverified against the real nuget package).
+    - **setup/deps.json** pins Python, MinGit, PortableGit, LLVM, xwin and need_gb; fetch.ps1 `-Dep`, build.py,
+      setup.py and the AppImage script read it (the launcher will too). setup/dl.py: .part + Range resume, 3
+      tries, sha256, download events, Cancel.
+    - **PLAY.bat:** `DES_BUILD_CHECKED=1` skips :stale (the launcher decided); a live setup.lock stops it.
+    - **Launcher step (C16):** install and update --install fetch the newest release's
+      DemonsSoulsLauncher-Windows.exe (digest) into git clones too; `DES_KEEP_LAUNCHER=1` opts out. The game
+      build copies the classic launcher as DemonsSoulsLauncher-classic.exe and never over a Tauri exe (R1).
+    - **cleanup:** the cleanup event (deleted + kept, sizes, reasons), `--deep`, unfinished downloads only without
+      another live lock, CMake's CompilerId scratch, the keys file the setup recorded.
+    - Tests: setup/tests (progress emitter + error mapping, dl against a local HTTP server, runstate, run.py in
+      fake kits, no prompts under DS_GUI=1, deps.json + fetch.ps1 -Dep, the PLAY.bat parts in a cut-out harness,
+      copy_to_root.cmake). **Not run:** a real install / build / update through run.py (no full builds on this
+      PC; the Windows Sandbox test of design step 22 is next), and the launcher side (another workflow).
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:
