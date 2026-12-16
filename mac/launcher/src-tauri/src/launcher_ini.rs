@@ -9,7 +9,10 @@
 //!   is never overwritten by saving something else.
 //!
 //! The file is what WritePrivateProfileStringW writes: ANSI (or UTF-16 with a BOM), `[section]`,
-//! `key=value`. Lines this module does not touch stay as they are.
+//! `key=value`. Lines this module does not touch stay as they are (an ANSI file stays ANSI).
+//!
+//! The Controls page's key bindings (`[controls]`) follow launcher.cpp's load_keys, save_keys and
+//! keys_poll (`load_keys`, `save_keys`, `bind_key`, `clear_key`, `default_keys`).
 
 use crate::Settings;
 use std::path::Path;
@@ -95,6 +98,8 @@ fn res_load(ini: &Ini) -> usize {
 pub enum Encoding {
     Utf8,
     Utf16,
+    /// Not UTF-8: one char per byte (Latin-1), written back as the same bytes.
+    Ansi,
 }
 
 /// The file's lines, kept as they are except the ones set.
@@ -119,7 +124,7 @@ fn decode(b: &[u8]) -> (String, Encoding) {
     match std::str::from_utf8(b) {
         Ok(s) => (s.to_string(), Encoding::Utf8),
         // ANSI (Windows-1252 for the Latin letters a join code or a path may have)
-        Err(_) => (b.iter().map(|&c| c as char).collect(), Encoding::Utf8),
+        Err(_) => (b.iter().map(|&c| c as char).collect(), Encoding::Ansi),
     }
 }
 
@@ -128,15 +133,23 @@ impl Ini {
         Ini { lines: text.lines().map(String::from).collect(), encoding: Encoding::Utf8 }
     }
 
+    /// For reading only: a file that cannot be read counts as empty.
     pub fn load(path: &Path) -> Ini {
+        Ini::load_to_save(path).unwrap_or_default()
+    }
+
+    /// For a read that is saved back: only a missing file is empty. Any other error is returned, or
+    /// the save would replace every setting with the few just set.
+    pub fn load_to_save(path: &Path) -> Result<Ini, String> {
         match std::fs::read(path) {
             Ok(b) => {
                 let (t, enc) = decode(&b);
                 let mut i = Ini::parse(&t);
                 i.encoding = enc;
-                i
+                Ok(i)
             }
-            Err(_) => Ini::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ini::default()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
 
@@ -157,6 +170,7 @@ impl Ini {
                 v
             }
             Encoding::Utf8 => t.into_bytes(),
+            Encoding::Ansi => t.chars().map(|c| u8::try_from(c as u32).unwrap_or(b'?')).collect(),
         };
         let tmp = path.with_extension("ini.tmp");
         std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -265,18 +279,105 @@ fn gpu_warm_and_extra_tokens(extra: &str) -> String {
     extra.split_whitespace().filter(|t| !(t.len() == 13 && t[..12].eq_ignore_ascii_case("LD_GPU_WARM=") && t.ends_with('2'))).collect::<Vec<_>>().join(" ")
 }
 
-/// The [controls] bindings that differ from the defaults (F7 is Easy mode's key: dropped).
-pub fn pad_keys(ini: &Ini) -> Option<String> {
-    let mut parts = Vec::new();
-    for (name, def) in ACTIONS {
-        let v = ini.get("controls", name).unwrap_or_else(|| def.to_string());
-        let mut keys: Vec<String> = v.splitn(2, '+').map(|k| k.to_string()).filter(|k| k != "F7").collect();
-        keys.retain(|k| !k.is_empty());
-        let joined = keys.join("+");
-        if joined != *def {
-            parts.push(format!("{name}={joined}"));
+/// One action's two keys, by launcher.cpp's names; "" = none.
+pub type Keys = [String; 2];
+
+/// launcher.cpp's KEYDEFS names, plus the letters and digits: what an action can be set to. F7 is
+/// Easy mode's key (keys_poll refuses it).
+pub fn is_key_name(name: &str) -> bool {
+    const NAMED: &str = "LMB RMB MMB MB4 MB5 SPACE SHIFT RSHIFT CTRL RCTRL ALT RALT TAB ENTER BACK CAPS UP DOWN \
+        LEFT RIGHT INS DEL HOME END PGUP PGDN F2 F3 F4 F5 F6 F10 NUM0 NUM1 NUM2 NUM3 NUM4 NUM5 NUM6 NUM7 NUM8 \
+        NUM9 MINUS EQUALS LBRACKET RBRACKET BACKSLASH SEMICOLON QUOTE COMMA PERIOD SLASH GRAVE";
+    let single = name.len() == 1 && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    single || NAMED.split_whitespace().any(|k| k == name)
+}
+
+/// launcher.cpp split_keys: at the first '+'; a lone second key moves up.
+fn split_keys(v: &str) -> Keys {
+    let (a, b) = v.split_once('+').unwrap_or((v, ""));
+    let mut k = [a.to_string(), b.to_string()];
+    shift_up(&mut k);
+    k
+}
+
+fn shift_up(k: &mut Keys) {
+    if k[0].is_empty() {
+        k.swap(0, 1);
+    }
+}
+
+fn join_keys(k: &Keys) -> String {
+    match (k[0].is_empty(), k[1].is_empty()) {
+        (true, _) => k[1].clone(),
+        (_, true) => k[0].clone(),
+        _ => format!("{}+{}", k[0], k[1]),
+    }
+}
+
+/// launcher.cpp's defaults (its Reset to defaults).
+pub fn default_keys() -> Vec<Keys> {
+    ACTIONS.iter().map(|(_, d)| split_keys(d)).collect()
+}
+
+/// launcher.cpp load_keys: no line = the default, an empty one = unbound, F7 is dropped. Values are
+/// read as GetPrivateProfileStringW reads them (a pair of quotes around them goes).
+pub fn load_keys(ini: &Ini) -> Vec<Keys> {
+    ACTIONS
+        .iter()
+        .map(|(name, def)| {
+            let v = ini.get("controls", name).unwrap_or_else(|| def.to_string());
+            let quoted = v.len() >= 2 && (v.starts_with('"') && v.ends_with('"') || v.starts_with('\'') && v.ends_with('\''));
+            let mut k = split_keys(if quoted { &v[1..v.len() - 1] } else { &v });
+            k.iter_mut().filter(|k| *k == "F7").for_each(String::clear);
+            shift_up(&mut k);
+            k
+        })
+        .collect()
+}
+
+/// launcher.cpp save_keys: every action's line, the defaults too.
+pub fn save_keys(ini: &mut Ini, keys: &[Keys]) {
+    for ((name, _), k) in ACTIONS.iter().zip(keys) {
+        ini.set("controls", name, &join_keys(k));
+    }
+}
+
+/// launcher.cpp keys_poll: `name` goes to slot `k` of action `a` and comes off every other slot (a
+/// key does one thing). Returns the last action it was taken from.
+pub fn bind_key(keys: &mut [Keys], a: usize, k: usize, name: &str) -> Option<usize> {
+    let mut moved = None;
+    for b in 0..keys.len() {
+        for j in 0..2 {
+            if (b != a || j != k) && keys[b][j] == name {
+                keys[b][j].clear();
+                if j == 0 {
+                    shift_up(&mut keys[b]);
+                }
+                moved = Some(b);
+            }
         }
     }
+    keys[a][k] = name.to_string();
+    shift_up(&mut keys[a]);
+    moved
+}
+
+/// launcher.cpp's right-click on a slot.
+pub fn clear_key(keys: &mut [Keys], a: usize, k: usize) {
+    keys[a][k].clear();
+    shift_up(&mut keys[a]);
+}
+
+/// The [controls] bindings that differ from the defaults (launcher.cpp pad_keys_env).
+pub fn pad_keys(ini: &Ini) -> Option<String> {
+    let parts: Vec<String> = ACTIONS
+        .iter()
+        .zip(load_keys(ini))
+        .filter_map(|((name, def), k)| {
+            let v = join_keys(&k);
+            (v != *def).then(|| format!("{name}={v}"))
+        })
+        .collect();
     (!parts.is_empty()).then(|| parts.join(";"))
 }
 
@@ -625,6 +726,15 @@ mod tests {
     const FIXTURE: &str = "[launcher]\r\nfps=5\r\ncustom_fps=90\r\nres_q=6\r\nres_scale=1\r\nshadow_scale=1\r\ngame=0\r\nfullscreen=1\r\nmovies=0\r\ngod_mode=1\r\neasy_mode=0\r\nrecord=0\r\ndump_textures=0\r\nkeys_by_letter=1\r\npin_cores=0\r\npic_aa=smaa\r\npic_sharpen=0.50\r\npic_vibrance=off\r\npic_contrast=1.10\r\npic_grade=film\r\npic_vignette=off\r\npic_grain=0.25\r\npic_aniso=16\r\npic_hdr=300\r\nno_rebuild=1\r\nskip_intro=1\r\nomniroll=1\r\nmana_regen=0\r\npower_save=1\r\nvrr=1\r\nboss_rush_souls=5\r\ngpu_smoothing=1\r\ncoop=2\r\ncoop_join=amber-castle-river-moon\r\nextra=PS3_LUT=C:\\luts\\a.png DES_FPS=144\r\nlanguage=fr\r\n[controls]\r\nmove_forward=Z\r\nattack=LMB\r\nroll=F7+SPACE\r\nlock_on=TAB+MMB\r\n";
 
     #[test]
+    fn only_a_missing_ini_is_saved_over_as_empty() {
+        let d = std::env::temp_dir().join(format!("des_ini_unreadable_{}", std::process::id()));
+        std::fs::create_dir_all(d.join("launcher.ini")).unwrap(); // a folder: there, and not readable
+        assert!(Ini::load_to_save(&d.join("launcher.ini")).is_err());
+        assert!(Ini::load_to_save(&d.join("none.ini")).unwrap().get("launcher", "fps").is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn lower_resolutions_and_window_shape_round_trip() {
         let env = |ini: &str| env_map(&Ini::parse(ini), &[]);
         let get = |e: &std::collections::BTreeMap<String, Option<String>>, k: &str| e[k].clone();
@@ -933,5 +1043,114 @@ mod windows_defaults {
         sync_changes(&s, &new, &mut ini);
         assert_eq!(ini.get("launcher", "language").as_deref(), Some("fr"));
         assert_eq!(ini.get("launcher", "fps").as_deref(), Some("3"));
+    }
+}
+
+#[cfg(test)]
+mod controls {
+    use super::*;
+
+    fn at(name: &str) -> usize {
+        ACTIONS.iter().position(|a| a.0 == name).unwrap()
+    }
+    fn k(a: &str, b: &str) -> Keys {
+        [a.into(), b.into()]
+    }
+
+    #[test]
+    fn actions_and_key_names_are_the_classic_s() {
+        let cpp = include_str!("../../../../project/launcher/launcher.cpp");
+        let actions = &cpp[cpp.find("static const Action ACTIONS[]").unwrap()..];
+        let actions = &actions[..actions.find("};").unwrap()];
+        for (name, def) in ACTIONS {
+            let want = format!("{{L\"{name}\", ");
+            let line = &actions[actions.find(&want).unwrap_or_else(|| panic!("{name}"))..];
+            assert!(line[..line.find('}').unwrap()].ends_with(&format!("L\"{def}\"")), "{name}");
+        }
+        assert_eq!(actions.matches("{L\"").count(), ACTIONS.len());
+        let defs = &cpp[cpp.find("static const KeyDef KEYDEFS[]").unwrap()..];
+        let defs = &defs[..defs.find("};").unwrap()];
+        for part in defs.split("{L\"").skip(1) {
+            let name = &part[..part.find('"').unwrap()];
+            assert_eq!(is_key_name(name), name != "F7", "{name}");
+        }
+        assert!(is_key_name("W") && is_key_name("7") && !is_key_name("w") && !is_key_name("F1"));
+    }
+
+    #[test]
+    fn missing_is_the_default_empty_is_unbound_and_f7_goes() {
+        let ini = Ini::parse("[controls]\nroll=\nlock_on=+MMB\nattack=F7+Q\nparry=\"V\"\nMOVE_BACK = X\n");
+        let keys = load_keys(&ini);
+        assert_eq!(keys[at("roll")], k("", ""));
+        assert_eq!(keys[at("lock_on")], k("MMB", ""));
+        assert_eq!(keys[at("attack")], k("Q", ""));
+        assert_eq!(keys[at("parry")], k("V", ""));
+        assert_eq!(keys[at("move_back")], k("X", ""));
+        assert_eq!(keys[at("move_forward")], k("W", ""));
+    }
+
+    #[test]
+    fn a_key_does_one_thing() {
+        let mut keys = default_keys();
+        // taken off another action; its second key moves up
+        assert_eq!(bind_key(&mut keys, at("roll"), 0, "TAB"), Some(at("lock_on")));
+        assert_eq!((&keys[at("roll")], &keys[at("lock_on")]), (&k("TAB", ""), &k("MMB", "")));
+        // a second slot on an empty action is the first
+        clear_key(&mut keys, at("l3"), 0);
+        assert_eq!(bind_key(&mut keys, at("l3"), 1, "Q"), None);
+        assert_eq!(keys[at("l3")], k("Q", ""));
+        // swapping within one action
+        bind_key(&mut keys, at("l3"), 1, "Z");
+        bind_key(&mut keys, at("l3"), 1, "Q");
+        assert_eq!(keys[at("l3")], k("Z", "Q"));
+        assert_eq!(bind_key(&mut keys, at("l3"), 0, "Q"), Some(at("l3")));
+        assert_eq!(keys[at("l3")], k("Q", ""));
+        // right-click on the first slot
+        clear_key(&mut keys, at("interact"), 0);
+        assert_eq!(keys[at("interact")], k("", ""));
+    }
+
+    #[test]
+    fn the_round_trip_keeps_the_rest_of_the_file() {
+        let dir = std::env::temp_dir().join(format!("ds-controls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("launcher.ini");
+        // ANSI bytes (0xE9) on lines this does not touch
+        let before: &[u8] = b"; mine\r\n[launcher]\r\ngame=6\r\nextra=NAME=Jos\xE9\r\n\r\n[controls]\r\nroll=Q\r\nfuture=1\r\n\r\n[other]\r\nroll=keep\r\n";
+        std::fs::write(&path, before).unwrap();
+        let mut ini = Ini::load(&path);
+        let mut keys = load_keys(&ini);
+        bind_key(&mut keys, at("attack"), 1, "MB4");
+        clear_key(&mut keys, at("select"), 0);
+        save_keys(&mut ini, &keys);
+        ini.save(&path).unwrap();
+        let after = std::fs::read(&path).unwrap();
+        let has = |n: &[u8]| after.windows(n.len()).any(|w| w == n);
+        assert!(after.starts_with(b"; mine\r\n[launcher]\r\ngame=6\r\nextra=NAME=Jos\xE9\r\n\r\n[controls]\r\nroll=Q\r\nfuture=1\r\n"));
+        assert!(has(b"\r\n[other]\r\nroll=keep\r\n") && has(b"\r\nattack=LMB+MB4\r\n") && has(b"\r\nselect=\r\n"));
+        assert!(has(b"\r\nmove_forward=W\r\n") && has(b"\r\nlock_on=TAB+MMB\r\n"));
+        let back = Ini::load(&path);
+        assert_eq!(load_keys(&back), keys);
+        assert_eq!(pad_keys(&back).as_deref(), Some("attack=LMB+MB4;roll=Q;select="));
+        // the classic reads it with this very call
+        #[cfg(windows)]
+        for ((name, def), want) in ACTIONS.iter().zip(&keys) {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetPrivateProfileStringW(s: *const u16, k: *const u16, d: *const u16, out: *mut u16, n: u32, f: *const u16) -> u32;
+            }
+            let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+            let mut buf = [0u16; 64];
+            let n = unsafe { GetPrivateProfileStringW(w("controls").as_ptr(), w(name).as_ptr(), w(def).as_ptr(), buf.as_mut_ptr(), 64, w(path.to_str().unwrap()).as_ptr()) };
+            assert_eq!(String::from_utf16_lossy(&buf[..n as usize]), join_keys(want), "{name}");
+        }
+        // reset writes every default, as the classic does
+        let mut ini = back;
+        save_keys(&mut ini, &default_keys());
+        assert_eq!(pad_keys(&ini), None);
+        assert_eq!(ini.get("controls", "roll").as_deref(), Some("SPACE"));
+        assert_eq!(ini.get("controls", "future").as_deref(), Some("1"));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
     }
 }

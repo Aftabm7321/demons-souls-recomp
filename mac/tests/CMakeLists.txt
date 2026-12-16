@@ -12,6 +12,11 @@ if(DES_TEST_SANITIZERS)
     add_link_options(-fsanitize=address,undefined)
 endif()
 find_package(Threads REQUIRED)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # glibc declares pthread_getattr_np (spu_workload.c, which the taskset tests include) only under _GNU_SOURCE;
+    # the game's own build defines it for the runtime target
+    add_compile_definitions(_GNU_SOURCE)
+endif()
 add_executable(test_guest_setjmp test_guest_setjmp.cpp ../../project/ds_guest_setjmp.cpp)
 target_include_directories(test_guest_setjmp PRIVATE "${PS3RECOMP_DIR}/runtime/ppu")
 target_compile_options(test_guest_setjmp PRIVATE -UNDEBUG -fno-omit-frame-pointer)
@@ -67,6 +72,12 @@ set_tests_properties(des_screen_movie PROPERTIES ENVIRONMENT "DES_SCREEN=4:3;DES
 set_tests_properties(des_screen_movie_off PROPERTIES ENVIRONMENT "DES_SCREEN=;DES_SCREEN_FORCE=")
 set_tests_properties(des_screen_hud PROPERTIES ENVIRONMENT "DES_SCREEN=4:3;DES_SCREEN_FORCE=1;DES_SCREEN_HUD=")
 set_tests_properties(des_screen_hud_squeeze PROPERTIES ENVIRONMENT "DES_SCREEN=4:3;DES_SCREEN_FORCE=1;DES_SCREEN_HUD=squeeze")
+if(APPLE)
+    # des_screen.c turns DES_SCREEN off on macOS (the Metal presenter has no picture-aspect support yet), so the
+    # cases that need it on cannot pass there; off, movie_off and hud_squeeze still run
+    set_tests_properties(des_screen_unhooked des_screen_fixed des_screen_window des_screen_movie des_screen_hud
+        PROPERTIES DISABLED TRUE)
+endif()
 foreach(target test_vertex_fetch test_subchannels)
     target_include_directories(${target} PRIVATE "${PS3RECOMP_DIR}/include" "${VIDEO}" "${VIDEO}/tests")
     target_compile_options(${target} PRIVATE -UNDEBUG -fno-strict-aliasing -ffp-contract=off)
@@ -125,7 +136,9 @@ foreach(target test_taskset_lifecycle test_spu_thread_group)
     target_compile_options(${target} PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
     target_link_libraries(${target} PRIVATE Threads::Threads m)
     if(APPLE)
-        target_link_options(${target} PRIVATE -Wl,-dead_strip)
+        # -U: spu_coherency.c's weak reference to ppu_pgcls (ppu_loader.cpp, not linked here) stays unresolved
+        # and reads as absent, as its code expects; without it ld64 refuses the link
+        target_link_options(${target} PRIVATE -Wl,-dead_strip -Wl,-U,_ppu_pgcls)
     else()
         target_link_options(${target} PRIVATE -Wl,--gc-sections)
     endif()
@@ -137,6 +150,9 @@ foreach(scenario shutdown queued rejected exit_codes join_wait pending_bits
     add_test(NAME taskset_${scenario} COMMAND test_taskset_lifecycle ${scenario})
     set_tests_properties(taskset_${scenario} PROPERTIES TIMEOUT 15)
 endforeach()
+# join_wait checks the wait without a limit (fix 305), which is PS3RECOMP_JOIN_WAIT_MS=0 since the 3 s default
+# came back; mac/play.sh sets the same
+set_tests_properties(taskset_join_wait PROPERTIES ENVIRONMENT "PS3RECOMP_JOIN_WAIT_MS=0")
 
 foreach(scenario stop_plain stop_code stop_nested stop_policy stop_resident
                  stop_receive stop_receive_try stop_receive_empty)

@@ -728,11 +728,13 @@
         </header>
 
         <section class="section" data-os="windows">
-          <h2 data-i18n="controls.bindings">Botões</h2>
+          <div class="section-head">
+            <h2 data-i18n="controls.bindings">Botões</h2>
+            <button id="win-keys-reset" class="link" data-i18n="controls.reset">Restaurar padrões</button>
+          </div>
           <p class="hint" data-i18n="controls.winHint"></p>
-          <table class="bindings"><tbody id="win-keys"></tbody></table>
-          <div class="row sub-row"><button id="win-keys-change" class="primary" data-i18n="controls.winChange"></button></div>
-          <p id="win-keys-msg" class="small warn-text"></p>
+          <p id="win-keys-msg" class="small warn-text" aria-live="polite"></p>
+          <div id="win-keys" class="key-grid"></div>
         </section>
 
         <section class="section" id="controls-test" data-feature="PS3_INPUT_MAP" data-os="macos linux">
@@ -886,10 +888,10 @@
           <div id="win-setup-card" class="card hidden">
             <div class="row"><div class="grow"><strong id="win-setup-title"></strong><p id="win-setup-text" class="hint"></p></div><button id="win-setup-go" class="primary"></button></div>
             <div class="row"><div class="grow"><strong id="win-check-title"></strong><p id="win-check-msg" class="hint"></p></div><button id="win-check-go"></button></div>
-            <div class="row"><div class="grow"><strong id="win-deep-title"></strong><p id="win-deep-text" class="hint"></p></div><button id="win-deep-go" class="danger"></button></div>
+            <div class="row"><div class="grow"><strong id="win-deep-title"></strong><p id="win-deep-text" class="hint"></p></div><button id="win-deep-go"></button></div>
             <div class="row" id="win-classic-row"><div class="grow"><strong id="win-classic-title"></strong><p id="win-classic-text" class="hint"></p></div><button id="win-classic-go"></button></div>
           </div>
-          <p class="hint" data-i18n="install.lead"></p>
+          <p class="hint" data-os="macos linux" data-i18n="install.lead"></p>
           <div id="install-unsupported" class="banner hidden">
             <strong data-i18n="unsupported.title"></strong>
             <p data-i18n="unsupported.body"></p>

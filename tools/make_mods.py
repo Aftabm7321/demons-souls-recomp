@@ -719,14 +719,16 @@ def backup_saves(gamedata, why):
     root = os.path.join(gamedata, 'mod_backups')
     name = time.strftime('%Y-%m-%d_%H-%M-%S')
     dst = os.path.join(root, name)
-    n = 1
-    while os.path.exists(dst):
-        n += 1
-        dst = os.path.join(root, '%s_%d' % (name, n))
+    same = [d[20:] for d in (os.listdir(root) if os.path.isdir(root) else []) if d[:19] == name]
+    if same:  # one more than the highest taken, so a pruned name is never reused as the "oldest"
+        dst = os.path.join(root, '%s_%d' % (name, max([1] + [int(x) for x in same if x.isdigit()]) + 1))
     shutil.copytree(src, os.path.join(dst, 'savedata'))
     with open(os.path.join(dst, 'WHY.txt'), 'w', encoding='utf-8', newline='\n') as f:
         f.write(why + '\n\nTo go back: put this savedata folder in place of %s (with the game closed).\n' % src)
-    for old in sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))[:-KEEP_BACKUPS]:
+    def age(d):  # '<date time>' then '<date time>_2', '_3' ... '_10': the suffix is a number, not text
+        num = d[20:]
+        return (d[:19], int(num) if num.isdigit() else 0, d)
+    for old in sorted((d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))), key=age)[:-KEEP_BACKUPS]:
         shutil.rmtree(os.path.join(root, old), ignore_errors=True)
     log('mods changed: your saves were copied to %s first' % dst)
 

@@ -500,6 +500,14 @@ select.pad-pick { min-width: 0; width: auto; margin-left: 6px; padding: 3px 28px
 #controls-msg:empty { display: none; }
 #controls-msg { margin-top: 8px; }
 
+/* Windows: the keys, two columns of action + two slots */
+.key-grid { columns: 2; column-gap: 36px; margin-top: 8px; }
+.key-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line); break-inside: avoid; }
+.key-row > span { font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: 0.04em; }
+.key-row button.bind { min-width: 0; max-width: none; width: 100%; text-align: center; }
+.key-row button.bind.empty { color: var(--dim); }
+@media (max-width: 1059px) { .key-grid { columns: 1; } }
+
 /* ---- saves ---------------------------------------------------------------- */
 .saves-cols { margin-top: 8px; align-items: start; }
 .col-head { justify-content: space-between; }
@@ -690,6 +698,10 @@ select.pad-pick { min-width: 0; width: auto; margin-left: 6px; padding: 3px 28px
 .set-card input[type=text], .set-card input[type=number] { min-width: 96px; width: 158px; flex: 0 3 158px; padding: 4px 9px; font-size: 13px; }
 .set-card input[type=number] { width: 90px; flex: 0 1 90px; min-width: 70px; }
 .card-warn { margin: 2px 0 6px; }
+/* a value wider than its box (fit.ts): the list takes the width it needs, under the name if it must */
+.set-card div.opt.long { flex-wrap: wrap; row-gap: 3px; padding-bottom: 5px; }
+.set-card div.opt.long > .opt-text { flex: 0 0 auto; max-width: 100%; }
+.set-card div.opt.long > select { flex: 1 0 auto; }
 /* "experimental" / "not tested": a dot, the words in the tooltip */
 .set-card .opt-label .pill { font-size: 0; width: 7px; height: 7px; padding: 0; margin-left: 6px; border-radius: 50%; background: var(--warm); vertical-align: 2px; }
 .set-card .feature-off .opt-label::after { content: " *"; color: var(--warm-2); }

@@ -258,7 +258,11 @@ mod tests {
         let env = vec![("OneDrive".to_string(), d.to_string_lossy().into_owned())];
         let c = check_with(&d.join("Games").to_string_lossy(), GB, true, &env, |_| Some(100 * GB));
         assert_eq!(codes(&c.warnings), ["path_onedrive"]);
+        // a path is split by the system it runs on: backslashes are separators on Windows only
+        #[cfg(windows)]
         assert!(in_onedrive(Path::new(r"C:\Users\x\OneDrive - Contoso\Desktop"), &[]));
+        #[cfg(not(windows))]
+        assert!(in_onedrive(Path::new("/Users/x/Library/CloudStorage/OneDrive-Contoso/Desktop"), &[]));
         assert!(!in_onedrive(Path::new(r"C:\Games"), &[]));
     }
 
