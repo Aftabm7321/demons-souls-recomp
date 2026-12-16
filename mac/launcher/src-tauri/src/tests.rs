@@ -484,3 +484,24 @@ fn play_tells_play_bat_the_build_was_checked() {
         assert_eq!(e["DES_BUILD_CHECKED"], "1");
     }
 }
+
+/// Windows Play: launcher.ini's choices win, the classic's clears are cleared, and what the ini
+/// does not cover (texture packs here) stays.
+#[test]
+fn windows_play_takes_the_ini() {
+    let d = std::env::temp_dir().join(format!("ds-winplay-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("launcher.ini"), "[launcher]\r\nfps=2\r\nmovies=0\r\nextra=FOO=1\r\n").unwrap();
+    let s = Settings { extra_env: "FOO=1".into(), ..Default::default() };
+    let tauri = vec![("DES_MOVIES".to_string(), "1".to_string()), ("PS3_MODS".to_string(), "a".to_string()), ("FOO".to_string(), "1".to_string()), ("PS3_LANG".to_string(), "de".to_string())];
+    let (env, cleared) = windows_play_env(&s, &d, tauri).unwrap();
+    let e: BTreeMap<String, String> = env.into_iter().collect();
+    assert_eq!(e["DES_FPS"], "50");
+    assert_eq!(e["DES_MOVIES"], "0");
+    assert_eq!(e["PS3_MODS"], "a");
+    assert_eq!(e["FOO"], "1");
+    assert_eq!(e["DES_LAUNCHER"], "1");
+    assert!(cleared.contains(&"PS3_LANG".to_string()) && !e.contains_key("PS3_LANG"));
+    assert!(cleared.contains(&"LD_RES_SCALE".to_string()));
+}

@@ -15,6 +15,7 @@ mod app_icon;
 mod bootstrap;
 mod coop;
 mod input_map;
+mod launcher_ini;
 mod install;
 mod mods;
 mod paths;
@@ -312,11 +313,36 @@ fn rpcs3_dir() -> PathBuf {
     }
 }
 
-fn load_settings_file() -> Settings {
+fn load_settings_json() -> Settings {
     fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
+/// Windows: the kit's launcher.ini, the settings store the classic launcher shares (R3).
+fn shared_ini(s: &Settings) -> Option<PathBuf> {
+    (platform::OS == platform::Os::Windows).then(|| setup::kit_root(s)).flatten().map(|r| r.join("launcher.ini"))
+}
+
+/// The settings: launcher.json, and on Windows the keys launcher.ini has on top (it wins: the
+/// classic window may have changed them).
+fn load_settings_file() -> Settings {
+    let mut s = load_settings_json();
+    if let Some(p) = shared_ini(&s).filter(|p| p.is_file()) {
+        launcher_ini::to_settings(&launcher_ini::Ini::load(&p), &mut s);
+    }
+    s
+}
+
 fn write_settings(s: &Settings) -> Result<(), String> {
+    // Windows: what the player changed here goes into launcher.ini too, and nothing else
+    if let Some(ini_path) = shared_ini(s) {
+        let old = load_settings_file();
+        let mut ini = launcher_ini::Ini::load(&ini_path);
+        let before = ini.text();
+        launcher_ini::sync_changes(&old, s, &mut ini);
+        if ini.text() != before {
+            ini.save(&ini_path)?;
+        }
+    }
     let p = settings_path();
     if let Some(d) = p.parent() {
         fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -1143,6 +1169,14 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
 
     let argv = launch_argv(&s, &b)?;
     let mut env = launch_env(&s, Some(&root), &input_env(Some(&root)), &features);
+    // Windows: launcher.ini's choices exactly as the classic launcher sets them (R3)
+    let mut cleared: Vec<String> = Vec::new();
+    if platform::OS == platform::Os::Windows && root.join("PLAY.bat").is_file() {
+        let (e, c) = windows_play_env(&s, &root, env)?;
+        env = e;
+        cleared = c;
+        refresh_kbm_icons(&root);
+    }
     if let Some(d) = &report_dir {
         // after the extra variables: the report's paths win
         env.extend(report::env(d, features.contains("RSX_ENGINE_PASS_DUMP_TRIGGER")));
@@ -1162,6 +1196,9 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         .stderr(out2);
     for (k, v) in &env {
         cmd.env(k, v);
+    }
+    for k in &cleared {
+        cmd.env_remove(k);
     }
     for (k, v) in play_base_env() {
         cmd.env(k, v);
@@ -1206,6 +1243,80 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         }
     });
     Ok(PlayStarted { log: self::s(&log_path), backup, backup_error, report: report_dir.map(|d| self::s(&d)) })
+}
+
+/// Play's environment on Windows: this launcher's own variables for what launcher.ini does not
+/// cover (texture packs, input, ...), then every launcher.ini choice as launcher.cpp's game_env
+/// sets or clears it, with the language's variables (translations.py list) and the extra settings
+/// last. Returns the variables to set and the ones to clear.
+fn windows_play_env(s: &Settings, root: &Path, tauri: Vec<(String, String)>) -> Result<(Vec<(String, String)>, Vec<String>), String> {
+    let ini = launcher_ini::Ini::load(&root.join("launcher.ini"));
+    let mine: BTreeSet<String> = parse_env_lines(&s.extra_env).into_iter().map(|(k, _)| k.to_ascii_uppercase()).collect();
+    let mut env: Vec<(String, String)> =
+        tauri.into_iter().filter(|(k, _)| !launcher_ini::ENV_NAMES.contains(&k.as_str()) && !mine.contains(&k.to_ascii_uppercase())).collect();
+    let lang = language_env(root, &ini)?;
+    let mut cleared = Vec::new();
+    for (k, v) in launcher_ini::game_env(&ini, &lang) {
+        env.retain(|(x, _)| !x.eq_ignore_ascii_case(&k));
+        match v {
+            Some(v) => env.push((k, v)),
+            None => cleared.push(k),
+        }
+    }
+    cleared.retain(|k| !env.iter().any(|(x, _)| x.eq_ignore_ascii_case(k)));
+    Ok((env, cleared))
+}
+
+/// The language choice's variables (launcher.cpp lang_prepare, NOTES fix 162): translations.py
+/// list for the game folder. English, a list that cannot be read, or a choice this folder does not
+/// have: nothing (English is never blocked). A translation that would have to be installed first is
+/// refused with a pointer to the classic window (Phase 2 brings that here).
+fn language_env(root: &Path, ini: &launcher_ini::Ini) -> Result<Vec<(String, String)>, String> {
+    let want = launcher_ini::language(ini);
+    if want == "en" {
+        return Ok(Vec::new());
+    }
+    let py = platform::venv_python(root);
+    let script = root.join("translations").join("translations.py");
+    if !py.is_file() || !script.is_file() {
+        return Ok(Vec::new());
+    }
+    let mut cmd = Command::new(&py);
+    cmd.arg(&script).arg("list").arg("--game").arg(root.join(launcher_ini::game_dir(ini))).current_dir(root).env("PYTHONIOENCODING", "utf-8").stdin(Stdio::null());
+    let Some(out) = command_stdout(no_console(&mut cmd)) else { return Ok(Vec::new()) };
+    let Some(at) = out.find('{') else { return Ok(Vec::new()) };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(out[at..].trim()) else { return Ok(Vec::new()) };
+    let installed = v["installed"].as_str().unwrap_or("");
+    let choices = v["choices"].as_array().cloned().unwrap_or_default();
+    let ok = |c: &serde_json::Value| c["available"].as_bool() != Some(false);
+    let Some(c) = choices.iter().find(|c| c["id"] == want.as_str() && ok(c)).or_else(|| choices.iter().find(|c| c["id"] == "en")) else {
+        return Ok(Vec::new());
+    };
+    let id = c["id"].as_str().unwrap_or("en");
+    if installed != id && (c["kind"] == "translation" || !installed.is_empty()) {
+        return Err(format!("the language \"{id}\" has to be installed in the game folder first: open More settings (classic window) and press Play there once"));
+    }
+    Ok(c["env"].as_object().map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default())
+}
+
+/// launcher.cpp start_game: the keyboard / mouse button icons follow the bindings (fix 103):
+/// tools/kbm_icons.py --if-stale, hidden, at most 60 s. No venv: the icons stay as they are.
+fn refresh_kbm_icons(root: &Path) {
+    let (py, tool) = (platform::venv_python(root), root.join("tools").join("kbm_icons.py"));
+    if !(py.is_file() && tool.is_file() && root.join("game/PS3_GAME/USRDIR").is_dir()) {
+        return;
+    }
+    let mut cmd = Command::new(&py);
+    cmd.arg(&tool).arg("--if-stale").current_dir(root).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Ok(mut c) = no_console(&mut cmd).spawn() {
+        for _ in 0..600 {
+            if !matches!(c.try_wait(), Ok(None)) {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = c.kill();
+    }
 }
 
 /// What every Play sets, last (gui_design.md R4): DES_LAUNCHER=1 (PLAY.bat: no pause at the end,
