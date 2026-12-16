@@ -1251,6 +1251,17 @@ fn run_env(s: &Settings, run: Option<u32>) -> Option<(String, String)> {
     (random_mode(&s.game_copy).is_some() && extra_var(s, "DES_RANDOM_RUN").is_none()).then(|| ("DES_RANDOM_RUN".into(), n.to_string()))
 }
 
+/// run_env into Play's environment. It also leaves the variables to clear (launcher.ini's choices
+/// on Windows), which are removed after the others are set. One already there (the extra settings) stays.
+fn add_run_env(s: &Settings, run: Option<u32>, env: &mut Vec<(String, String)>, cleared: &mut Vec<String>) {
+    if let Some((k, v)) = run_env(s, run) {
+        if !env.iter().any(|(x, _)| x.eq_ignore_ascii_case(&k)) {
+            cleared.retain(|x| !x.eq_ignore_ascii_case(&k));
+            env.push((k, v));
+        }
+    }
+}
+
 /// The Randomiser's runs in the port folder (read only).
 #[tauri::command]
 async fn random_runs() -> runs::Runs {
@@ -1351,10 +1362,8 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         cleared = c;
         refresh_kbm_icons(&root);
     }
-    // after launcher.ini's choices, which do not have it
-    if let Some(v) = run_env(&s, run) {
-        env.push(v);
-    }
+    // after launcher.ini's choices, which clear it
+    add_run_env(&s, run, &mut env, &mut cleared);
     if let Some(d) = &report_dir {
         // after the extra variables: the report's paths win
         env.extend(report::env(d, features.contains("RSX_ENGINE_PASS_DUMP_TRIGGER")));

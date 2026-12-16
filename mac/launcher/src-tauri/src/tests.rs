@@ -595,6 +595,28 @@ fn true_shape_and_mod_menu_are_us_disc_only() {
     assert!(us_only_env(&Settings::default(), &features, true).is_empty());
 }
 
+/// launcher.ini's choices clear DES_RANDOM_RUN; the Run box's choice must still reach the game.
+#[test]
+fn windows_play_keeps_the_run_choice() {
+    let d = std::env::temp_dir().join(format!("ds-winrun-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("launcher.ini"), "[launcher]\r\ngame=4\r\n").unwrap();
+    let s = Settings { game_copy: "random_both".into(), ..Default::default() };
+    let (mut env, mut cleared) = windows_play_env(&s, &d, Vec::new()).unwrap();
+    assert!(cleared.contains(&"DES_RANDOM_RUN".to_string()));
+    add_run_env(&s, Some(2), &mut env, &mut cleared);
+    assert!(env.contains(&("DES_RANDOM_RUN".to_string(), "2".to_string())));
+    assert!(!cleared.contains(&"DES_RANDOM_RUN".to_string()));
+    // the ini's extra settings win over the Run box
+    fs::write(d.join("launcher.ini"), "[launcher]\r\ngame=4\r\nextra=DES_RANDOM_RUN=7\r\n").unwrap();
+    let (mut env, mut cleared) = windows_play_env(&s, &d, Vec::new()).unwrap();
+    add_run_env(&s, Some(2), &mut env, &mut cleared);
+    let runs: Vec<&str> = env.iter().filter(|(k, _)| k == "DES_RANDOM_RUN").map(|(_, v)| v.as_str()).collect();
+    assert_eq!(runs, ["7"]);
+    fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn the_randomiser_run_goes_with_play_only() {
     let mut s = Settings { game_copy: "random_both".into(), ..Settings::default() };
