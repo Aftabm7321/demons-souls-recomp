@@ -616,15 +616,15 @@ def op_update(a, root):
     with progress.stage('patches', 'patch_failed'):
         # the NEW build.py / patch_sync.py (this process still has the old ones loaded): a process of its own
         vp = runstate.venv_python(root)
-        r = subprocess.run([vp if os.path.isfile(vp) else sys.executable, '-X', 'utf8', '-u',
-                            os.path.join(root, 'setup', 'build.py'), '--sync-only'],
-                           cwd=root, stdin=subprocess.DEVNULL, env=dict(os.environ, DS_HELLO_SENT='1'))
-        if r.returncode == 2:
-            sys.exit(2)
-        if r.returncode:
-            if not progress.error_sent():
-                progress.fail('patch_failed', 'the update\'s patches could not be applied -- see the log')
-            sys.exit(r.returncode)
+        rc, _, seen = tee_run([vp if os.path.isfile(vp) else sys.executable, '-X', 'utf8', '-u',
+                               os.path.join(root, 'setup', 'build.py'), '--sync-only'],
+                              root, os.devnull, dict(os.environ, DS_HELLO_SENT='1'))
+        if rc:
+            if not seen.get('error'):   # it said nothing the launcher can show: say it here (one error only)
+                progress.fail('patch_failed', 'the update\'s patches could not be applied -- see the log',
+                              exit_code=rc if rc in (1, 2) else 1)
+            progress._state['error'] = seen['error']   # sent by that process: not again by this one
+            sys.exit(rc if rc in (1, 2) else 1)
     with progress.stage('launcher') as st:
         why = U.update_launcher(None if git else rel, root)
         if why:
