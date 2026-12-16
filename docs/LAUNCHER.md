@@ -27,6 +27,7 @@ deps\python\tools\python.exe -I -X utf8 -u setup\run.py <op> [options] --progres
 | `update` | `--check` / `--install` `--dry-run` | `--check`: one `update` event. `--install`: download, apply, patches, launcher. **Never builds**: `done` carries `rebuild`, and the launcher starts `build` as a new process. |
 | `status` | | one `status` event (below). No lock. |
 | `cleanup` | `--deep` `--dry-run` | one `cleanup` event. `--deep` also deletes the compiler and build objects; refused while the game runs. |
+| `image` | `--trash --token ID [--with-key] [--allow-permanent]` | may the disc image be deleted (setup/disc_cleanup.py)? The first time after an install it proves that nothing needs the image (every step as a no-op with the image forbidden), then one `image` event. `--trash` moves exactly the recorded file to the Recycle Bin: one `trashed` event. No lock (the finished screen asks right before Play). |
 
 Exit codes: 0 ok, 1 error (an `error` event was sent), 2 cancelled, 3 bad arguments.
 
@@ -51,6 +52,8 @@ Common fields: `"v":1`, `"t"` (unix seconds, float), `"ev"`. A field may be `nul
 {"v":1,"t":0,"ev":"update","kind":"zip","current":"v1.8.1","latest":"v1.8.2","notes":"- ...","size":12345678,"available":true,"behind":null,"dirty":false}
 {"v":1,"t":0,"ev":"moved","to":"D:\\Games\\DemonsSouls","text":"..."}   // install --target: the kit is now there
 {"v":1,"t":0,"ev":"status", ...}                                // check / status, below
+{"v":1,"t":0,"ev":"image","eligible":true,"token":"c596…","path":"D:\\discs\\x.iso","name":"x.iso","size":8000000000,"kind":"iso","reasons":[],"sidecar":{"path":"D:\\discs\\x.dkey"}|null, ...}
+{"v":1,"t":0,"ev":"trashed","ok":true,"how":"recycle","message":"..."}   // ok false + "code": "need_permanent" (ask again, --allow-permanent) or why not
 {"v":1,"t":0,"ev":"done","ok":true,"exit":0}                     // update --install adds "rebuild": bool, "changed": n
 ```
 
@@ -129,7 +132,7 @@ something the player can do.
   The game build copies the classic launcher as `DemonsSoulsLauncher-classic.exe`, and over
   `DemonsSoulsLauncher.exe` only when that is missing or a classic too.
 
-## The launcher side (mac/launcher, NOTES fix 245)
+## The launcher side (mac/launcher, NOTES fix 246)
 
 - `src-tauri/src/proto.rs` reads this protocol, `runner.rs` starts the child (job object, priority, cancel),
   `bootstrap.rs` fetches Python and MinGit from `setup/deps.json` before `run.py` exists, `setup.rs` holds the

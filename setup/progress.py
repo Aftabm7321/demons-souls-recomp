@@ -163,6 +163,11 @@ def error_sent():
     return _state['error']
 
 
+def clear_error():
+    """Forget an error that was part of a dry run (run.py image's proof), so the op can still end well."""
+    _state['error'] = None
+
+
 def fail(code, text, hint=None, exit_code=None, **extra):
     """The error event, then SystemExit (1; 2 for cancelled). Text mode prints the same "ERROR:" line as always."""
     if code not in CODES:

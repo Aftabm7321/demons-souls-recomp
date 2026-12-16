@@ -8,6 +8,7 @@
   run.py update  --check | --install [--dry-run]                 never builds: the launcher starts build next
   run.py status                                                  done/todo, stale, versions, lock, game running
   run.py cleanup [--deep] [--dry-run]
+  run.py image   [--trash --token ID [--with-key] [--allow-permanent]]    may the disc image be deleted? (then: do it)
   every op: [--progress jsonl]  (or DS_PROGRESS=jsonl)          the protocol on stdout (docs/LAUNCHER.md)
 
 The launcher starts it as  deps\\python\\tools\\python.exe -I -X utf8 -u setup\\run.py <op> ... --progress jsonl
@@ -30,7 +31,7 @@ ROOT = os.path.dirname(HERE)
 import progress  # noqa: E402
 import runstate  # noqa: E402
 
-OPS = ('check', 'install', 'build', 'update', 'status', 'cleanup')
+OPS = ('check', 'install', 'build', 'update', 'status', 'cleanup', 'image')
 MUTATING = ('install', 'build', 'update', 'cleanup')
 TITLES = {
     'venv': 'Python packages', 'game': 'Game files', 'decrypt': 'Decrypt the game', 'toolkit': 'Recompiler',
@@ -74,6 +75,10 @@ def parser():
     p.add_argument('--check', action='store_true')
     p.add_argument('--install', action='store_true')
     p.add_argument('--deep', action='store_true')
+    p.add_argument('--trash', action='store_true')
+    p.add_argument('--token')
+    p.add_argument('--with-key', action='store_true')
+    p.add_argument('--allow-permanent', action='store_true')
     return p
 
 
@@ -403,6 +408,10 @@ def supervise(a, root):
         raise BadArgs('update needs --check or --install')
     if a.op == 'update' and a.check:
         return in_process(a, root)   # read-only, standard library (or git)
+    if a.op == 'image':
+        # standard library only, and no setup.lock: the finished screen asks right before the player presses Play,
+        # which refuses while the lock is held
+        return in_process(a, root)
     if a.dry_run:
         return in_process(a, root)
     if a.low_priority:
@@ -685,6 +694,29 @@ def op_cleanup(a, root):
     return 0, {}
 
 
+def op_image(a, root):
+    """The finished screen's offer (setup/disc_cleanup.py). Without --trash: the first time, prove that nothing
+    needs the image any more, then the 'image' event says whether it may be offered. --trash moves exactly the
+    recorded file to the Recycle Bin and says so in a 'trashed' event; a refusal is not an error of the setup."""
+    import disc_cleanup
+    if a.trash:
+        r = disc_cleanup.trash(root, a.token, a.allow_permanent, a.with_key)
+        progress.emit('trashed', **r)
+        return 0, {}
+    if disc_cleanup.needs_verify(disc_cleanup.load_manifest(root)):
+        git = os.path.join(root, 'deps', 'mingit', 'cmd')   # this op has no worker (child_env): the toolkit check needs git
+        if os.path.isfile(os.path.join(git, 'git.exe')):
+            os.environ['PATH'] = git + os.pathsep + os.environ.get('PATH', '')
+        import setup as S
+        for p in disc_cleanup.verify(S)['problems']:
+            say('  verify: ' + p)
+        progress.clear_error()   # a step of the dry run that failed is in 'problems', not an error of this op
+    st = disc_cleanup.status(root)
+    st.pop('ok', None)
+    progress.emit('image', **st)
+    return 0, {}
+
+
 def op_dry(a, root):
     """--dry-run: the op's plan walked with fake steps (real events, nothing changed): the launcher's fixtures are
     made from this, and mac/tests' no-prompt test runs every op this way under DS_GUI=1."""
@@ -704,7 +736,7 @@ def op_dry(a, root):
     return 0, ({'rebuild': False} if a.op == 'update' else {})
 
 
-OPS_FN = {'install': op_install, 'build': op_build, 'update': op_update, 'cleanup': op_cleanup}
+OPS_FN = {'install': op_install, 'build': op_build, 'update': op_update, 'cleanup': op_cleanup, 'image': op_image}
 
 
 def main(argv=None):

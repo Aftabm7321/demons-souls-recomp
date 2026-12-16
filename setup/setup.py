@@ -35,6 +35,7 @@ import patch_sync                                               # noqa: E402
 import progress                                                 # noqa: E402
 import region                                                   # noqa: E402
 import runstate                                                 # noqa: E402
+import disc_cleanup                                             # noqa: E402  (game/.install_manifest.json)
 
 # Every Python tool this runs (the lifter, patch tools) reads and writes UTF-8, whatever the Windows code page:
 # with cp932 (Japanese) or similar the lift died writing an em dash (UnicodeEncodeError).
@@ -193,6 +194,8 @@ def find_eboot_elf():
 # --- 1. game files -----------------------------------------------------------------------------
 
 def get_image(args, cfg):
+    if os.environ.get('DS_IMAGE_FORBIDDEN') == '1':   # disc_cleanup.verify: nothing may need the image any more
+        raise RuntimeError('get_image() called while DS_IMAGE_FORBIDDEN=1')
     src = args.get('image') or cfg.get('image')
     if progress.gui() and (not src or not os.path.exists(src)):
         fail(f'the disc image is not there: {src}' if src else 'no disc image was given', 'image_missing',
@@ -205,7 +208,7 @@ def get_image(args, cfg):
             say(f'  not found: {src}')
         say('  Drag your Demon\'s Souls (USA BLUS-30443, Europe BLES-00932, Asia BCAS-20071 or Japan BCJS-30022) disc image -- .iso, a Redump .zip,')
         say('  or a dumped disc folder that has PS3_GAME in it -- into this window and press Enter:')
-        src = ask('  > ')
+        src = ask('  > ', 'image_missing')
     return os.path.abspath(src)
 
 
@@ -218,6 +221,7 @@ def copy_folder_dump(src):
     total = sum(len(fs) for d, _, fs in os.walk(base)
                 if os.path.relpath(d, base).split(os.sep)[0] != 'PS3_UPDATE')
     n = seen = 0
+    sizes = []
     for d, _, fs in os.walk(base):
         rel = os.path.relpath(d, base)
         if rel.split(os.sep)[0] == 'PS3_UPDATE':
@@ -228,20 +232,30 @@ def copy_folder_dump(src):
             progress.progress('game', seen, total, 'files')
             progress.check_cancel()
             s, t = os.path.join(d, f), os.path.join(GAME, rel, f)
-            if os.path.exists(t):
+            sizes.append(os.path.getsize(s))
+            if os.path.exists(t) and os.path.getsize(t) == sizes[-1]:   # (a copy cut short by a crash is made again)
                 continue
+            if os.path.exists(t):
+                os.remove(t)
             try:
                 os.link(s, t)
             except OSError:
                 shutil.copy2(s, t)
             n += 1
     say(f'  {n} files')
+    return sizes
 
 
 def disc_key(args, image, needs_key, check):
+    return disc_key_ex(args, image, needs_key, check)[0]
+
+
+def disc_key_ex(args, image, needs_key, check):
+    """disc_key() and where the key came from: (key, the key file that matched or None). The install manifest records
+    that file (and only that one) so that the offer to delete it never names another .dkey in the folder."""
     if not needs_key:
         say('  image is already decrypted, no disc key needed')
-        return None
+        return None, None
     import iso_extract
     cands = []
     if args.get('key'):
@@ -262,7 +276,7 @@ def disc_key(args, image, needs_key, check):
             continue
         if check(k):
             say(f'  disc key OK ({os.path.basename(c) if os.path.isfile(c) else "from --key"})')
-            return k
+            return k, (os.path.abspath(c) if os.path.isfile(c) else None)
     if progress.gui():   # the launcher asks for the key on its own screen (DS_DISC_KEY), never here
         if args.get('key'):
             fail('that disc key does not decrypt this disc image', 'disc_key_wrong', page=REDUMP_PAGE,
@@ -281,13 +295,13 @@ def disc_key(args, image, needs_key, check):
         except Exception:
             pass
     while True:
-        t = ask('  Disc key (or drag the .dkey file here): ')
+        t = ask('  Disc key (or drag the .dkey file here): ', 'disc_key_missing')
         try:
             k = iso_extract.parse_key(t)
         except (ValueError, OSError) as e:
             say(f'  {e}'); continue
         if check(k):
-            return k
+            return k, (os.path.abspath(t) if os.path.isfile(t) else None)
         say('  That key does not decrypt this disc. Check it and try again.')
 
 
@@ -461,10 +475,11 @@ def step_game(args, cfg):
         return
     image = get_image(args, cfg)
     cfg['image'] = image; save_config(cfg)
+    kind, expected, key_path, stream, zinfo = 'folder', None, None, None, None
     if os.path.isdir(image):
         sfo = os.path.join(image, 'PS3_GAME', 'PARAM.SFO')
         use_release(region.sfo_title_id(open(sfo, 'rb').read()) if os.path.isfile(sfo) else None)
-        copy_folder_dump(image)
+        expected = copy_folder_dump(image)
     else:
         import iso_extract
         try:
@@ -478,17 +493,30 @@ def step_game(args, cfg):
             if progress.classify(e)[0] == 'disk_space':
                 raise
             fail(f'the disc image cannot be read ({e})', 'image_unreadable')
-        key = disc_key(args, image, needs_key, check)
+        key, key_path = disc_key_ex(args, image, needs_key, check)
         say('  extracting all game files (about 8 GB, a few minutes)...')
+        zinfo = iso_extract.zip_info(image)
+        kind = 'zip' if zinfo else 'iso'
 
         def each(done, total, name):
             progress.progress('game', done, total, 'files')
             progress.check_cancel()
-        iso_extract.extract(image, GAME, ['--all'], key, on_file=each)
+        stream = iso_extract.extract(image, GAME, ['--all'], key, on_file=each,
+                                     hash_stream=os.environ.get('DS_NO_STREAM_HASH') != '1')
+        expected = stream['sizes']
         say('  restoring the real file names from the disc\'s UDF file system...')
         run([sys.executable, os.path.join(ROOT, 'tools', 'udf_rename.py'), image, GAME], code='image_unreadable')
     if not os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')):
         fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction', 'image_unreadable')
+    ok, why = disc_cleanup.check_extracted(GAME, expected)   # before the marker: an incomplete tree is never kept
+    if not ok:
+        fail(f'the game files are incomplete: {why}. Run the setup again (the extraction starts over).',
+             'image_unreadable')
+    try:   # what was installed from which file (the one-line .extracted below stays as the Mac launcher reads it)
+        disc_cleanup.write_phase_a(ROOT, kind=kind, image=image, region_key=REGION, title_id=R['title_id'],
+                                   expected_sizes=expected, key_path=key_path, stream=stream, zip_info=zinfo)
+    except OSError as e:
+        say(f'  (could not write the install record: {e})')
     open(os.path.join(GAME, '.extracted'), 'w').write(image + '\n')
     step_update(args, cfg)
 
@@ -1103,6 +1131,15 @@ def copy_kit(dest):
     return dest
 
 
+def finish_record():
+    """Phase B of game/.install_manifest.json: what the finished game/ looks like (setup/disc_cleanup.py). Silent."""
+    try:
+        exe = os.path.join(build.BUILD, 'DemonsSoulsRecomp' + build.EXE)
+        disc_cleanup.write_phase_b(ROOT, {'eboot_bin_sha256': EBOOT_BIN_SHA256, 'eboot_elf_sha256': EBOOT_ELF_SHA256}, exe)
+    except OSError:
+        pass
+
+
 def parse_args(a):
     """SETUP.bat's arguments: [image] [--key HEX|file] [--rpcs3 exe] [--jobs N] [--update PKG|yes|no]
     [--no-update] [--with-update]. --update yes / no are the launcher's switch (run.py)."""
@@ -1177,6 +1214,7 @@ def install(args):
     with progress.stage('build', 'build_failed'):
         if build.build(jobs=args.get('jobs')):
             fail_build()
+    finish_record()
     import update
     with progress.stage('launcher') as st:
         why = update.update_launcher()

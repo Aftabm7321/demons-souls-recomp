@@ -24,7 +24,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// The ops the window may start (run.py's, plus the launcher's own bootstrap).
-pub const OPS: &[&str] = &["bootstrap", "check", "install", "build", "update", "status", "cleanup"];
+pub const OPS: &[&str] = &["bootstrap", "check", "install", "build", "update", "status", "cleanup", "image"];
 
 /// The run in progress.
 #[derive(Default)]
@@ -498,11 +498,11 @@ impl runner::Sink for Collect {
     }
 }
 
-/// A quick, read-only op (check, status, update --check) run to its end; its events are returned
-/// instead of streamed. Needs Python (`python_missing` until the bootstrap ran).
+/// A quick op run to its end (check, status, update --check: read-only; image: the offer to delete the
+/// disc image, and `--trash` doing it); its events are returned instead of streamed. Needs Python (`python_missing` until the bootstrap ran).
 #[tauri::command]
 pub async fn setup_query(op: String, args: Vec<String>, disc_key: Option<String>) -> Result<QueryResult, String> {
-    if !matches!(op.as_str(), "check" | "status" | "update") || (op == "update" && !args.iter().any(|a| a == "--check")) {
+    if !matches!(op.as_str(), "check" | "status" | "update" | "image") || (op == "update" && !args.iter().any(|a| a == "--check")) {
         return Err(format!("{op}: not a query"));
     }
     check_args(&op, &args)?;
@@ -559,7 +559,7 @@ pub fn last_run_events(text: &str) -> Vec<Value> {
     let starts: Vec<usize> = evs
         .iter()
         .enumerate()
-        .filter(|(_, e)| e["ev"] == "hello" && !matches!(e["op"].as_str(), Some("status") | Some("check")))
+        .filter(|(_, e)| e["ev"] == "hello" && !matches!(e["op"].as_str(), Some("status") | Some("check") | Some("image")))
         .map(|(i, _)| i)
         .collect();
     let Some(&from) = starts.last() else { return Vec::new() };
@@ -567,7 +567,7 @@ pub fn last_run_events(text: &str) -> Vec<Value> {
     let mut in_query = false;
     for e in &evs[from..] {
         if e["ev"] == "hello" && !out.is_empty() {
-            in_query = matches!(e["op"].as_str(), Some("status") | Some("check"));
+            in_query = matches!(e["op"].as_str(), Some("status") | Some("check") | Some("image"));
             if !in_query {
                 break;
             }

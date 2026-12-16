@@ -59,6 +59,16 @@ interface QueryResult {
   sawDone: boolean;
 }
 
+/** run.py image's `image` event when the disc image may be deleted (setup/disc_cleanup.py). */
+export interface ImageOffer {
+  token: string;
+  path: string;
+  name: string;
+  size: number;
+  kind: string;
+  sidecar: { path: string } | null;
+}
+
 export type Screen = "welcome" | "disc" | "ready" | "progress" | "error" | "finished" | "resume" | "locked" | "plancard" | "stale" | "nokit";
 
 const TITLE = "Demon's Souls recomp";
@@ -85,6 +95,10 @@ export class SetupController {
   checkError: Record<string, unknown> | null = null;
   checking = false;
   msg = "";
+  /** The finished screen's offer to delete the disc image (only after an install), and what came of it. */
+  imageOffer: ImageOffer | null = null;
+  imageNote = "";
+  private moveKey = false;
   /** Set while the bootstrap runs in the background (Welcome -> disc). */
   boot: Promise<RunState> | null = null;
   private waiters: ((s: RunState) => void)[] = [];
@@ -289,7 +303,66 @@ export class SetupController {
     if (this.boot) await this.boot;
     const key = cleanKey(this.key);
     if (key && this.rememberKey) await this.api.invoke("setup_remember_key", { key, folder: this.folder || null }).catch(() => undefined);
-    await this.runAndShow({ op: "install", args: this.installArgs(), discKey: key, lowPriority: this.lowPrio });
+    this.imageOffer = null;
+    this.imageNote = "";
+    this.moveKey = false;
+    const s = await this.runAndShow({ op: "install", args: this.installArgs(), discKey: key, lowPriority: this.lowPrio });
+    if (afterRun(s) === "finished") await this.loadImageOffer();
+  }
+
+  /** Ask whether the disc image may be offered for deletion; any trouble just means no offer. */
+  async loadImageOffer() {
+    const r = await this.query("image", []).catch(() => null);
+    const ev = r?.events.find((e) => e.ev === "image");
+    if (ev?.eligible !== true) return;
+    this.imageOffer = ev as unknown as ImageOffer;
+    if (this.screen === "finished") this.render();
+  }
+
+  keepImage() {
+    this.imageOffer = null;
+    this.imageNote = st("image.kept");
+    this.render();
+  }
+
+  /** Two questions at most: the Recycle Bin, and (only when the bin cannot take the file) for good. */
+  async deleteImage() {
+    const o = this.imageOffer;
+    if (!o || !(await this.api.confirm(st("image.ask", { name: o.name }), st("image.delete"), st("image.keep")))) return;
+    const args = ["--trash", "--token", o.token, ...(this.moveKey && o.sidecar ? ["--with-key"] : [])];
+    const trash = async (more: string[]) => (await this.query("image", [...args, ...more]).catch(() => null))?.events.find((e) => e.ev === "trashed");
+    let ev = await trash([]);
+    if (ev?.code === "need_permanent") {
+      if (!(await this.api.confirm(st("image.permanentAsk", { name: o.name }), st("image.permanent"), st("image.keep")))) return this.keepImage();
+      ev = await trash(["--allow-permanent"]);
+    }
+    this.imageOffer = null;
+    this.imageNote = ev?.ok === true ? st(ev.how === "recycle" ? "image.moved" : "image.deleted") : st("image.failed", { why: String(ev?.message ?? "") });
+    this.render();
+  }
+
+  private renderImageOffer(o: ImageOffer): HTMLElement {
+    const box = el("div", "card setup-image-offer");
+    const at = Math.max(o.path.lastIndexOf("\\"), o.path.lastIndexOf("/"));
+    box.append(el("h3", "card-title", st("image.title", { size: size(o.size) })));
+    box.append(el("p", "small", st("image.body", { name: o.name, size: size(o.size), folder: o.path.slice(0, at) })));
+    if (o.kind === "zip") box.append(el("p", "small", st("image.zip")));
+    if (o.sidecar) {
+      const lab = el("label", "row small");
+      const cb = el("input", "setup-image-key");
+      cb.type = "checkbox";
+      cb.checked = this.moveKey;
+      cb.addEventListener("change", () => (this.moveKey = cb.checked));
+      lab.append(cb, el("span", "", st("image.key", { name: o.sidecar.path.split(/[\\/]/).pop() })));
+      box.append(lab);
+    }
+    const acts = el("div", "row actions");
+    acts.append(
+      button(st("image.keep"), "primary setup-image-keep", () => this.keepImage()),
+      button(st("image.delete"), "setup-image-delete", () => void this.deleteImage()),
+    );
+    box.append(acts);
+    return box;
   }
 
   /** Run with the Progress screen, then Finished or Error. */
@@ -689,6 +762,8 @@ export class SetupController {
     });
     b.append(play);
     if (this.run.cleanup) b.append(cleanupSummary(this.run.cleanup));
+    if (this.run.op === "install" && this.imageOffer) b.append(this.renderImageOffer(this.imageOffer));
+    if (this.run.op === "install" && this.imageNote) b.append(el("p", "small muted setup-image-note", this.imageNote));
   }
 
   private renderResume(b: HTMLElement) {

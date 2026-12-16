@@ -381,6 +381,61 @@ describe("the update: three processes", () => {
   });
 });
 
+describe("the offer to delete the disc image (finished screen)", () => {
+  const offer = { ev: "image", eligible: true, token: "t1", path: "D:\\discs\\Demons Souls.iso", name: "Demons Souls.iso", size: 8 * 2 ** 30, kind: "iso", sidecar: { path: "D:\\discs\\Demons Souls.dkey" } };
+  function make(answers: boolean[], trashed: Record<string, unknown>[]) {
+    const calls: string[][] = [];
+    const root = document.createElement("div");
+    const api = {
+      invoke: async (_cmd: string, a?: Record<string, unknown>) => {
+        const args = (a?.args ?? []) as string[];
+        calls.push(args);
+        return { events: [args.includes("--trash") ? trashed.shift()! : offer], lines: [], code: 0, sawDone: true };
+      },
+      confirm: async () => answers.shift() ?? false,
+    } as unknown as Api;
+    const c = new SetupController(api, root);
+    c.run = { ...c.run, op: "install" };
+    c.go("finished");
+    return { c, root, calls };
+  }
+
+  it("keep is one click and deletes nothing", async () => {
+    const { c, root, calls } = make([], []);
+    await c.loadImageOffer();
+    expect(root.querySelector(".setup-image-offer")!.textContent).toContain("Demons Souls.iso (8.0 GB, in D:\\discs)");
+    expect(root.querySelector<HTMLInputElement>(".setup-image-key")!.checked).toBe(false);
+    root.querySelector<HTMLButtonElement>(".setup-image-keep")!.click();
+    expect(root.querySelector(".setup-image-offer")).toBeNull();
+    expect(calls).toEqual([[]]);
+  });
+
+  it("delete asks first, then moves the recorded file by its token", async () => {
+    const no = make([false], []);
+    await no.c.loadImageOffer();
+    await no.c.deleteImage();
+    expect(no.calls).toEqual([[]]);
+    const yes = make([true], [{ ev: "trashed", ok: true, how: "recycle" }]);
+    await yes.c.loadImageOffer();
+    await yes.c.deleteImage();
+    expect(yes.calls[1]).toEqual(["--trash", "--token", "t1"]);
+    expect(yes.root.textContent).toContain("Recycle Bin. That frees no space");
+  });
+
+  it("a permanent delete is a second question", async () => {
+    const need = { ev: "trashed", ok: false, code: "need_permanent" };
+    const no = make([true, false], [need]);
+    await no.c.loadImageOffer();
+    await no.c.deleteImage();
+    expect(no.calls.length).toBe(2);
+    expect(no.root.textContent).toContain("Nothing was deleted");
+    const yes = make([true, true], [need, { ev: "trashed", ok: true, how: "permanent" }]);
+    await yes.c.loadImageOffer();
+    await yes.c.deleteImage();
+    expect(yes.calls[2]).toEqual(["--trash", "--token", "t1", "--allow-permanent"]);
+  });
+});
+
 describe("Advanced's Rebuild (a kit with run.py): plan card, build, finished", () => {
   it("build --plan-only, the rebuild card, Build now, then 'The game is rebuilt.' with its time", async () => {
     const { api, c, root } = await make();

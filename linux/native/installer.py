@@ -30,12 +30,17 @@ import subprocess
 import sys
 import threading
 import time
+import getpass
+import json
 
 REDUMP_PAGE = 'http://redump.org/disc/16199/'   # Demon's Souls (USA), BLUS-30443: its "Disc Key" line
 SOURCES_URL = os.environ.get('DES_SOURCES_URL', 'https://github.com/timboat/demons-souls-recomp')
 SOURCES_BRANCH = os.environ.get('DES_SOURCES_BRANCH', 'main')
 BOX = 'des-build'
-NEED_GB = 30
+# One disk figure for every installer (setup/deps.json need_gb): about 11 GB when installed, 14 at the peak;
+# the SteamOS container (Arch image + compiler) comes on top. This was 30 here and 14 in setup.py.
+NEED_GB = 14
+BOX_EXTRA_GB = 8
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IN_CHECKOUT = os.path.isfile(os.path.join(HERE, 'build.sh')) and os.path.basename(HERE) == 'native'
@@ -189,7 +194,7 @@ def main():
     e_dest.grid(row=7, column=0, sticky='we', pady=2)
 
     def pick_dest():
-        p = filedialog.askdirectory(title='Where the game is built (about %d GB)' % NEED_GB, mustexist=False)
+        p = filedialog.askdirectory(title='Where the game is built (about %d GB)' % need_gb(), mustexist=False)
         if p:
             dest.set(p)
     b4 = ttk.Button(form, text='Change...', command=pick_dest)
@@ -206,13 +211,19 @@ def main():
     c_upd.grid(row=9, column=0, columnspan=3, sticky='w', pady=(10, 0))
     form.columnconfigure(0, weight=1)
 
+    def need_gb():
+        rd = os.path.abspath(os.path.expanduser(dest.get().strip() or DEFAULT_ROOT))
+        have_game = os.path.isfile(os.path.join(rd, 'game', 'PS3_GAME', 'USRDIR', 'EBOOT.BIN'))
+        n = max(2, NEED_GB - (8 if have_game else 0))   # game/ is there: the image's 8 GB are not needed
+        return n + (BOX_EXTRA_GB if (family == 'steamos' or (is_deck() and not shutil.which('clang'))) and not box_exists() else 0)
+
     def update_space(*_):
         d = dest.get().strip() or DEFAULT_ROOT
         while d and not os.path.isdir(d):
             d = os.path.dirname(d)
         try:
             free = shutil.disk_usage(d or '/').free / 1e9
-            space.set('%.0f GB free there; the install needs about %d GB.' % (free, NEED_GB))
+            space.set('%.0f GB free there; the install needs about %d GB.' % (free, need_gb()))
         except OSError:
             space.set('')
     dest.trace_add('write', update_space)
@@ -263,7 +274,20 @@ def main():
     b_cancel.pack(side='left', padx=8)
     b_log = ttk.Button(btns, text='Show details', command=toggle_log)
     b_log.pack(side='right')
+
+    def copy_report():   # the end of the log and the failure, without the user name, for a GitHub issue
+        lines = logbox.get('1.0', 'end').strip().splitlines()[-200:]
+        text = msg.get() + '\n\n' + '\n'.join(lines)
+        for secret, repl in ((os.path.expanduser('~'), '~'), (getpass.getuser(), '<user>')):
+            if len(secret) > 1:
+                text = text.replace(secret, repl)
+        root.clipboard_clear()
+        root.clipboard_append(text)
+        messagebox.showinfo('Demon\'s Souls', 'The report is on the clipboard (your user name is removed). Paste it into the '
+                            'GitHub issue.')
+    ttk.Button(btns, text='Copy report', command=copy_report).pack(side='right', padx=6)
     after = ttk.Frame(outer)   # Play / launcher, once installed
+    offer = ttk.Frame(outer)   # the offer to delete the disc image, once the installer has proved nothing needs it
 
     inputs = (e_iso, e_key, e_dest, b1, b2, b4, c_upd)
 
@@ -329,6 +353,8 @@ def main():
         else:
             e.pop('DES_KEY', None)
         e['DES_UPDATE'] = '1' if upd.get() else '0'
+        e['DS_PROGRESS'] = 'jsonl'   # setup/progress.py: the Python steps' '@@DS {json}' events (docs/LAUNCHER.md)
+        e['DS_NATIVE'] = '1'         # setup/disc_cleanup.py verify: the program is in port/build_linux
         return e
 
     def start():
@@ -357,9 +383,9 @@ def main():
                     return
         try:
             free = shutil.disk_usage(rd if os.path.isdir(rd) else os.path.dirname(rd) or '/').free / 1e9
-            if free < NEED_GB and not have_game and not messagebox.askyesno(
+            if free < need_gb() and not have_game and not messagebox.askyesno(
                     'Demon\'s Souls', 'Only %.0f GB is free there and the install needs about %d GB. Go on anyway?'
-                    % (free, NEED_GB)):
+                    % (free, need_gb())):
                 return
         except OSError:
             pass
@@ -449,6 +475,16 @@ def main():
         msg.set('Installing. The compile takes a while: about an hour on a Steam Deck, less on a desktop PC.')
 
         def on_line(line):
+            if line.startswith('@@DS '):   # setup/progress.py: protocol v1, one JSON object a line
+                try:
+                    ev = json.loads(line[5:])
+                except ValueError:
+                    return
+                if ev.get('ev') == 'progress' and ev.get('id') == st['step'] and ev.get('id') in checks and ev.get('total'):
+                    progress(ev['id'], min(1.0, ev.get('done', 0) / ev['total']))
+                elif ev.get('ev') == 'error' and ev.get('text'):
+                    st['error'] = str(ev['text']).strip()
+                return
             if line.startswith('==> '):
                 s = line[4:].split(' ', 1)[0].strip()
                 if st['step'] and st['step'] != s and st['step'] in checks:
@@ -507,6 +543,67 @@ def main():
                                     root.destroy())).pack(side='left', padx=8)
         ttk.Button(after, text='Add to Steam', command=lambda: add_to_steam(rd)).pack(side='left')
         after.pack(fill='x', pady=(10, 0), before=btns)
+        offer_cleanup(rd)
+
+    def offer_cleanup(rd):
+        """Only when `disc_cleanup.py verify` proves the finished game does not need the image any more (every step is a no-op with
+        the image forbidden, setup/disc_cleanup.py), and the recorded file is still what was installed from. Keep is the default;
+        nothing is deleted without the second button, and only the one recorded file (to the trash, never os.remove)."""
+        py = os.path.join(rd, '.venv', 'bin', 'python')
+        py = py if os.path.isfile(py) else (sys.executable or 'python3')
+        cleanup = os.path.join(rd, 'setup', 'disc_cleanup.py')
+        if not os.path.isfile(cleanup):
+            return
+
+        def status(code):
+            if code != 0:
+                return
+            try:
+                r = subprocess.run([py, cleanup, 'status', '--root', rd], capture_output=True, text=True, timeout=60)
+                info = json.loads(r.stdout.strip().splitlines()[-1])
+            except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+                return
+            for w in offer.winfo_children():
+                w.destroy()
+            if not info.get('eligible'):
+                if info.get('kind') == 'folder' and info.get('reason_text'):   # a dumped folder is never deleted for you
+                    ttk.Label(offer, text=info['reason_text'][0], wraplength=600, justify='left', foreground='#666').pack(anchor='w')
+                    offer.pack(fill='x', pady=(10, 0), before=btns)
+                return
+            o = info['offer']
+            ttk.Label(offer, text=o['title'], font=('TkDefaultFont', 11, 'bold')).pack(anchor='w')
+            ttk.Label(offer, text=o['body'], wraplength=600, justify='left').pack(anchor='w', pady=(4, 2))
+            ttk.Label(offer, text=o['note_bin'], foreground='#666').pack(anchor='w')
+            key_var = tk.BooleanVar(value=False)
+            if info.get('sidecar'):
+                ttk.Checkbutton(offer, variable=key_var, text='Also move the key file %s (unticked: keep it)'
+                                % os.path.basename(info['sidecar']['path'])).pack(anchor='w')
+            row = ttk.Frame(offer)
+            row.pack(anchor='w', pady=(6, 0))
+
+            def keep():
+                offer.pack_forget()
+                msg.set('The disc image was kept. Nothing was deleted.')
+
+            def delete():
+                if not messagebox.askyesno('Delete the disc image?', 'Move %s to the trash?\n\nThe installer checked that the '
+                                           'game no longer needs it. Keep it if you want to install on another PC or in '
+                                           'another folder later.' % info['name'], default='no'):
+                    return
+                argv = [py, cleanup, 'trash', '--root', rd, '--token', info['token']] + (['--with-key'] if key_var.get() else [])
+                try:
+                    r = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+                    res = json.loads(r.stdout.strip().splitlines()[-1])
+                except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+                    res = {'ok': False, 'message': 'The disc image was not touched.'}
+                offer.pack_forget()
+                msg.set(res.get('message', '') + (' The trash does not free the space until it is emptied.' if res.get('ok') else ''))
+            b_keep = ttk.Button(row, text=o['keep_label'], command=keep)
+            b_keep.pack(side='left')
+            ttk.Button(row, text=o['delete_label'], command=delete).pack(side='left', padx=8)
+            offer.pack(fill='x', pady=(10, 0), before=btns)
+            b_keep.focus_set()   # Keep is the default
+        run([py, cleanup, 'verify'], rd, dict(build_env(), DS_NATIVE='1'), None, status)
 
     def add_to_steam(rd):
         if subprocess.run(['pgrep', '-x', 'steam'], stdout=subprocess.DEVNULL).returncode == 0 and \
