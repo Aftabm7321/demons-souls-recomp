@@ -351,6 +351,21 @@ describe("the update: three processes", () => {
     expect(api.starts.map((s) => [s.op, ...s.args])).toEqual([["update", "--install"], ["build", "--plan-only"], ["build", "--jobs", "8"]]);
     expect(c.screen).toBe("finished");
   });
+  it("Update now from Home's bar (the Setup view never opened): the finished screen says the update is in", async () => {
+    const { api, c, root } = await make();
+    api.fixtures["update:install"] = updateInstall;
+    api.fixtures["build:plan"] = planOnly;
+    api.fixtures.build = buildAfter;
+    const u = c.update();
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5));
+    await u;
+    expect(c.screen).toBe("plancard");
+    const b = c.build();
+    await new Promise((r) => setTimeout(r, 5));
+    await b;
+    expect(c.screen).toBe("finished");
+    expect(root.querySelector(".setup-ready")!.textContent).toBe("The update is installed.");
+  });
   it("Play with a stale build: the plan card, Play the old build", async () => {
     const { api, c, root } = await make();
     api.fixtures["build:plan"] = planOnly;

@@ -92,6 +92,8 @@ export class SetupController {
   onPlay: () => void = () => undefined;
   onLeave: () => void = () => undefined;
   private afterPlan: "update" | "play" | null = null;
+  /** Update now started the runs on screen (Home's bar: open() may never have run, so `info` can be null). */
+  private updating = false;
 
   constructor(readonly api: Api, readonly root: HTMLElement) {}
 
@@ -274,6 +276,7 @@ export class SetupController {
   }
 
   async install() {
+    this.updating = false;
     // the background bootstrap first (one run at a time)
     if (this.boot) await this.boot;
     const key = cleanKey(this.key);
@@ -309,6 +312,7 @@ export class SetupController {
 
   /** Update now: update --install, then (rebuild) build --plan-only and the card, then build. */
   async update() {
+    this.updating = true;
     const s = await this.runAndShow({ op: "update", args: ["--install"] });
     if (afterRun(s) !== "plan-card") return;
     await this.planThenCard("update");
@@ -638,7 +642,7 @@ export class SetupController {
   }
 
   private renderFinished(b: HTMLElement) {
-    const upd = this.run.op === "update" || (this.run.op === "build" && this.last?.args.includes("--plan-only") === false && this.info?.hasBuild);
+    const upd = this.run.op === "update" || (this.run.op === "build" && this.last?.args.includes("--plan-only") === false && (this.info?.hasBuild || this.updating));
     b.append(el("h2", "setup-ready", upd ? st("upd.done") : st("setup.finished")));
     const play = button(st("setup.play"), "play-btn setup-play", () => {
       this.onLeave();
