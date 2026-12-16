@@ -37,15 +37,16 @@ pub fn command(target: &Path, c: &Checked) -> Result<std::process::Command, Stri
             if !setup.is_file() {
                 return Err(format!("{}: no SETUP.bat here. Unpack the release zip (or clone the repository) and start the launcher from that folder", target.display()));
             }
-            let mut cmd = Command::new("cmd");
-            cmd.arg("/d").arg("/c").arg(&setup);
+            // cmd /d /s /c ""SETUP.bat" ...": platform::command_of keeps a path with ( ) & whole
+            let mut argv: Vec<String> = vec!["cmd".into(), "/d".into(), "/c".into(), setup.to_string_lossy().into_owned()];
             if let Some(iso) = &c.iso {
-                cmd.arg(iso);
+                argv.push(iso.to_string_lossy().into_owned());
             }
             if let Some(k) = &c.key {
-                cmd.arg("--key").arg(k);
+                argv.extend(["--key".to_string(), k.to_string()]);
             }
-            cmd.arg(if c.no_update { "--no-update" } else { "--with-update" });
+            argv.push(if c.no_update { "--no-update" } else { "--with-update" }.to_string());
+            let mut cmd = crate::platform::command_of(&argv);
             // no questions: the folder is the one chosen, the answers are the defaults
             cmd.env("DS_ASSUME_YES", "1").env("DS_INSTALL_HERE", "1");
             crate::no_console(&mut cmd);

@@ -134,6 +134,41 @@ pub fn script_argv(root: &Path, rel: &str, args: &[&str]) -> Vec<String> {
     v
 }
 
+/// The Command for an argv from `script_argv` / `launch_argv`. On Windows `cmd /d /c <bat> args`
+/// becomes `cmd /d /s /c ""<bat>" args"` (raw): with plain argument quoting, cmd strips the quotes
+/// around a .bat path and then splits it at `(`, `)` or `&` (a folder such as
+/// `Downloads\DemonsSouls(1)` would not start at all). Elsewhere it is argv as it is.
+pub fn command_of(argv: &[String]) -> std::process::Command {
+    #[cfg(windows)]
+    if argv.len() >= 4 && argv[0] == "cmd" && argv[1] == "/d" && argv[2] == "/c" {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.raw_arg(cmd_line(&argv[3], &argv[4..]));
+        return cmd;
+    }
+    let mut cmd = std::process::Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    cmd
+}
+
+/// `/d /s /c ""<bat>" <args>"`: /s takes off exactly the outer quotes; the .bat path keeps its own,
+/// and an argument with a space or a cmd special character is quoted too (a path can hold no `"`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn cmd_line(bat: &str, args: &[String]) -> String {
+    let mut line = format!("\"{bat}\"");
+    for a in args {
+        line.push(' ');
+        if a.is_empty() || a.chars().any(|c| " \t&()[]{}^=;!'+,`~|<>".contains(c)) {
+            line.push('"');
+            line.push_str(a);
+            line.push('"');
+        } else {
+            line.push_str(a);
+        }
+    }
+    format!("/d /s /c \"{line}\"")
+}
+
 /// The program that opens a URL or a file in its default application.
 pub fn opener() -> &'static str {
     match OS {
@@ -185,6 +220,26 @@ mod tests {
         assert_eq!(windows_step("=== [1/6] game files"), Some("game"));
         assert_eq!(windows_step("  === [6/6] build"), Some("build"));
         assert_eq!(windows_step("==> build"), None);
+    }
+
+    #[test]
+    fn cmd_line_keeps_the_bat_path_whole() {
+        let l = cmd_line(r"C:\Games\DemonsSouls(1)\PLAY.bat", &["--jobs".into(), "8".into(), r"D:\a b\x.iso".into()]);
+        assert_eq!(l, r#"/d /s /c ""C:\Games\DemonsSouls(1)\PLAY.bat" --jobs 8 "D:\a b\x.iso"""#);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_bat_in_a_folder_with_parentheses_starts() {
+        let d = std::env::temp_dir().join(format!("ds_cmd_{}", std::process::id())).join("kit(1)&x");
+        std::fs::create_dir_all(&d).unwrap();
+        let bat = d.join("t.bat");
+        std::fs::write(&bat, "@echo ran %1\r\n").unwrap();
+        let argv = vec!["cmd".to_string(), "/d".into(), "/c".into(), bat.to_string_lossy().into_owned(), "ok".into()];
+        let out = command_of(&argv).output().unwrap();
+        let _ = std::fs::remove_dir_all(d.parent().unwrap());
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ran ok");
     }
 
     #[test]

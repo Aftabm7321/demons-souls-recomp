@@ -1182,9 +1182,8 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         env.extend(report::env(d, features.contains("RSX_ENGINE_PASS_DUMP_TRIGGER")));
         env.push(("DES_LOG_DIR".into(), self::s(d)));
     }
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .current_dir(&root)
+    let mut cmd = platform::command_of(&argv);
+    cmd.current_dir(&root)
         .env("PATH", tool_path())
         .env_remove("PS3RECOMP_METAL_HEADLESS")
         .env_remove("LD_RES_SCALE")   // it would win over DES_RES_SCALE
@@ -2326,8 +2325,8 @@ fn rebuild_command(root: &Path, steps: &[String], jobs: Option<u32>) -> Command 
                 args.extend(["--jobs", j.as_str()]);
             }
             let argv = platform::script_argv(root, platform::rebuild_script(), &args);
-            let mut cmd = Command::new(&argv[0]);
-            cmd.args(&argv[1..]).env("DS_ASSUME_YES", "1");
+            let mut cmd = platform::command_of(&argv);
+            cmd.env("DS_ASSUME_YES", "1");
             no_console(&mut cmd);
             cmd
         }
