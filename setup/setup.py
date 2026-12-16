@@ -535,14 +535,9 @@ def step_game(args, cfg):
         zinfo = iso_extract.zip_info(image)
         kind = 'zip' if zinfo else 'iso'
 
-        said = [0]
-
         def each(done, total, name):
             progress.progress('game', done, total, 'files')
             progress.check_cancel()
-            if args.get('lift_only') and total and done * 10 // total > said[0]:   # on a handheld: minutes of silence
-                said[0] = done * 10 // total
-                say(f'  {done} of {total} files')
         stream = iso_extract.extract(image, GAME, ['--all'], key, on_file=each,
                                      hash_stream=os.environ.get('DS_NO_STREAM_HASH') != '1')
         expected = stream['sizes']
