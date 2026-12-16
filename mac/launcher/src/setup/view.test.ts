@@ -454,6 +454,19 @@ describe("Advanced's Rebuild (a kit with run.py): plan card, build, finished", (
     expect(c.screen).toBe("plancard");
     expect(root.querySelector("h1")!.textContent).toBe("Rebuild the game?");
   });
+  it("Install / rebuild's Parallel jobs carries into the build", async () => {
+    const { api, c } = await make();
+    api.info.hasBuild = true;
+    api.fixtures["build:plan"] = planOnly;
+    await c.open();
+    const r = c.rebuild(4);
+    for (let i = 0; i < 5; i++) await new Promise((res) => setTimeout(res, 5));
+    await r;
+    const b = c.build();
+    await new Promise((res) => setTimeout(res, 5));
+    await b;
+    expect(api.starts.map((s) => [s.op, ...s.args])).toEqual([["build", "--plan-only"], ["build", "--jobs", "4"]]);
+  });
   it("after a rebuild, an update's card and finished screen are the update's again", async () => {
     const { api, c, root } = await make();
     api.fixtures["build:plan"] = planOnly;

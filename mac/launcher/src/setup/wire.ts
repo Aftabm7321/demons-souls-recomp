@@ -63,14 +63,14 @@ export function setupRebuilds(): boolean {
 
 /** Advanced's Rebuild (Updates' "Rebuild the game", Install / rebuild's Rebuild): build --plan-only,
  *  the plan card, build, the finished screen, as after an update. */
-export async function rebuildInSetup() {
+export async function rebuildInSetup(jobs = 0) {
   if (!ctl) return;
   if (hooks.gameRunning()) {
     $("win-check-msg").textContent = st("err.game_running.do");
     return;
   }
   hooks.showView("setup");
-  await ctl.rebuild();
+  await ctl.rebuild(jobs);
 }
 
 export function setupController(): SetupController | null {

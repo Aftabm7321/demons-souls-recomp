@@ -339,8 +339,10 @@ export class SetupController {
     if (p.phase === "done") this.go(why === "play" ? "stale" : "plancard");
   }
 
-  /** Advanced's Rebuild: build --plan-only and the plan card (Build now / Cancel), then build. */
-  async rebuild() {
+  /** Advanced's Rebuild: build --plan-only and the plan card (Build now / Cancel), then build.
+   *  `jobs` is Install / rebuild's "Parallel jobs" (0 = this view's own choice). */
+  async rebuild(jobs = 0) {
+    if (jobs > 0) this.jobs = jobs;
     this.updating = false;
     await this.planThenCard("rebuild");
   }

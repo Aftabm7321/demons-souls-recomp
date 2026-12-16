@@ -1698,6 +1698,7 @@ function renderPort() {
   // the rebuild card: only for a checkout that has mac/rebuild.sh
   const canRebuild = !!b?.rebuildSh;
   $<HTMLButtonElement>("start").disabled = rebuildRunning || !canRebuild || gameRunning;
+  show($("steps-pick"), !setupRebuilds());
   $("run-lead-extra")?.remove();
   if (!canRebuild) {
     const p = el("p", "hint warn-text", t("run.needRepo"));
@@ -1763,7 +1764,8 @@ $("jobs").addEventListener("change", () => {
  *  build, the finished screen); anything else runs the old runner here, with its result on top. */
 function rebuild() {
   if (setupRebuilds()) {
-    void rebuildInSetup();
+    // run.py build rebuilds every step; Parallel jobs carries over (0 = the Setup view's own choice)
+    void rebuildInSetup(settings.jobs || 0);
     return;
   }
   showView("advanced", "install");
@@ -1824,6 +1826,8 @@ $("copy-log").addEventListener("click", () => navigator.clipboard.writeText(prog
 function renderProgress() {
   show($("cancel"), rebuildRunning);
   $<HTMLButtonElement>("start").disabled = rebuildRunning || !status?.builds?.rebuildSh || gameRunning;
+  // a kit with setup\run.py rebuilds through the Setup view, which always runs every step
+  show($("steps-pick"), !setupRebuilds());
   const steps = $("steps");
   steps.innerHTML = "";
   for (const s of progress.steps) {
