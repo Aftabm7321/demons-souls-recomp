@@ -24,6 +24,7 @@ mod proto;
 mod report;
 mod runner;
 mod saves;
+mod setup;
 mod steam;
 mod steam_art;
 mod trophies;
@@ -649,6 +650,8 @@ pub struct AppState {
     start_view: Mutex<Option<String>>,
     /// build_features' cache.
     features: Mutex<FeatureCache>,
+    /// The Windows setup / update run (setup.rs).
+    setup_run: Mutex<setup::SetupRun>,
 }
 
 /// A GUI app on macOS starts with a bare PATH; Homebrew's and the usual install places are added
@@ -2870,9 +2873,50 @@ async fn list_trophies() -> Result<trophies::TrophyList, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Before the window: on Windows, the WebView2 runtime must be there. When it is not, a message
+/// box explains it and offers DemonsSoulsLauncher-classic.exe; false = do not start the window.
+pub fn webview2_ready() -> bool {
+    if win::webview2_present() {
+        return true;
+    }
+    let classic = setup::classic_exe(None);
+    let text = if classic.is_some() {
+        "This launcher needs Microsoft Edge WebView2, which this PC does not have (Windows 11 and most Windows 10 PCs \
+         do). Nothing is installed by the launcher.\n\nOpen the classic launcher (DemonsSoulsLauncher-classic.exe) instead?"
+    } else {
+        "This launcher needs Microsoft Edge WebView2, which this PC does not have (Windows 11 and most Windows 10 PCs \
+         do). Nothing is installed by the launcher. Use the classic launcher, DemonsSoulsLauncher-classic.exe, from the \
+         release ZIP."
+    };
+    if win::message_box("Demon's Souls", text, classic.is_some()) {
+        if let Some(c) = classic {
+            let _ = Command::new(&c).current_dir(c.parent().unwrap_or(Path::new("."))).spawn();
+        }
+    }
+    false
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // a launcher renamed aside by an update (update.py put()) is not needed any more
+    setup::remove_old_exe();
     tauri::Builder::default()
+        // first: a second start only brings this window to the front and passes --play / --view on
+        // (two launchers must never both drive a setup, gui_design.md R8)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            if play_shortcut::requested(args.iter().cloned()) {
+                *app.state::<AppState>().play_request.lock().unwrap() = true;
+                let _ = app.emit("play-request", ());
+            }
+            if let Some(v) = play_shortcut::start_view(&args) {
+                let _ = app.emit("start-view", v);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .setup(|app| {
@@ -2884,7 +2928,25 @@ pub fn run() {
             *st.start_view.lock().unwrap() = play_shortcut::start_view(&args);
             Ok(())
         })
+        // closing the window while a setup, build or update works asks first (setup-close-requested;
+        // "Stop and close" = setup_quit). Nothing runs on in the background.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if setup::active(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.emit("setup-close-requested", ());
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            setup::setup_info,
+            setup::setup_folder_check,
+            setup::setup_start,
+            setup::setup_cancel,
+            setup::setup_quit,
+            setup::setup_query,
+            setup::setup_last_events,
+            setup::open_classic,
             get_settings,
             save_settings,
             get_input_map,

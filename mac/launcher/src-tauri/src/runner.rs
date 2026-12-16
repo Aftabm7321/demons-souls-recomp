@@ -93,7 +93,7 @@ pub fn cancel_grace() -> Duration {
 fn pump(mut r: impl Read, sink: Arc<dyn Sink>, done: Arc<AtomicBool>, order: Arc<Mutex<()>>) {
     let mut reader = Reader::new();
     let mut buf = [0u8; 16 * 1024];
-    let mut send = |items: Vec<Item>| {
+    let send = |items: Vec<Item>| {
         let _g = order.lock().unwrap();
         for it in items {
             if let Item::Event(e) = &it {
