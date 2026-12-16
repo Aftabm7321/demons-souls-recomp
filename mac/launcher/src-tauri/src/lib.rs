@@ -16,6 +16,7 @@ mod coop;
 mod input_map;
 mod install;
 mod mods;
+mod paths;
 mod platform;
 mod play_shortcut;
 mod proto;
@@ -1861,21 +1862,10 @@ pub struct Prereqs {
     sources_url: String,
 }
 
-#[cfg(windows)]
+/// Free space where `p` is (or would be), in GB: GetDiskFreeSpaceExW on Windows (no PowerShell is
+/// started by the launcher, gui_design.md R5), df elsewhere.
 fn free_gb(p: &Path) -> Option<u64> {
-    // the drive of `p`: PowerShell's Get-PSDrive gives its free bytes
-    let drive = s(p).chars().next().filter(|c| c.is_ascii_alphabetic())?;
-    let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-Command", &format!("(Get-PSDrive {drive}).Free")]);
-    let bytes: u64 = command_stdout(no_console(&mut cmd))?.trim().parse().ok()?;
-    Some(bytes >> 30)
-}
-
-#[cfg(not(windows))]
-fn free_gb(p: &Path) -> Option<u64> {
-    let out = command_stdout(Command::new("df").arg("-k").arg(p))?;
-    let kb: u64 = out.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
-    Some(kb / (1024 * 1024))
+    win::free_bytes(p).map(|b| b >> 30)
 }
 
 fn sources_url() -> String {
