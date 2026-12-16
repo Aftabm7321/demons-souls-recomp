@@ -22,8 +22,10 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 ".venv\Scripts\python.exe" tools\make_report.py %*
+set "DS_RC=%errorlevel%"
 echo.
 pause
+exit /b %DS_RC%
 
 :ds_unc_failed
 echo This network folder could not be given a drive letter: "%~dp0"

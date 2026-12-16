@@ -28,6 +28,8 @@ pub struct TrophyList {
     pub comm_id: String,
     pub title: String,
     pub trophies: Vec<Trophy>,
+    /// The Randomiser run whose unlocks these are (set by the command).
+    pub run: Option<u32>,
 }
 
 /// The entries of a TRP archive: (name, offset, size).
@@ -178,7 +180,7 @@ pub fn list(vfs: &Path, gamedata: &Path, lang: &str, icons: bool) -> Result<Trop
             }
         }
     }
-    Ok(TrophyList { comm_id, title, trophies })
+    Ok(TrophyList { comm_id, title, trophies, run: None })
 }
 
 #[cfg(test)]

@@ -10,6 +10,8 @@ import { initLog, renderLog, showLog } from "./gamelog";
 import { initMods, refreshMods, renderMods } from "./mods";
 import { initTrophies, refreshTrophies, renderTrophies } from "./trophies";
 import { flashSaved, human } from "./ui";
+import { createSaver } from "./saver";
+import { numberSteps } from "./steps";
 import { Runs, isRandom, restoreRun, runEntries, selectRun } from "./runs";
 import { showCredits } from "./credits";
 import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, relabelWindowsSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
@@ -344,16 +346,13 @@ document.querySelectorAll<HTMLElement>("[data-url]").forEach((b) =>
   b.addEventListener("click", () => invoke("open_url", { url: b.dataset.url })));
 
 // ---- settings persistence --------------------------------------------------------
-let saveTimer = 0;
-function persist(after?: () => void) {
-  window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(async () => {
-    await invoke("save_settings", { settings });
+const persist = createSaver(
+  () => invoke("save_settings", { settings }),
+  () => {
     flashSaved();
     updatePreview();
-    after?.();
-  }, 250);
-}
+  },
+);
 
 async function updatePreview() {
   try {
@@ -898,6 +897,7 @@ function applyLang(l: Lang) {
   renderPort();
   renderGame();
   renderControls();
+  void renderWinKeys();
   renderTrophies();
   renderMods();
   fillScreens();
@@ -1069,6 +1069,7 @@ function applyOs(s: Status) {
   fillFixedSelects();
   fillScreens();
   if (s.os === "windows") windowsSteps();
+  numberSteps(document);
   syncAll();
   compactTooltips();
   void refreshWinLangs();
@@ -2243,6 +2244,7 @@ async function main() {
   });
   initLog();
   initSaves({
+    run: playRun,
     keep: () => settings.saveBackupsKeep ?? 10,
     setKeep: (n) => {
       settings.saveBackupsKeep = n;
@@ -2268,7 +2270,7 @@ async function main() {
       renderProgress();
     },
   });
-  initTrophies();
+  initTrophies(playRun);
   initMoreSections();
   applyLang(settings.uiLang as Lang);
   await refreshStatus();

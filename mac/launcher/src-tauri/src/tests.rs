@@ -650,3 +650,25 @@ fn saves_follow_the_game_choice() {
     assert_eq!(save_root(&s, &port, None).0, "-coop");
     let _ = fs::remove_dir_all(&port);
 }
+
+#[test]
+fn a_new_randomiser_run_has_no_saves_to_write_into() {
+    let port = std::env::temp_dir().join(format!("ds-unplayed-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&port);
+    fs::create_dir_all(port.join("random/runs/3")).unwrap();
+    let mut s = Settings::default();
+    assert_eq!(run_in_use(&s, &port, Some(4)), None);
+    assert!(!unplayed_run(&s, &port, Some(4)));
+    s.game_copy = "random".into();
+    assert_eq!(run_in_use(&s, &port, None), Some(3));
+    assert!(!unplayed_run(&s, &port, Some(3)));
+    assert!(unplayed_run(&s, &port, Some(4)));
+    // the older version's single folder belongs to one run (the first free number), not to every new one
+    let old = port.join("random").join("gamedata");
+    fs::create_dir_all(old.join("dev_hdd0")).unwrap();
+    assert_eq!(save_root(&s, &port, Some(1)).1, old);
+    assert!(!unplayed_run(&s, &port, Some(1)));
+    assert_eq!(save_root(&s, &port, Some(4)).1, port.join("random/runs/4").join("gamedata"));
+    assert!(unplayed_run(&s, &port, Some(4)));
+    let _ = fs::remove_dir_all(&port);
+}

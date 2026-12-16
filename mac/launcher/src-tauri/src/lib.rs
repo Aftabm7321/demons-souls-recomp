@@ -698,6 +698,21 @@ fn install_target(s: &Settings) -> PathBuf {
 // The saves, the logs, the shader cache
 // ---------------------------------------------------------------------------
 
+/// The Randomiser run whose saves `save_root` gives; None with the other games.
+fn run_in_use(st: &Settings, port: &Path, run: Option<u32>) -> Option<u32> {
+    random_mode(&st.game_copy)?;
+    let var = extra_var(st, "DES_RANDOM_RUN").and_then(|v| runs::run_number(&v));
+    Some(run.or(var).unwrap_or_else(|| runs::scan(port).last))
+}
+
+/// A Randomiser run with no folder yet (and not the older version's saves): the launcher copies,
+/// restores and imports nothing into it.
+fn unplayed_run(st: &Settings, port: &Path, run: Option<u32>) -> bool {
+    run_in_use(st, port, run).is_some_and(|n| {
+        !port.join("random").join("runs").join(n.to_string()).is_dir() && save_root(st, port, run).1 != port.join("random").join("gamedata")
+    })
+}
+
 /// Which saves the Game choice plays, as PLAY.bat / play.sh pick them: (the backups folder's
 /// suffix, the gamedata folder). Boss rush, each Randomiser run (`run`: the Run box; None = the
 /// last played) and co-op have their own; else PS3_GAMEDATA_ROOT from the extra variables, else
@@ -708,14 +723,12 @@ fn save_root(st: &Settings, port: &Path, run: Option<u32>) -> (String, PathBuf) 
         let dir = var("DES_BOSS_RUSH_DIR").filter(|_| platform::OS != platform::Os::Windows).unwrap_or_else(|| port.join("bossrush"));
         return ("-bossrush".into(), dir.join("gamedata"));
     }
-    if random_mode(&st.game_copy).is_some() {
-        let n = run
-            .or_else(|| var("DES_RANDOM_RUN").and_then(|v| runs::run_number(&v.to_string_lossy())))
-            .unwrap_or_else(|| runs::scan(port).last);
+    if let Some(n) = run_in_use(st, port, run) {
         let mut dir = port.join("random").join("runs").join(n.to_string()).join("gamedata");
         // the single folder of an older version, until make_random.py moves it into a run
         let old = port.join("random").join("gamedata");
-        if !dir.exists() && old.is_dir() {
+        // only for the run it counts as (runs::scan): another, new run has none
+        if !dir.exists() && old.is_dir() && runs::scan(port).last == n {
             dir = old;
         }
         return (format!("-random-{n}"), dir);
@@ -727,10 +740,6 @@ fn save_root(st: &Settings, port: &Path, run: Option<u32>) -> (String, PathBuf) 
         return ("-coop".into(), coop);
     }
     (String::new(), normal)
-}
-
-fn gamedata_root(st: &Settings, port: &Path) -> PathBuf {
-    save_root(st, port, None).1
 }
 
 /// The saves Play uses with this Game choice, and their own backups folder (a backup is only ever
@@ -3200,13 +3209,24 @@ fn game_busy(state: &AppState) -> bool {
 
 const BUSY: &str = "the game is running: close it before changing saves";
 
-/// Run `f` on the saves' folders. Never while the game runs.
-fn with_saves<T>(state: &State<'_, AppState>, f: impl FnOnce(&saves::Locations) -> Result<T, String>) -> Result<T, String> {
+const UNPLAYED: &str = "that Randomiser run has not been played yet: play it first";
+
+/// `with_saves` for what writes saves: refused for a run that has not been played.
+fn with_saves_into<T>(state: &State<'_, AppState>, run: Option<u32>, f: impl FnOnce(&saves::Locations) -> Result<T, String>) -> Result<T, String> {
+    let st = load_settings_file();
+    if port_root(&st).is_some_and(|p| unplayed_run(&st, &p, run)) {
+        return Err(UNPLAYED.into());
+    }
+    with_saves(state, run, f)
+}
+
+/// Run `f` on the saves' folders (`run`: the Run box). Never while the game runs.
+fn with_saves<T>(state: &State<'_, AppState>, run: Option<u32>, f: impl FnOnce(&saves::Locations) -> Result<T, String>) -> Result<T, String> {
     let game = state.game.lock().unwrap();
     if game.is_some() || process_running(platform::game_process()) {
         return Err(BUSY.into());
     }
-    let loc = locations(&load_settings_file())?;
+    let loc = locations_for(&load_settings_file(), run)?;
     let r = f(&loc);
     drop(game);
     r
@@ -3225,13 +3245,19 @@ pub struct SavesOverview {
     backups_dir: String,
     game_running: bool,
     rpcs3_running: bool,
+    run: Option<u32>,
+    run_new: bool,
 }
 
 #[tauri::command]
-async fn saves_overview(state: State<'_, AppState>, user: Option<String>) -> Result<SavesOverview, String> {
+async fn saves_overview(state: State<'_, AppState>, user: Option<String>, run: Option<u32>) -> Result<SavesOverview, String> {
     let running = game_busy(&state);
     tauri::async_runtime::spawn_blocking(move || -> Result<SavesOverview, String> {
-        let loc = locations(&load_settings_file())?;
+        let st = load_settings_file();
+        let port_dir = port_root(&st).ok_or("no port folder yet")?;
+        let run = run_in_use(&st, &port_dir, run);
+        let run_new = unplayed_run(&st, &port_dir, run);
+        let loc = locations_for(&st, run)?;
         let users = saves::rpcs3_users(&loc);
         let user = user.filter(|u| users.contains(u)).or_else(|| users.first().cloned()).unwrap_or_else(|| saves::PORT_USER.into());
         let mut port = saves::list_slots(&loc, Side::Port, "", true);
@@ -3248,6 +3274,8 @@ async fn saves_overview(state: State<'_, AppState>, user: Option<String>) -> Res
             backups_dir: s(&loc.backups),
             game_running: running,
             rpcs3_running: process_running("rpcs3") || process_running("RPCS3"),
+            run,
+            run_new,
         })
     })
     .await
@@ -3255,31 +3283,31 @@ async fn saves_overview(state: State<'_, AppState>, user: Option<String>) -> Res
 }
 
 #[tauri::command]
-async fn saves_backup(state: State<'_, AppState>, side: Side, user: String, slot: Option<String>) -> Result<Option<BackupMeta>, String> {
-    with_saves(&state, |loc| {
+async fn saves_backup(state: State<'_, AppState>, side: Side, user: String, slot: Option<String>, run: Option<u32>) -> Result<Option<BackupMeta>, String> {
+    with_saves(&state, run, |loc| {
         let one = slot.map(|s| vec![s]);
         saves::create_backup(loc, side, &user, one.as_deref(), "manual", now_secs())
     })
 }
 
 #[tauri::command]
-async fn saves_restore(state: State<'_, AppState>, id: String, slot: Option<String>) -> Result<saves::Report, String> {
-    with_saves(&state, |loc| saves::restore_backup(loc, &id, slot.as_deref(), now_secs()))
+async fn saves_restore(state: State<'_, AppState>, id: String, slot: Option<String>, run: Option<u32>) -> Result<saves::Report, String> {
+    with_saves_into(&state, run, |loc| saves::restore_backup(loc, &id, slot.as_deref(), now_secs()))
 }
 
 #[tauri::command]
-async fn saves_delete_backup(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    with_saves(&state, |loc| saves::delete_backup(loc, &id))
+async fn saves_delete_backup(state: State<'_, AppState>, id: String, run: Option<u32>) -> Result<(), String> {
+    with_saves(&state, run, |loc| saves::delete_backup(loc, &id))
 }
 
 #[tauri::command]
-async fn saves_copy(state: State<'_, AppState>, from: Side, to: Side, user: String, slot: String) -> Result<saves::Report, String> {
-    with_saves(&state, |loc| saves::copy_slot(loc, from, to, &user, &slot, now_secs()))
+async fn saves_copy(state: State<'_, AppState>, from: Side, to: Side, user: String, slot: String, run: Option<u32>) -> Result<saves::Report, String> {
+    with_saves_into(&state, run, |loc| saves::copy_slot(loc, from, to, &user, &slot, now_secs()))
 }
 
 #[tauri::command]
-async fn saves_delete_slot(state: State<'_, AppState>, side: Side, user: String, slot: String) -> Result<BackupMeta, String> {
-    with_saves(&state, |loc| saves::delete_slot(loc, side, &user, &slot, now_secs()))
+async fn saves_delete_slot(state: State<'_, AppState>, side: Side, user: String, slot: String, run: Option<u32>) -> Result<BackupMeta, String> {
+    with_saves(&state, run, |loc| saves::delete_slot(loc, side, &user, &slot, now_secs()))
 }
 
 fn zip_dest(dest: &str) -> Result<PathBuf, String> {
@@ -3294,15 +3322,15 @@ fn zip_dest(dest: &str) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-async fn saves_export_zip(state: State<'_, AppState>, slots: Option<Vec<String>>, dest: String) -> Result<String, String> {
+async fn saves_export_zip(state: State<'_, AppState>, slots: Option<Vec<String>>, dest: String, run: Option<u32>) -> Result<String, String> {
     let dest = zip_dest(&dest)?;
-    with_saves(&state, |loc| saves::export_zip(loc, slots.as_deref(), &dest, now_secs()))?;
+    with_saves(&state, run, |loc| saves::export_zip(loc, slots.as_deref(), &dest, now_secs()))?;
     Ok(s(&dest))
 }
 
 #[tauri::command]
-async fn saves_import_zip(state: State<'_, AppState>, path: String) -> Result<saves::Report, String> {
-    with_saves(&state, |loc| saves::import_zip(loc, Path::new(path.trim()), now_secs()))
+async fn saves_import_zip(state: State<'_, AppState>, path: String, run: Option<u32>) -> Result<saves::Report, String> {
+    with_saves_into(&state, run, |loc| saves::import_zip(loc, Path::new(path.trim()), now_secs()))
 }
 
 /// The trophy list's language: the console language when one is set, else the launcher's.
@@ -3319,11 +3347,14 @@ fn trophy_lang(st: &Settings) -> String {
 /// The game's trophies with the unlocks the runtime keeps (Game page): names and icons from the
 /// player's own game/PS3_GAME/TROPDIR, unlocks from <gamedata>/trophies.
 #[tauri::command]
-async fn list_trophies() -> Result<trophies::TrophyList, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn list_trophies(run: Option<u32>) -> Result<trophies::TrophyList, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<trophies::TrophyList, String> {
         let st = load_settings_file();
         let port = port_root(&st).ok_or("no port folder yet")?;
-        trophies::list(&game_root(&port), &gamedata_root(&st, &port), &trophy_lang(&st), true)
+        let run = run_in_use(&st, &port, run);
+        let mut list = trophies::list(&game_root(&port), &save_root(&st, &port, run).1, &trophy_lang(&st), true)?;
+        list.run = run;
+        Ok(list)
     })
     .await
     .map_err(|e| e.to_string())?

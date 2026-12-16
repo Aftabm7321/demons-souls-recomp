@@ -17,8 +17,14 @@ interface TrophyList {
   commId: string;
   title: string;
   trophies: Trophy[];
+  /** The Randomiser run whose unlocks these are; null with the other games. */
+  run: number | null;
 }
 
+/** The Run box's choice (null: not the Randomiser). */
+let chosen: () => number | null = () => null;
+let shown: number | null = null;
+let seq = 0;
 let last: TrophyList | null = null;
 let error = "";
 
@@ -36,6 +42,11 @@ export function renderTrophies() {
   const sum = document.getElementById("trophy-summary");
   if (!list || !sum) return;
   list.replaceChildren();
+  const note = document.getElementById("trophy-run");
+  if (note) {
+    note.textContent = shown === null ? "" : t("trophies.run", { n: shown });
+    note.classList.toggle("hidden", shown === null);
+  }
   if (!last) {
     sum.textContent = error ? t("trophies.none", { e: error }) : "";
     return;
@@ -63,17 +74,25 @@ export function renderTrophies() {
 }
 
 export async function refreshTrophies() {
+  const mine = ++seq;
+  const run = chosen();
   try {
-    last = await invoke<TrophyList>("list_trophies");
+    const next = await invoke<TrophyList>("list_trophies", { run });
+    if (mine !== seq) return;
+    last = next;
+    shown = next.run;
     error = "";
   } catch (e) {
+    if (mine !== seq) return;
     last = null;
+    shown = run;
     error = String(e);
   }
   renderTrophies();
 }
 
-export function initTrophies() {
+export function initTrophies(run: () => number | null) {
+  chosen = run;
   document.getElementById("trophy-refresh")?.addEventListener("click", () => void refreshTrophies());
   void refreshTrophies();
 }
