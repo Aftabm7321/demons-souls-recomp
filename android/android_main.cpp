@@ -301,11 +301,13 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
 #endif
 
     // The game files: the app's own folder (adb push), else the ones termux_build.sh made on the device (the
-    // shell APK, with "All files access"; without it the stat fails and the first is used).
+    // shell APK, with "All files access").
     std::string G = F + "/game";
-    if (!exists(G + "/PS3_GAME/USRDIR/EBOOT.elf") &&
-        exists("/sdcard/DemonsSoulsRecomp/game/PS3_GAME/USRDIR/EBOOT.elf"))
-        G = "/sdcard/DemonsSoulsRecomp/game";
+    if (!exists(G + "/PS3_GAME/USRDIR/EBOOT.elf"))
+        if (FILE* f = fopen("/sdcard/DemonsSoulsRecomp/game/PS3_GAME/USRDIR/EBOOT.elf", "rb")) {   // not stat: that
+            fclose(f);                                                  // succeeds without the access too
+            G = "/sdcard/DemonsSoulsRecomp/game";
+        }
     fprintf(stderr, "[android] game files: %s\n", G.c_str());
     const std::string eboot = G + "/PS3_GAME/USRDIR/EBOOT.elf";
     if (!exists(eboot)) {

@@ -38,7 +38,8 @@ final class GameLibrary {
         File own = new File(c.getExternalFilesDir(null), "game");
         if (new File(own, eboot).isFile()) return own;
         File shared = new File(Environment.getExternalStorageDirectory(), "DemonsSoulsRecomp/game");
-        return new File(shared, eboot).isFile() ? shared : own;
+        // Without "All files access" Android still says such a file is there, but the game could not read it.
+        return canReadShared() && new File(shared, eboot).isFile() ? shared : own;
     }
 
     /** Whether there is a library to run: inside the APK, in private storage already, or one to copy. */
