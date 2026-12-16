@@ -99,6 +99,11 @@ pub struct Settings {
     pub aspect: String,
     /// DES_UPSCALE (Windows, Linux): "" (smooth) or "nearest" (launcher.ini pic_upscale).
     pub scale_filter: String,
+    /// DES_SCREEN (Linux, US disc): the game draws the world for this shape ("4:3", "5:4", "16:10",
+    /// "21:9", "window"); "" = the game's 16:9. It replaces `aspect`.
+    pub screen_shape: String,
+    /// DES_MODMENU=1 (Linux, US disc; not with boss rush or co-op): the in-game mod menu.
+    pub mod_menu: bool,
     /// PS3_WINDOW_ICON=<game/PS3_GAME/ICON0.PNG>: the game's own window shows the player's icon
     /// in the Dock instead of a generic one.
     pub game_window_icon: bool,
@@ -221,6 +226,8 @@ impl Default for Settings {
             upscale: String::new(),
             aspect: String::new(),
             scale_filter: String::new(),
+            screen_shape: String::new(),
+            mod_menu: false,
             game_window_icon: true,
             game_icon: false,
             aa: String::new(),
@@ -956,6 +963,28 @@ fn valid_name(v: &str) -> Option<String> {
     (!n.is_empty() && n.chars().count() <= 16 && !n.chars().any(char::is_control)).then(|| n.to_string())
 }
 
+/// Not another release than the US one, as far as the game folder says.
+fn us_disc(port: &Path) -> bool {
+    matches!(game_info(Some(port)).title_id.as_str(), "" | "BLUS30443")
+}
+
+/// DES_SCREEN and DES_MODMENU (the native Linux build only; the caller checks the system): the game
+/// has the camera hunks and the menu's addresses for the US disc alone.
+fn us_only_env(s: &Settings, features: &Features, us: bool) -> Vec<(String, String)> {
+    let mut v = Vec::new();
+    if !us {
+        return v;
+    }
+    if features.contains("DES_SCREEN") && matches!(s.screen_shape.as_str(), "4:3" | "5:4" | "16:10" | "21:9" | "window") {
+        v.push(("DES_SCREEN".into(), s.screen_shape.clone()));
+    }
+    // the game ignores the menu with boss rush and co-op
+    if features.contains("DES_MODMENU") && s.mod_menu && s.game_copy != "bossrush" && !matches!(s.coop.as_str(), "host" | "join") {
+        v.push(("DES_MODMENU".into(), "1".into()));
+    }
+    v
+}
+
 /// The environment Play gives mac/play.sh, on top of the launcher's own. Only what the build or
 /// play.sh reads (`features` for the build's), and only what differs from play.sh's and the
 /// runtime's defaults; the extra variables last (they win). `input`: the controls file, when the
@@ -977,9 +1006,12 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
         env.push(("DES_SIZE".into(), s.window_size.clone()));
     }
     if platform::OS == platform::Os::Linux {
-        if matches!(s.aspect.as_str(), "stretch" | "crop") {
+        let extras = us_only_env(s, features, port.is_none_or(us_disc));
+        // a true shape letterboxes on its own; DES_ASPECT would win over it and stretch or crop it
+        if matches!(s.aspect.as_str(), "stretch" | "crop") && !extras.iter().any(|(k, _)| k == "DES_SCREEN") {
             env.push(("DES_ASPECT".into(), s.aspect.clone()));
         }
+        env.extend(extras);
         if s.scale_filter == "nearest" {
             env.push(("DES_UPSCALE".into(), "nearest".into()));
         }
@@ -1526,6 +1558,8 @@ const FEATURE_MARKERS: &[&str] = &[
     "PS3_LUT_STRENGTH",
     "PS3_LUT_PRESET",
     "DES_RES_SCALE",
+    "DES_SCREEN",
+    "DES_MODMENU",
     "PS3_UPSCALE",
     "PS3_WINDOW_MODE",
     "PS3_DISPLAY",

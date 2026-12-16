@@ -5425,7 +5425,13 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     - **In the Tauri window too (merge, 2026-12-16).** Resolution has 360p / 480p (not on the Mac), Window size is
       offered on Windows and Linux with the classic's list, and Picture shape / Upscale filter are new rows.
       `launcher.ini` keeps the classic's keys (`res_id`, `res_q`, `res_scale`, `pic_size`, `pic_shape`,
-      `pic_upscale`), so either launcher reads the other's choice. DES_SCREEN (fix 248) has no row in either one.
+      `pic_upscale`), so either launcher reads the other's choice. The classic has no row for DES_SCREEN (fix 248); the
+      Tauri window has one on Linux, "True aspect ratio", and a "Mod menu" switch (DES_MODMENU, fix 251), both on its
+      Play page for the US disc only (`launch_env` / `us_only_env`; `launcher.json`, not `launcher.ini`: the classic
+      does not know them). With a true shape set, Picture shape is greyed out and DES_ASPECT is not passed; the menu
+      switch is greyed out with boss rush and co-op. Neither is offered on Windows (the menu has no input there, the
+      true shape was never built or run there) or macOS. A native Linux build does not make the menu's item list
+      (`linux/native/build.sh`): the Items page says so until `tools/make_item_catalog.py` is run.
       Also from the merge: `des_screen.c` used `clock_gettime`, which did not compile for Windows; it has a
       Windows clock now. The merged tree has not been built or run as a game.
 

@@ -39,6 +39,8 @@ export interface Settings {
   resScale: string;
   upscale: string;
   aspect: string;
+  screenShape: string;
+  modMenu: boolean;
   scaleFilter: string;
   gameWindowIcon: boolean;
   gameIcon: boolean;
@@ -630,6 +632,8 @@ function bindSettings() {
   bindSelect("res-scale", "resScale");
   bindSelect("upscale", "upscale");
   bindSelect("aspect", "aspect");
+  bindSelect("screen-shape", "screenShape");
+  bindCheck("mod-menu", "modMenu");
   bindSelect("scale-filter", "scaleFilter");
   bindSelect("lut-preset", "lutPreset");
   bindSelect("fps-rate", "fps");
@@ -746,6 +750,8 @@ const DEFAULTS: Partial<Settings> = {
   resScale: "",
   upscale: "",
   aspect: "",
+  screenShape: "",
+  modMenu: false,
   scaleFilter: "",
   gameWindowIcon: true,
   gameIcon: false,
@@ -895,6 +901,7 @@ async function refreshStatus() {
   renderPort();
   renderGame();
   renderFeatures();
+  renderLinuxExtras();
   refreshSteam();
 }
 
@@ -915,6 +922,20 @@ function renderPlayMode() {
     }).catch(() => {});
   }
   $("coop-code").textContent = host && coopCode ? " " + t("settings.coopCode", { code: coopCode }) : "";
+  renderLinuxExtras();
+}
+
+/** True aspect ratio and the mod menu (Linux): the game knows only the US disc's addresses, so both
+ *  rows go away for another release; the menu is off with boss rush and co-op; a true shape replaces
+ *  Picture shape. A row the build lacks stays disabled (renderFeatures). */
+function renderLinuxExtras() {
+  const id = status?.game.titleId;
+  const otherDisc = !!id && id !== "BLUS30443";
+  for (const row of ["screen-shape-row", "mod-menu-row"]) $(row).classList.toggle("region-off", otherDisc);
+  const lacking = (row: string) => $(row).classList.contains("feature-off");
+  $<HTMLInputElement>("mod-menu").disabled = lacking("mod-menu-row") || settings.gameCopy === "bossrush" || settings.coop !== "off";
+  $<HTMLSelectElement>("aspect").disabled =
+    currentOs() === "linux" && !!settings.screenShape && !otherDisc && !lacking("screen-shape-row");
 }
 
 /** The system the launcher runs on: its words (i18n forOs), and the rows only one system has

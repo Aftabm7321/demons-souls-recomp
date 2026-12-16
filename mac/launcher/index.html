@@ -193,6 +193,26 @@
               <span class="opt-text"><label class="opt-label" for="window-size" data-i18n="settings.windowSize">Tamanho da janela</label><span class="hint" data-i18n="settings.windowSizeHint"></span></span>
               <select id="window-size" class="size-select"></select>
             </div>
+            <div class="opt" data-os="windows linux">
+              <span class="opt-text"><label class="opt-label" for="aspect" data-i18n="settings.aspect">Formato da imagem</label><span class="hint" data-i18n="settings.aspectHint"></span></span>
+              <select id="aspect">
+                <option value="" data-i18n="settings.aspectLetterbox">Barras pretas</option>
+                <option value="stretch" data-i18n="settings.aspectStretch">Esticar</option>
+                <option value="crop" data-i18n="settings.aspectCrop">Cortar</option>
+              </select>
+            </div>
+            <!-- Linux, US disc: the game itself draws the world for the shape (DES_SCREEN, NOTES fixes 248, 250) -->
+            <div class="opt" id="screen-shape-row" data-os="linux" data-feature="DES_SCREEN">
+              <span class="opt-text"><label class="opt-label" for="screen-shape"><span data-i18n="settings.screenShape">Proporção real</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></label><span class="hint" data-i18n="settings.screenShapeHint"></span></span>
+              <select id="screen-shape">
+                <option value="" data-i18n="settings.screenShapeOff">16:9 (original)</option>
+                <option value="4:3">4:3</option>
+                <option value="5:4">5:4</option>
+                <option value="16:10">16:10</option>
+                <option value="21:9">21:9</option>
+                <option value="window" data-i18n="settings.screenShapeWindow">Formato da janela</option>
+              </select>
+            </div>
             <div class="opt" data-feature="PS3_DISPLAY">
               <span class="opt-text"><label class="opt-label" for="display" data-i18n="settings.screen">Tela</label><span class="hint" data-i18n="settings.screenHint"></span></span>
               <select id="display"></select>
@@ -272,6 +292,11 @@
                 <span class="switch"><input id="mana-regen" type="checkbox" /><i></i></span>
               </label>
             </div>
+            <!-- Linux, US disc: the in-game mod menu (DES_MODMENU, NOTES fixes 251-256) -->
+            <label class="opt" id="mod-menu-row" data-os="linux" data-feature="DES_MODMENU">
+              <span class="opt-text"><span class="opt-label"><span data-i18n="settings.modMenu">Menu de mods</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></span><span class="hint" data-i18n="settings.modMenuHint"></span></span>
+              <span class="switch"><input id="mod-menu" type="checkbox" /><i></i></span>
+            </label>
             <!-- Windows: the classic launcher's Options (launcher.ini vrr, power_save) -->
             <label class="opt" data-os="windows">
               <span class="opt-text"><span class="opt-label" data-i18n="settings.vrr">G-Sync screen</span><span class="hint" data-i18n="settings.vrrHint"></span></span>
@@ -321,14 +346,6 @@
                 <select id="upscale">
                   <option value="" data-i18n="settings.upscaleOff">Simples</option>
                   <option value="metalfx">MetalFX</option>
-                </select>
-              </div>
-              <div class="opt" data-os="windows linux">
-                <span class="opt-text"><label class="opt-label" for="aspect" data-i18n="settings.aspect">Formato da imagem</label><span class="hint" data-i18n="settings.aspectHint"></span></span>
-                <select id="aspect">
-                  <option value="" data-i18n="settings.aspectLetterbox">Barras pretas</option>
-                  <option value="stretch" data-i18n="settings.aspectStretch">Esticar</option>
-                  <option value="crop" data-i18n="settings.aspectCrop">Cortar</option>
                 </select>
               </div>
               <div class="opt" data-os="windows linux">

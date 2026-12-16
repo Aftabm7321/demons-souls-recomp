@@ -29,9 +29,9 @@ const CONTROLS = `ui-lang play hero-capture home-blocker-act inst-key inst-redum
 
 /** The everyday settings, open on the Play page, card by card (the classic launcher's sections). */
 const CARDS: Record<string, string[]> = {
-  "sec-picture": ["fps-rate", "custom-fps", "res-scale", "window-mode", "window-size", "display", "vsync", "preset", "show-fps"],
+  "sec-picture": ["fps-rate", "custom-fps", "res-scale", "window-mode", "window-size", "aspect", "screen-shape", "display", "vsync", "preset", "show-fps"],
   "sec-world": ["game-copy", "br-souls", "game-lang", "char-name", "video", "ffmpeg-warn", "skip-intro"],
-  "sec-options": ["god-mode", "easy-mode", "omniroll", "mana-regen", "vrr", "power-save", "audio-mute", "keep-awake"],
+  "sec-options": ["god-mode", "easy-mode", "omniroll", "mana-regen", "mod-menu", "vrr", "power-save", "audio-mute", "keep-awake"],
   "sec-coop": ["coop", "coop-join", "coop-code"],
 };
 
@@ -185,6 +185,10 @@ describe("the classic launcher's Windows-only choices (launcher.ini)", () => {
       expect(inside(id, `#${where}`), `${id} in ${where}`).toBe(true);
       expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("windows");
     }
+  });
+  it("offer the true aspect ratio and the mod menu on Linux only", () => {
+    for (const id of ["screen-shape", "mod-menu"]) expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("linux");
+    for (const id of ["screen-shape-row", "mod-menu-row"]) expect(byId(id)!.getAttribute("data-feature"), id).toMatch(/^DES_(SCREEN|MODMENU)$/);
   });
   it("include the 1.25x and 4x resolutions, Windows only, and 360p / 480p off the Mac", () => {
     const opts = Array.from(doc.querySelectorAll<HTMLOptionElement>("#res-scale option"));
