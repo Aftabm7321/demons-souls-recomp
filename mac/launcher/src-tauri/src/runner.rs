@@ -302,6 +302,52 @@ mod tests {
         assert_eq!(*sink.0.lock().unwrap(), ["gone"]);
     }
 
+    /// tests/fake_backend.py through the runner (when a python is on PATH).
+    fn fake(dir: &std::path::Path, extra: &[&str]) -> Option<Spec> {
+        let ok = Command::new("python").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("no python: skipped");
+            return None;
+        }
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fake_backend.py");
+        let mut args = vec![script.to_string_lossy().into_owned()];
+        args.extend(extra.iter().map(|s| s.to_string()));
+        Some(Spec { program: "python".into(), args, cwd: dir.to_path_buf(), cancel_file: dir.join("logs").join("cancel.request"), ..Default::default() })
+    }
+
+    #[test]
+    fn the_fake_backend_stops_on_cancel_within_2s() {
+        let d = tmp("fake-cancel");
+        let Some(spec) = fake(&d, &["--delay", "200", "install", "--progress", "jsonl"]) else { return };
+        let (tx, rx) = mpsc::channel();
+        let sink = Arc::new(Collect(Mutex::new(Vec::new()), tx));
+        let h = start(&spec, sink.clone()).unwrap();
+        thread::sleep(Duration::from_millis(800));
+        let t = std::time::Instant::now();
+        h.cancel(Duration::from_secs(15));
+        let (code, done) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        assert_eq!((code, done), (2, true));
+        let got = sink.0.lock().unwrap();
+        assert_eq!(got.last().map(String::as_str), Some("ev:done"));
+    }
+
+    #[test]
+    fn a_backend_that_ignores_cancel_is_terminated_after_the_grace() {
+        let d = tmp("fake-ignore");
+        let Some(spec) = fake(&d, &["--delay", "200", "--ignore-cancel", "install"]) else { return };
+        let (tx, rx) = mpsc::channel();
+        let sink = Arc::new(Collect(Mutex::new(Vec::new()), tx));
+        let h = start(&spec, sink).unwrap();
+        thread::sleep(Duration::from_millis(500));
+        let t = std::time::Instant::now();
+        h.cancel(Duration::from_millis(700));
+        let (code, done) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(!done);
+        assert_ne!(code, 0);
+        assert!(t.elapsed() >= Duration::from_millis(600) && t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    }
+
     #[test]
     fn backend_argv_is_the_portable_python() {
         if std::env::var("DS_BACKEND_CMD").is_ok() {
