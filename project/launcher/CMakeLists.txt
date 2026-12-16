@@ -17,8 +17,9 @@ target_link_libraries(DemonsSoulsLauncher PRIVATE comctl32 gdiplus shell32 user3
 # launcher.rc carries the manifest (modern controls, DPI awareness); no second one from the linker.
 target_link_options(DemonsSoulsLauncher PRIVATE /MANIFEST:NO)
 
-# Next to PLAY.bat, on every build. An open launcher locks its exe: then this says so and the build
-# goes on (the next one copies it).
+# Next to PLAY.bat, on every build, as DemonsSoulsLauncher-classic.exe, and as DemonsSoulsLauncher.exe only when
+# that is missing or a classic one too (never over the Tauri launcher: copy_to_root.cmake). An open launcher locks
+# its exe: then this says so and the build goes on (the next one copies it).
 set(DS_LAUNCHER_DEST "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Where the launcher is copied (next to PLAY.bat)")
 add_custom_target(DemonsSoulsLauncher_copy ALL
     COMMAND "${CMAKE_COMMAND}" "-DSRC=$<TARGET_FILE:DemonsSoulsLauncher>" "-DDST=${DS_LAUNCHER_DEST}"
