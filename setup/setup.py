@@ -803,6 +803,9 @@ def step_decrypt(args, cfg):
         elf = find_eboot_elf()
     if not elf and progress.gui():
         decrypt_failed_gui(eboot)
+    if not elf and args.get('lift_only'):   # on an Android device: there is no RPCS3 to fall back to
+        fail('EBOOT.BIN could not be decrypted (see above); put a decrypted EBOOT.elf beside it and run this again',
+             'eboot_hash')
     if not elf:
         rpcs3 = find_rpcs3(args, cfg)
         # RPCS3 needs Microsoft's Visual C++ runtime, which the setup does not install: download it only when the
@@ -1180,7 +1183,7 @@ def finish_record():
 
 def parse_args(a):
     """SETUP.bat's arguments: [image] [--key HEX|file] [--rpcs3 exe] [--jobs N] [--update PKG|yes|no]
-    [--no-update] [--with-update]. --update yes / no are the launcher's switch (run.py)."""
+    [--no-update] [--with-update] [--lift-only]. --update yes / no are the launcher's switch (run.py)."""
     args, a = {}, list(a)
     while a:
         x = a.pop(0)
@@ -1190,6 +1193,8 @@ def parse_args(a):
             args['no_update'] = True
         elif x == '--with-update':
             args['with_update'] = True
+        elif x == '--lift-only':   # android/termux_build.sh: the game's code only, no PC build
+            args['lift_only'] = True
         elif x in ('-h', '--help'):
             args['help'] = True
         else:
@@ -1240,6 +1245,9 @@ def install(args):
         traceback.print_exc(file=sys.stdout)
         fail(f'{e.__class__.__name__}: {e}', code if code != 'internal' else
              ('patch_failed' if sid == 'patch' else 'lift_failed'), **extra)
+    if args.get('lift_only'):
+        say('\nThe game\'s code is in port/. (--lift-only: nothing is built here.)')
+        return
     step(6, 'build DemonsSoulsRecomp.exe (the first build takes a while: 10-30 minutes)')
     for d in ('hdd0', 'hdd1', 'no_flash', 'logs'):
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)

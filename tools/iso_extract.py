@@ -85,8 +85,12 @@ def regions(s0):
 
 
 def dec_sector(key, buf, lba):
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     iv = b'\0' * 12 + struct.pack('>I', lba)
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except ImportError:   # Termux: python-pycryptodomex (cryptography there also needs cffi from PyPI)
+        from Cryptodome.Cipher import AES
+        return AES.new(key, AES.MODE_CBC, iv).decrypt(buf)
     d = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
     return d.update(buf) + d.finalize()
 

@@ -57,6 +57,11 @@ try:                            # pycryptodome, in the toolkit's requirements; o
 except ImportError:
     AES = None
 if AES is None:
+    try:                        # the same, as Termux packages it (python-pycryptodomex, android/termux_build.sh)
+        from Cryptodome.Cipher import AES
+    except ImportError:
+        pass
+if AES is None:
     # This port's SETUP installs `cryptography` (setup/requirements.txt), not pycryptodome: the same three AES
     # modes through it, behind pycryptodome's AES.new() spelling (CTR's 16-byte initial_value is the counter block).
     try:
