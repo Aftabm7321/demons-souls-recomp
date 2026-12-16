@@ -720,6 +720,9 @@ def main(argv=None):
         return e.code or 0
     if a.progress == 'jsonl':
         os.environ['DS_PROGRESS'] = 'jsonl'
+    if not progress.gui() and not progress.jsonl() and a.op in ('install', 'build'):
+        import build
+        build.no_quickedit()   # a console: a click in the window must not pause the setup or the build
     root = os.environ.get('DS_KIT_ROOT') if is_worker() and os.environ.get('DS_KIT_ROOT') else ROOT
     progress.set_root(root)
     if a.op == 'update' and a.check and a.install:

@@ -254,6 +254,12 @@ rem now, then play. Only then -- an up-to-date folder starts straight away.
 rem (gotos, not ( ) blocks: a ")" in the folder's path would end a block.)
 rem DES_NO_REBUILD=1 ("Keep my build after updates" in the launcher) plays the build there is instead, and a
 rem rebuild that does not finish asks whether to play it anyway.
+rem A setup or build running in this folder (logs\setup.lock, its process alive) may be linking the exe right now.
+if exist "%D%\logs\setup.lock" call :lock_live
+if defined LOCKED goto locked
+rem DES_BUILD_CHECKED=1: the Tauri launcher has already asked setup\run.py status and decided (rebuilt, or the player
+rem chose the old build): no test, no rebuild window. DES_LAUNCHER keeps its meaning for the classic launcher.
+if "%DES_BUILD_CHECKED%"=="1" goto play
 call :stale
 if not defined STALE goto play
 if "%DES_NO_REBUILD%"=="1" goto stale_keep
@@ -361,6 +367,19 @@ echo Boss rush: game_bossrush could not be made from your game files (the messag
 echo if it asks for it, or pick "Game: Normal" in the launcher to play the normal game.
 if not defined DES_LAUNCHER pause
 exit /b 1
+rem LOCKED=<pid> when logs\setup.lock's owner is still running ({"op":"build","pid":N,...}: the pid is the 4th token).
+:lock_live
+set "LOCKED="
+for /f "usebackq tokens=4 delims=:,}" %%A in ("%D%\logs\setup.lock") do (
+  tasklist /FI "PID eq %%A" /NH 2>nul | findstr /c:" %%A " >nul && set "LOCKED=%%A"
+)
+exit /b 0
+:locked
+echo.
+echo A setup or build is running in this folder (process %LOCKED%). Wait for it to finish, then start again.
+if not defined DES_LAUNCHER pause
+exit /b 1
+
 rem STALE=1 when patches\ differs from what the last successful build used (see :play above).
 :stale
 set "STALE="

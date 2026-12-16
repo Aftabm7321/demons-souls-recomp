@@ -39,7 +39,9 @@ rem An Asian / Japanese setup from before update 1.04 was supported: asked once 
 rem yes; then the setup installs it, decrypts and recompiles, and builds).
 ".venv\Scripts\python.exe" setup\setup.py --offer-update
 if errorlevel 3 goto :update104
-".venv\Scripts\python.exe" setup\build.py %*
+rem setup\run.py build: patches re-applied, then setup\build.py's build and cleanup (the launcher runs the same). It
+rem takes logs\setup.lock: a setup or build already running in this folder is said, not run twice.
+".venv\Scripts\python.exe" setup\run.py build %*
 exit /b %errorlevel%
 
 :update104

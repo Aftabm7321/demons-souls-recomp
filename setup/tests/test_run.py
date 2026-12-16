@@ -265,6 +265,26 @@ class DryRuns(Kit):
                          ['venv', 'patches', 'compiler', 'plan'])
 
 
+class ArgsCompat(unittest.TestCase):
+    """SETUP.bat / BUILD.bat pass their own arguments to run.py install / build unchanged."""
+
+    def test_setup_bat_arguments(self):
+        a = RUN.parser().parse_args(['install', 'D:\\Demon s.iso', '--key', 'k.dkey', '--rpcs3', 'r.exe',
+                                     '--jobs', '4', '--no-update'])
+        self.assertEqual((a.rest, a.key, a.rpcs3, a.jobs, a.no_update), (['D:\\Demon s.iso'], 'k.dkey', 'r.exe', 4, True))
+        a = RUN.parser().parse_args(['install', '--update', 'U.pkg'])
+        self.assertEqual(a.update, 'U.pkg')
+
+    def test_build_bat_arguments(self):
+        a = RUN.parser().parse_args(['build', '--jobs', '2', 'DemonsSoulsRecomp'])
+        self.assertEqual((a.jobs, a.rest), (2, ['DemonsSoulsRecomp']))
+
+    def test_bat_files_call_run_py(self):
+        for bat, op in (('SETUP.bat', 'install'), ('BUILD.bat', 'build')):
+            with open(os.path.join(fakekit.REPO, bat), encoding='utf-8') as f:
+                self.assertIn(f'setup\\run.py {op} %*', f.read(), bat)
+
+
 class Splitter(unittest.TestCase):
     def test_lines_on_lf_cr_and_crlf(self):
         sp = RUN.Splitter()

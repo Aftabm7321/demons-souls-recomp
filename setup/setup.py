@@ -999,7 +999,10 @@ def is_kit(d):
 def start_setup_in(dest):
     """SETUP.bat in dest, in a window of its own, with this run's arguments (the disc image dragged in, say).
     'call' first: cmd /c keeps the quotes of a path with spaces then."""
-    subprocess.Popen(['cmd', '/c', 'call', os.path.join(dest, 'SETUP.bat')] + sys.argv[1:], cwd=dest,
+    argv = sys.argv[1:]
+    if os.path.basename(sys.argv[0]).lower() == 'run.py' and argv[:1] == ['install']:
+        argv = argv[1:]   # SETUP.bat adds run.py's op itself
+    subprocess.Popen(['cmd', '/c', 'call', os.path.join(dest, 'SETUP.bat')] + argv, cwd=dest,
                      creationflags=subprocess.CREATE_NEW_CONSOLE,
                      env=dict(os.environ, DS_INSTALL_HERE='1'))   # the copy there is fresh too: don't ask again
     say(f'\nSetup goes on in the new window, in {dest}.')

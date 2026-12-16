@@ -55,7 +55,9 @@ if not exist ".venv\Scripts\python.exe" (
   %PY% -m venv .venv || goto :failed
 )
 ".venv\Scripts\python.exe" -m pip install --no-cache-dir --disable-pip-version-check -q -r setup\requirements.txt || goto :failed
-".venv\Scripts\python.exe" setup\setup.py %*
+rem setup\run.py install: the same steps the launcher runs (setup\setup.py's), here with the questions in this window.
+rem It takes logs\setup.lock, so this and the launcher (or a BUILD.bat) never work in this folder at once.
+".venv\Scripts\python.exe" setup\run.py install %*
 if errorlevel 1 goto :failed
 echo.
 pause
