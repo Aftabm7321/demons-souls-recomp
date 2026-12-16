@@ -4939,6 +4939,11 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     - Result (AYN Thor, Boletaria stairs walk, 3 runs off / 3 on): frames >= 60 ms per run 4.0 -> 2.3, >= 80 ms 3.3 -> 2.0,
       >= 40 ms 12.7 -> 10.0, mean fps unchanged (57.3 / 56.7). Small sample; the on runs started hotter. The 200+ ms
       hitch at the Boletaria arrival (texture uploads) is there with and without it. Windows unmeasured (off there).
+    - Desktop Linux (not tested, nowhere to run it): the renderer half of fix 240 is off there
+      (DES_DESKTOP_LINUX in rsx_draw_engine.h: plain uniform buffers, no descriptor set cache, constants
+      copied at bind time, full constant copy per draw), as are hidden symbols, the SetEvent skip and the
+      lock slow-path attribute. Shared SPU / PPU changes that Windows runs stay on. Android, Windows and
+      macOS code is unchanged (preprocessor comparison).
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor

@@ -69,7 +69,8 @@ MEM_V2 = r'''/* lift_opt.py memory model v2. One byte per 4 KB guest page (ppu_p
  * vm_write*: the null page, the raw SPU windows, past the end of the mapping, the gcm ref-poll word's
  * page, every page while a diagnostic is armed, and each page holding a line an SPU reserved.
  * An access is then one shift, one byte test and the load or store itself. */
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32) && !defined(__CYGWIN__) && !defined(PS3_NO_HIDDEN)
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32) && !defined(__CYGWIN__) && !defined(PS3_NO_HIDDEN) && \
+    !(defined(__linux__) && !defined(__ANDROID__))
 /* Same shared object / executable as the runtime (PS3_HIDDEN in runtime/ppu/ppu_tls.h): hidden, so
  * -fPIC code reads them directly instead of through a GOT load. */
 extern "C" __attribute__((visibility("hidden"))) uint8_t* vm_base;
