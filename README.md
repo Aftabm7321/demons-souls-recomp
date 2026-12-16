@@ -43,11 +43,13 @@ keeps its own saves.
 
 - **Language:** pick it under **Language** in the launcher, or set `PS3_LANG` (`fr`, `de`, `es`, `it`, `ko`,
   `zh-t`, ...); anything else gives English. The Japan disc is always Japanese.
-- **Europe** is tested through Proton (setup, the tutorial at 30 and 60 fps, the French text). Not tested yet:
-  boss rush, the PC Remaster mod, and the native Linux, macOS and Android builds.
+- **Europe** is tested through Proton (setup, the tutorial at 30 and 60 fps, the French text). Native macOS: the install
+  and a new game into the tutorial (2026-12-05, the version before this one). Not tested yet:
+  boss rush, the PC Remaster mod, and the native Linux and Android builds.
 - **Asia and Japan** are earlier builds of the game, with their own patches (`patches/asia/`, `patches/japan/`).
   Tested through Proton: setup, the tutorial at 30 and 60 fps, the languages, the start of boss rush. Co-op
-  works with update 1.04 (below), not on the disc's 1.00. Not tested yet: the native Linux, macOS and Android builds. On Japan, boss rush's prompts are in
+  works with update 1.04 (below), not on the disc's 1.00. Native macOS, both discs with update 1.04: the install and a new game
+  into the tutorial (2026-12-05, the version before this one). Not tested yet: the native Linux and Android builds. On Japan, boss rush's prompts are in
   English, and Cross confirms as on the other discs.
 - **Update 1.04 (Asia and Japan):** these two discs have an official update, 1.04, that their players use. SETUP
   installs it over the disc's files and builds the updated game: it finds the update's `.pkg` next to the disc
@@ -58,7 +60,8 @@ keeps its own saves.
   1.04" box (ticked by default); by hand, `DES_UPDATE=0` keeps 1.00. The boss rush, co-op and PC Remaster
   copies follow the update. Tested through Proton on both discs: setup with the download, the tutorial at 30 and
   60 fps, the languages, the button icons, boss rush, co-op, PRESS ENTER on the title. Native Linux on both discs
-  (and DES_UPDATE=0 on Asia). Not tested yet: native macOS on these discs. A "no" to the update is remembered
+  (and DES_UPDATE=0 on Asia). Native macOS on both discs: the install with the
+  download and the start of the tutorial, not a `.pkg` you already have or `DES_UPDATE=0`. A "no" to the update is remembered
   (`game/.no_update`); `SETUP.bat --with-update` installs it later.
 
 ## What you need
@@ -173,7 +176,8 @@ A native arm64 build on Metal, by erikomis. It plays smoothly but is behind on s
 2. Get this repo (`git clone`, or the release's macOS ZIP) and in its folder run
    `DES_ISO="/path/to/image.iso" mac/install.sh` (a Redump image also needs `DES_KEY=<32 hex digits or the .dkey>`).
    After a failure, run it again: it continues where it stopped.
-3. Play with `mac/play.sh`. There is no on-screen keyboard yet: `DES_NAME=<name> mac/play.sh` names your
+3. Play: open `DemonsSoulsLauncher.app` in the folder (the install builds it), or run `mac/play.sh`. There is
+   no on-screen keyboard yet: the launcher's Name box, or `DES_NAME=<name> mac/play.sh`, names your
    character. `mac/launcher/` has a desktop app that does all of this without a terminal. It is not in the
    download as an app: build it once with `cd mac/launcher && npm ci && npm run tauri build` (Node 20+, Rust and
    the Xcode Command Line Tools; the `.app` is in `src-tauri/target/release/bundle/`). Its **Install into**
