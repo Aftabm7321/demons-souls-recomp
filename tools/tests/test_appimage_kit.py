@@ -26,6 +26,11 @@ class KitList(unittest.TestCase):
                      'linux/play.sh', 'setup/setup.py', 'tools/make_mods.py'):
             self.assertIn(want, out)
 
+    def test_workflow_triggers(self):
+        w = open(os.path.join(ROOT, '.github', 'workflows', 'linux-appimage.yml')).read()
+        for d in ('mods/**', 'translations/**', 'models/**', 'textures/**'):
+            self.assertIn(d, w)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -4,9 +4,9 @@ name: Linux AppImage (tools only)
 
 on:
   push:
-    paths: [linux/**, setup/**, tools/**, patches/**, project/**, fonts/**, .github/workflows/linux-appimage.yml]
+    paths: [linux/**, setup/**, tools/**, patches/**, project/**, fonts/**, mods/**, translations/**, models/**, textures/**, .github/workflows/linux-appimage.yml]
   pull_request:
-    paths: [linux/**, setup/**, tools/**, patches/**, project/**, fonts/**, .github/workflows/linux-appimage.yml]
+    paths: [linux/**, setup/**, tools/**, patches/**, project/**, fonts/**, mods/**, translations/**, models/**, textures/**, .github/workflows/linux-appimage.yml]
   release:
     types: [published]   # the AppImage and its sources tar are attached to the release (step at the end)
   workflow_dispatch:
