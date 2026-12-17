@@ -3948,6 +3948,44 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
    - **Not checked:** an install or a rebuild started from the Tauri launcher, its Play button; the Europe, Asia and Japan discs and a fresh install
      from a disc image on this candidate; sound, a long session.
 
+311. **True 4:3 (DES_SCREEN, fix 248) and the Northern Limits 1 arena (fix 258) in the Asia / Japan lifted code, found by code shape (branch gap-regions, 2026-12-17):**
+   - `patches/lifted-code-{asia,japan,asia104,japan104}.patch` had neither edit (fix 248's text said so; fix 258 said "US lift only"). Both are in now, as the
+     same hunks the US patch has (the hook block, the log line, DES_CAM_FOV / des_cam_aspect at the fov and the aspect divide, the three 0xC4 -> 0x180 arena
+     sizes), made by a script that finds each place by its shape in the function (the camera's +0x50 fov load and the divide of the register loaded from +0x54;
+     `0xC4 << 16` x 3 in the file-cap heap init) and asserts that the aspect register is not rewritten before its divide. Run on the unpatched US lift it
+     reproduces the US patch's hunks line for line. EU: not done (no EU disc or EBOOT on the machine that did this; see below).
+   - **The functions** (US -> Asia / Japan / Asia 1.04 / Japan 1.04). The three camera builders (fmatch.py scores, the Asia ones are not exact: registers
+     and TOC offsets differ; the 1.04 ones are exact, only the TOC slot of the data-pool pointer differs):
+     culling frustum 0012F100 -> 00134098 / 00133C68 / 0012D1D8 / 0012D160; render matrix from a camera 0012FAB8 -> 00134AD8 / 001346A8 / 0012DB90 / 0012DB18;
+     render matrix from arguments 00CD3CE0 -> 00CF9B20 / 00CF60F8 / 00CD51A8 / 00CD5130 (NOT 003EE620 / 003EDFA0: that one is the camera-object twin of
+     the US func_003DFF40, which the US patch leaves alone). The arena function: 13 functions in each lift have the same body (the heap inits of the
+     file-cap pools, in a different ORDER in Asia / Japan); the size constant picks it: 0003B3B8 -> **00036258** / 00036478 / 00038F78 / 00038F00. (fmatch.py
+     says 00038658 for Asia: that is the 0x260000 pool, the wrong one.)
+   - **Asia (BCAS-20071, own disc, Windows, built by setup/run.py install in a scratch kit):** boot to PRESS START BUTTON, new profile, opening, tutorial
+     with HUD; `DES_SCREEN=4:3 DES_ASPECT_LOG=1`: "[screen] DES_SCREEN: a 4:3 picture", F100 (fov 0.75049, aspect 16/9 -> used 1.33333) and CD3CE0 (main view
+     far 3000, 16/9 -> 1.33333) callers logged, the dumped guest buffer shows the character wider than at 16:9 (the presenter squeezes it back); the
+     16:9 run has no aspect change. `DES_WARP_AT=130:7,0,999 DES_GOD=1` from the tutorial: with the arena hunk the log opens map/m07/m07_0000.tpf.dcx and the
+     game shows "Northern Limit 1" with the character; with the old patch (same build, only that chunk rebuilt) the log never opens the file and the
+     frames stay on NOW LOADING (Maiden in Black) for 200 s.
+   - **Asia 1.04** (the disc plus the update's files laid over it by hand from an already extracted copy of the package, its EBOOT.elf = the 1.04 one, `game/.update`
+     written; a real SETUP with the downloaded .pkg was not run): same checks, same numbers as the US (fov 0.75049, 16/9 -> 1.33333, F100 and CD3CE0 callers
+     logged), tutorial, and `DES_WARP_AT` -> "Northern Limit 1" with the HUD. No A/B with the old 1.04 patch.
+   - **Japan 1.00 (BCJS-30022): no Japan disc key on the machine, so no Japan data.** The Japan EBOOT (+ its PARAM.SFO, so the setup picks the Japan patch) was
+     built over the ASIA disc's data files: it boots (Japanese menus), profile, tutorial; `DES_SCREEN=4:3` hooks fire as above; the same warp gives
+     "Northern Limit 1" (the HUD says 北限1). That shows the Japan lift's hunks, not the Japan disc.
+   - **Japan 1.04: not run.** The patch applies to the unpatched Japan 1.04 lift, the three touched chunk files compile (clang-cl -fsyntax-only), and its camera
+     functions are the same text as the Asia 1.04 ones (exact fmatch both ways).
+   - **EU: not touched.** `lifted-code-eu.patch` is made by tools/port_patch_eu.py from an EU lift and an address map; neither the EU disc nor its EBOOT is on the
+     machine that did this, so the EU functions could not be looked at. The same script (tools/port_screen_arena.py) takes the four EU function addresses;
+     find them as above (the arena: the one of 13 look-alike heap inits with 0xC4), or regenerate the EU patch with port_patch_eu.py now that lifted-code.patch has
+     both hunks (`--check` already says the EU patch is out of date).
+   - **What the grey picture is:** the first frames of Northern Limit 1 in all three runs are a flat fog / white ground and the character; the area's geometry is not
+     visible. I did not run the same warp on the US build to compare, so whether that is how the area looks from that spawn or a rendering gap in the area is open
+     (Asia 1.00 with the old patch never gets that far at all).
+   - **How (tools/port_screen_arena.py):** `port_screen_arena.py <lift dir> <arena fn> <F100 fn> <FAB8 fn> <CD3CE0 fn> [label]`, then tools/mkpatch_lift.py of
+     the unpatched lift and the edited copy (the header line of the old patch kept). Round trip checked: mkpatch of an unpatched lift against the old patch applied
+     reproduces the old file byte for byte; each new patch re-applies to a fresh lift to the same tree; the Asia, Asia 1.04 and Japan patches were then applied by
+     the real setup (setup/run.py install) and built.
 150. **Branch dispq-batch, opt-in: the SPU dispatcher takes the rest of a fetched queue line without re-reserving
      (DES_DISPQ_BATCH=1); 1-1 walk 24.7 -> 29.2 real pictures a second with frame skip off (2026-11-12, GTX 1070
      Max-Q laptop, i7-8750H):**
@@ -5491,7 +5529,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      `ld_pres_layout` is changed but was never compiled), macOS (`des_screen.c` turns `DES_SCREEN` off on Apple: the Metal
      presenter has no picture aspect) and Android are untested; (7) the EU, Asia and Japan patches (`lifted-code-eu.patch` ...)
      are generated from the US one (`tools/port_patch_eu.py`, `--check` now says OUT OF DATE) and have not been regenerated,
-     so those releases ignore `DES_SCREEN`; (8) performance was not measured beyond a frame-rate glance.
+     so those releases ignore `DES_SCREEN`; **(Asia, Japan and their 1.04 patches have the hunks since fix 311; EU still ignores `DES_SCREEN`.)** (8) performance was not measured beyond a frame-rate glance.
 
 249. **Lower internal resolutions (360p, 480p), 4:3 and other window shapes: one setting on every platform (branch
      lower-resolutions, 2026-12-13; D3D12, Vulkan, the launchers):** asked for a 360p / 480p option and a 4:3 window for weak
@@ -5938,7 +5976,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      0xC40000-byte arena (func_0003B3B8, ppu_recomp_012.cpp) is too small for the 13.8 MB
      m07_0000.tpf.dcx, so NOW LOADING never ended. All three sites now use 0x1800000, in
      patches/lifted-code.patch (US lift only; EU / Asia / Japan unchanged). Found and tested on Linux by
-     the 980. Northern Limits 2 and 3 still do not load (2 fixed by fix 320, 3 is unfinished disc data).
+     the 980. (Asia / Japan / 1.04: fix 311.) Northern Limits 2 and 3 did not load: 2 is fixed by fix 320, 3 is unfinished disc data.
 
 320. **Northern Limits 2 loads; Northern Limits 3 is empty on the disc (2026-12-17; US lift).**
      - NL3 (map 7,2): the disc has no geometry for it. MAP/M07_02_00_00 holds only the two list files and a
