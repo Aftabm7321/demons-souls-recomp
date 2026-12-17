@@ -154,11 +154,16 @@ to apps you trust. Both are made from your disc: never share them.
 
 On an AYN Thor (Snapdragon 8 Gen 2, 16 GB; 2026-12-16) one run from an encrypted USA disc image took 21
 minutes (game files and recompiling about 7, SDL2 and glslang 2, the library 12), the extracted files matched a
-Windows PC's byte for byte, and the library ran at 30 fps in Boletaria. **Not tested yet:** the downloads (the
-test device had no network: the script, its source archive, ps3recomp, SDL2, glslang and the key file were copied
-over), installing the packages into a new Termux, the app reading `/sdcard/DemonsSoulsRecomp` with "All files
-access" on (the test copied the library into the app's folder), the release workflow, a `.zip`, European, Asian or
-Japanese disc, and devices with less memory.
+Windows PC's byte for byte, and the library ran at 30 fps in Boletaria. On 2026-12-17 the real network paths were
+run on the same device in a Termux with the build packages removed first, through a PC proxy (the device's Wi-Fi
+would not connect): the script from `raw.githubusercontent.com`, the Termux packages, the key file, the ps3recomp
+clone, and the SDL2 and glslang sources all downloaded, and the script ended with exit 0 and a `libmain.so` in
+15 minutes. Two things to know: until a release holds this script, `releases/latest` still answers with the
+December 5 release, and the script then stops with "has no on-device build" (set `DES_SRC_ARCHIVE` to a source
+`.tar.gz` of the branch); and the question before the key download needs a terminal (`DS_ASSUME_YES=1` answers it
+when the script runs in the background). **Not tested yet:** the app reading `/sdcard/DemonsSoulsRecomp` with "All
+files access" on (the test copied the library into the app's folder), the release workflow, a `.zip`, European,
+Asian or Japanese disc, and devices with less memory.
 
 **For the maintainer:** `release.yml` attaches the script to each release, and the shell APK once the repository
 has a signing key (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
