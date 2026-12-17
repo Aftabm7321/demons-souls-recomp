@@ -61,6 +61,7 @@ start_copy() {   # name mode np-name p2p-port pad-script input-mode mute "NAME=v
     export PS3RECOMP_FFMPEG_AVCODEC=$(ls /opt/homebrew/lib/libavcodec.[0-9]*.dylib 2>/dev/null | grep -E 'libavcodec\.[0-9]+\.dylib$' | head -n 1)
     export PS3RECOMP_FFMPEG_AVUTIL=$(ls /opt/homebrew/lib/libavutil.[0-9]*.dylib 2>/dev/null | grep -E 'libavutil\.[0-9]+\.dylib$' | head -n 1)
     mkdir -p "$PS3RECOMP_MSL_CACHE"
+    export PS3RECOMP_JOIN_WAIT_MS="${PS3RECOMP_JOIN_WAIT_MS:-0}"   # as mac/play.sh: no limit on the taskset join wait
     for kv in ${=8}; do export "$kv"; done      # this copy's own settings (COOP_ENV_A / COOP_ENV_B)
     [ -n "${COOP_FRAME_DUMP:-}" ] && export PS3RECOMP_METAL_FRAME_DUMP="$T/frame.ppm"   # the last frame shown, every 120 frames
     exec "$WIN" --title "Demon's Souls - CO-OP TEST $2" --size $SIZE -- "$BIN" "$ELF" >"$T/logs/out.txt" 2>"$T/logs/err.txt"

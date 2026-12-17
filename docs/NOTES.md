@@ -5926,6 +5926,29 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      have are hidden, with Windows cards for mods, keys and Report a problem. Release CI: the launcher_ini test
      on a CRLF checkout; every ZIP keeps `linux/native/input.toml` (android/push_game.sh) and LF scripts. Not run:
      the workflow itself, the window on screen, a Mac.
+262. **Final polish on the Mac for the release: the engine suite's stale texture check, the launcher's Run box
+     (2026-12-16, MacBook M2 Pro, on next-release 5dbb8ff):**
+   - **test_subchannels** (mac/test.sh exited 8 since fix 302; the same check fails on Linux): the SDK's engine
+     suite still expected "a write between the sampled blocks is noticed by the full hash" after 7 frames. Not a
+     renderer bug: the check wrote to a texture it had already rewritten three times, and since fix 302 a texture
+     whose bytes have ever changed is hashed in full on every frame it is used (as fix 138), so the write is seen
+     at once (0 frames). The 16-frame interval, for a texture that never changed, was not checked at all. The
+     check is now three (libs/video/tests/test_rsx_draw_engine.c, a new section in ps3recomp-local.patch): a
+     changed texture notices such a write at once; a fresh engine's first texture (slot 0, no stagger) notices it
+     exactly 15 presents after a write made one present after its upload, not before; after that it is a changed
+     texture too. The engine is untouched.
+   - **Native launcher:** the Run box cut its name off ("Run 1 (items + ene..."). It is now as wide as its
+     longest name (160 to 210), and Enemy HP takes the rest of the row with the label "HP".
+   - tools/coop/run_coop_test.sh sets PS3RECOMP_JOIN_WAIT_MS=0 unless given, as mac/play.sh. docs/MACOS.md says
+     DES_SCREEN does nothing on the Mac.
+   - **Checked:** mac/rebuild.sh exit 0; mac/test.sh 44 of 44 (five des_screen tests stay disabled on the Mac);
+     tsc, vitest 96 / 96, cargo test 156 / 156, the Tauri app builds; the Python tests of tools/, mac/tests and
+     mac/launcher/tests; the normal game and the Randomiser (run 1, items + enemies) each load the Boletarian
+     Palace from a copy of a save with 0 asserts; launcher snapshots in Normal, Boss rush and both Randomiser
+     kinds. Of setup/tests, test_no_prompts (winreg), test_run (the antivirus hint) and test_runstate
+     (pid_alive with a start time) fail on macOS; they are the Windows setup's and were left alone.
+   - **Not checked:** the Tauri launcher's window on screen; the Europe, Asia and Japan discs and a fresh install
+     from a disc image on this candidate; sound, a long session.
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor

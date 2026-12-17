@@ -792,11 +792,13 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
                    tip:@"Randomiser: each run is its own world (seed) with its own saves. Pick one to go on with it: its mode and "
                        @"enemy HP come back with it. New run: a fresh world, made when you press PLAY (start a new character)." in:v];
     _runPop.action = @selector(runChosen:);
-    // Enemy HP, on the same row: only with the Randomiser's two choices that have random enemies
-    _randHpLabel = [self label:@"Enemy HP" x:X + 168 y:y + 4 w:72 h:20 in:v];
+    // Enemy HP, on the same row: only with the Randomiser's two choices that have random enemies. fillRuns
+    // places both in what the Run box leaves of the row, so the label is the short one.
+    _randHpLabel = [self label:@"HP" x:X + 168 y:y + 4 w:24 h:20 in:v];
     _randHpLabel.font = [NSFont systemFontOfSize:12];
-    _randHp = [self popup:@[@"Matched", @"Their own"] x:X + 234 y:y w:W - (X - L) - 234
-                      tip:@"Randomiser with random enemies: Matched gives each random enemy the HP of the enemy it replaced; Their own "
+    _randHpLabel.toolTip = @"Enemy HP";
+    _randHp = [self popup:@[@"Matched", @"Their own"] x:X + 194 y:y w:W - (X - L) - 194
+                      tip:@"Enemy HP, for the Randomiser with random enemies: Matched gives each random enemy the HP of the enemy it replaced; Their own "
                           @"keeps each enemy's own HP, so a weak enemy's place can hold a very tough one." in:v];
     y += 36;
 
@@ -1015,6 +1017,20 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
     }
     // a run that failed to build is not last.txt's: going back to that one would give it the new run's choices
     if (![_runPop selectItemWithTag:chosen] || !chosen) [_runPop selectItemWithTag:last];
+    // The box is as wide as its longest name ("Run 12 (items + enemies)" was cut off at 160), and Enemy HP
+    // has the rest of the row.
+    const CGFloat right = NSMaxX(_randHp.frame);
+    NSRect r = _runPop.frame;
+    [_runPop sizeToFit];
+    r.size.width = MIN(MAX(ceil(_runPop.frame.size.width), 160), 210);
+    _runPop.frame = r;
+    NSRect lr = _randHpLabel.frame;
+    lr.origin.x = NSMaxX(r) + 8;
+    _randHpLabel.frame = lr;
+    NSRect pr = _randHp.frame;
+    pr.origin.x = NSMaxX(lr) + 2;
+    pr.size.width = right - pr.origin.x;
+    _randHp.frame = pr;
 }
 - (void)runChosen:(id)sender {
     int game = 0, hp = _randHp.indexOfSelectedItem == 1;

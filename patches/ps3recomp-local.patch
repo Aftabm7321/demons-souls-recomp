@@ -37494,6 +37494,57 @@ index ab7f5fea..27929bb6 100644
          vm_base = calloc(1, 1u << 20); ppu_vm_size = 1u << 20;
          rsx_draw_engine_set_backend(&s_engine_backend);
  
+diff --git a/libs/video/tests/test_rsx_draw_engine.c b/libs/video/tests/test_rsx_draw_engine.c
+index 8099901a..0f4463ed 100644
+--- a/libs/video/tests/test_rsx_draw_engine.c
++++ b/libs/video/tests/test_rsx_draw_engine.c
+@@ -765,13 +765,14 @@ static void test_texture_sparse_rehash(void)
+     tex[BIG_TEX_BYTES - 1] ^= 0xFF;
+     CHECK(frames_to_notice(0) == 0, "a write to the last 64 bytes is noticed at once");
+ 
+-    /* A byte between the sampled blocks waits for the full hash, which comes
+-     * 8 frames after the last one: the last full hash was the frame above,
+-     * so this one is seen 7 presents later, and not before. */
++    /* A byte between the sampled blocks. This texture has been rewritten in
++     * place above, and one that ever has is hashed in full on every frame it
++     * is used (the portraits and movie frames a title rewrites can change
++     * only between the samples), so the write is seen at once. */
+     rsx_draw_engine_present();
+     tex[3 * 2048 + 100] ^= 0xFF;
+-    const int late = frames_to_notice(10);
+-    CHECK(late == 7, "a write between the sampled blocks is noticed by the full hash (%d frames)", late);
++    CHECK(frames_to_notice(0) == 0,
++          "a write between the sampled blocks of a texture that has changed before is noticed at once");
+ 
+     /* A small texture is still hashed in full every frame. */
+     rsx_draw_engine_present();
+@@ -782,6 +783,26 @@ static void test_texture_sparse_rehash(void)
+     CHECK(frames_to_notice(0) == 0, "a small texture is hashed in full every frame");
+     engine_down();
+ 
++    /* A texture that has never changed gets the sparse check each frame and
++     * the full hash once 16 frames have passed since its last one. It is the
++     * engine's first texture (slot 0, no stagger), so its last full hash is
++     * the frame it was made in: a byte between the sampled blocks written one
++     * present later is seen 15 presents after that, and not before. From then
++     * on the texture has changed, and the next such write is seen at once. */
++    engine_up();
++    bind_big_texture();
++    memset(tex, 0x11, BIG_TEX_BYTES);
++    draw_triangle();
++    rsx_draw_engine_present();
++    tex[3 * 2048 + 100] ^= 0xFF;
++    const int late = frames_to_notice(20);
++    CHECK(late == 15, "a write between the sampled blocks of a texture that never changed "
++                      "is noticed by the full hash (%d frames)", late);
++    rsx_draw_engine_present();
++    tex[5 * 2048 + 100] ^= 0xFF;
++    CHECK(frames_to_notice(0) == 0, "once it has changed, the next such write is noticed at once");
++    engine_down();
++
+     /* PS3RECOMP_ENG_TEXHASH_FULL=1: the full hash every frame, as before. */
+     setenv("PS3RECOMP_ENG_TEXHASH_FULL", "1", 1);
+     engine_up();
 diff --git a/libs/video/vulkan/rsx_vk_depth_color.frag b/libs/video/vulkan/rsx_vk_depth_color.frag
 new file mode 100644
 index 00000000..a6eb429c
