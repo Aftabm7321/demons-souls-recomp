@@ -5905,6 +5905,18 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      have are hidden, with Windows cards for mods, keys and Report a problem. Release CI: the launcher_ini test
      on a CRLF checkout; every ZIP keeps `linux/native/input.toml` (android/push_game.sh) and LF scripts. Not run:
      the workflow itself, the window on screen, a Mac.
+262. **The Tk launcher (linux/native/launcher.py) gets a Saves window, an Updates window and a mod list (2026-12-16):**
+     it had none of the Tauri launcher's saves page, and its Update button only worked in a git clone. The logic is
+     in `linux/native/launcher_data.py` (no Tk): the save slots, backups through `tools/make_mods.py backup_saves`
+     (mod_backups, newest 10), restore (the saves are backed up first, the backup copied aside so the prune cannot
+     take it), export / import .zip in the Tauri layout (refuses a console's and an RPCS3 save, bad paths, big
+     archives), `setup/run.py update --check` read through the `@@DS` events, and the mods/ archive list. Update
+     installs a git clone by `git pull --ff-only` and a release-ZIP copy by `setup/run.py update --install`, then
+     the build steps. Not done, and written down in docs/LINUX_NATIVE.md: RPCS3 copy, controls editor, texture packs,
+     the saves of Boss rush / Random / Co-op. Tests: `python3 -m unittest discover -s linux/native/tests` (11,
+     headless; the window test skips without a display). Run: the windows on :0 against a temp gamedata, with the
+     check as --dry-run. Not run: `update --install` of either kind, a check against GitHub, a restore with a real
+     save, the pad in the new windows.
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor

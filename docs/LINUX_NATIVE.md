@@ -194,6 +194,39 @@ three CPUs (their SMT siblings stay free for the rest). It needs at least 6 usab
 Palace 1-1 on an i7-7700K + GTX 980: 56.8 -> 59.1 fps (3 pairs), frame p95 20.3 -> 18.8 ms. Squeezing everything else onto
 two CPUs is worse (47 fps), and idle-class spinner threads to keep the cores awake are far worse (39 fps).
 
+### The Tk launcher compared with the Windows / Mac launcher
+
+The Tk window (`linux/native/launcher.py`) has, besides Play and the settings: **More -> Saves: backups,
+restore, .zip...** (the save slots in `gamedata/`, a backup list, Make a backup, Restore selected, Export .zip,
+Import .zip), **Update** (a window that asks `setup/run.py update --check` and installs the newest version),
+and **More -> Mods in mods/ (list)**. The logic is `linux/native/launcher_data.py`, tested headless by
+`python3 -m unittest discover -s linux/native/tests`.
+
+- Backups are `tools/make_mods.py`'s own (`gamedata/mod_backups/<date time>/savedata`, the newest 10 kept, a
+  `WHY.txt` in each); they are also made when the mods change. A restore and an import back up the saves first.
+  The Tauri launcher's backups (`save-backups/`, `backup.json`) are a different folder and are not listed here.
+- The .zip is the Tauri launcher's layout (`<save>/<file>` and `demons-souls-saves.json`), so one opens in the
+  other. Importing refuses a console's saves (encrypted `PARAM.PFD`) and RPCS3's.
+- Update: a git clone installs with `git pull --ff-only`; a release ZIP copy installs with
+  `setup/run.py update --install` (which makes the `.venv` the setup's tools use and downloads the release); both
+  are followed by the toolkit, lift and build steps. The check is `setup/run.py update --check`.
+
+What the Tk launcher does **not** do (the Windows / Mac Tauri launcher does):
+
+- Saves: **no copy to or from RPCS3** (no RPCS3 slot list, no conversion of an RPCS3 save, no read-only RPCS3
+  side); no automatic backup before Play (only the mods' backup when the mods change); the saves of the other game
+  folders (Boss rush, each Randomiser run, Co-op) are not listed (they are in their own `gamedata` folders, see
+  `play.sh`); no per-slot restore or delete, no slot titles / details read from `PARAM.SFO`.
+- **No controls editor** (the Tauri launcher's pad and keyboard mapping page): the keyboard and mouse keys are
+  edited by hand in `linux/native/input.toml` (More -> Keyboard and mouse keys).
+- **No texture-pack list or ordering**: the Tauri launcher lists PNG texture-pack folders and orders them
+  (`PS3_MODS_DIR`, `PS3_MODS`). Here the Mods window only lists the mod archives in `mods/` that
+  `tools/make_mods.py` builds, read-only; the archive list cannot be reordered or switched off per mod.
+- The Update window does not show download progress apart from the log below the settings, has no "skip this
+  version", and the release-ZIP install was not run on a real ZIP copy (see fix 262 in NOTES.md).
+- The Saves and Updates windows are keyboard / mouse windows: the controller navigation of the main window
+  (D-pad, A, B) does not reach inside them.
+
 ### Resolution, window size and picture shape
 
 All set the same way as the other options (environment variables for `linux/native/play.sh`, or the launcher's

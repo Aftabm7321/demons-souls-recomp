@@ -36,6 +36,8 @@ import subprocess
 import sys
 import threading
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import launcher_data as D     # saves / updates / mods logic, no Tk
 try:
     import fcntl
 except ImportError:     # not Linux: no controller, the window still works
@@ -787,6 +789,199 @@ def show_trophies(root_win):
     return win
 
 
+def show_saves(root_win, can_change, say):
+    """The Saves window (NOTES fix 262): the save slots, the backups (tools/make_mods.py's mod_backups, newest 10),
+    make a backup, restore one, export / import a .zip. The logic is launcher_data.py. can_change() is False while
+    the game or a build runs (the saves are in use then); say(text) goes to the launcher's log."""
+    import tkinter as tk
+    from tkinter import ttk, filedialog, messagebox
+    import launcher_data as D
+    win = tk.Toplevel(root_win)
+    win.title("Saves - Demon's Souls")
+    win.geometry('720x560')
+    ttk.Label(win, text='Saves in %s' % D.savedata(ROOT), wraplength=680, padding=(12, 10, 12, 0)).pack(anchor='w')
+    slots = ttk.Treeview(win, columns=('files', 'size', 'when'), height=5, selectmode='extended')
+    for c, t, w in (('#0', 'Save', 260), ('files', 'Files', 60), ('size', 'Size', 90), ('when', 'Changed', 160)):
+        slots.heading(c, text=t)
+        slots.column(c, width=w, stretch=c == '#0')
+    slots.pack(fill='x', padx=12, pady=(6, 0))
+    ttk.Label(win, text='Backups (the newest 10 are kept; one is made before a restore or an import)',
+              padding=(12, 10, 12, 0)).pack(anchor='w')
+    baks = ttk.Treeview(win, columns=('slots', 'why'), height=8, selectmode='browse')
+    for c, t, w in (('#0', 'Made', 170), ('slots', 'Saves', 60), ('why', 'Why', 400)):
+        baks.heading(c, text=t)
+        baks.column(c, width=w, stretch=c == 'why')
+    baks.pack(fill='both', expand=True, padx=12, pady=(6, 0))
+    msg = tk.StringVar()
+    ttk.Label(win, textvariable=msg, wraplength=680, padding=(12, 6)).pack(anchor='w')
+
+    def when(t):
+        return time.strftime('%Y-%m-%d %H:%M', time.localtime(t)) if t else ''
+
+    def fill():
+        slots.delete(*slots.get_children())
+        baks.delete(*baks.get_children())
+        for sl in D.list_slots(ROOT):
+            slots.insert('', 'end', iid=sl['name'], text=sl['name'],
+                         values=(sl['files'], '%d KB' % ((sl['size'] + 1023) // 1024), when(sl['modified'])))
+        for b in D.list_backups(ROOT):
+            baks.insert('', 'end', iid=b['id'], text=b['id'].replace('_', ' ', 1), values=(len(b['slots']), b['why']))
+        if not slots.get_children():
+            msg.set('No saves yet: they appear once the game has saved.')
+
+    def guard():
+        if not can_change():
+            messagebox.showinfo("Demon's Souls", 'The game or a build is running: close it first, the saves are in use.',
+                                parent=win)
+            return False
+        return True
+
+    def attempt(fn, ok):
+        try:
+            res = fn()
+        except (D.SaveError, OSError) as e:
+            msg.set('Failed: %s' % e)
+            say('saves: %s\n' % e)
+            messagebox.showerror("Demon's Souls", str(e), parent=win)
+            return
+        msg.set(ok(res))
+        say('saves: %s\n' % msg.get())
+        fill()
+
+    def backup():
+        if guard():
+            attempt(lambda: D.make_backup(ROOT, 'Backup made in the launcher'),
+                    lambda b: 'Backup made: %s' % b if b else 'There are no saves to back up.')
+
+    def restore():
+        sel = baks.selection()
+        if not sel:
+            msg.set('Pick a backup first.')
+        elif guard() and messagebox.askyesno("Demon's Souls", 'Put the saves of backup %s back? The saves now are '
+                                             'backed up first.' % sel[0], parent=win):
+            attempt(lambda: D.restore_backup(ROOT, sel[0]),
+                    lambda r: 'Restored %d save(s); the saves from before are in backup %s.' % (len(r[0]), r[1]))
+
+    def export():
+        names = list(slots.selection()) or None
+        dest = filedialog.asksaveasfilename(parent=win, defaultextension='.zip', initialfile='demons-souls-saves.zip',
+                                            filetypes=[('Zip archive', '*.zip')])
+        if dest:
+            attempt(lambda: D.export_zip(ROOT, dest, names), lambda n: 'Exported %d save(s) to %s' % (n, dest))
+
+    def import_():
+        src = filedialog.askopenfilename(parent=win, filetypes=[('Zip archive', '*.zip')])
+        if src and guard():
+            attempt(lambda: D.import_zip(ROOT, src),
+                    lambda r: 'Imported %s%s' % (', '.join(r[0]), '; the saves it replaced are in backup %s' % r[1]
+                                                 if r[1] else ''))
+
+    btns = ttk.Frame(win, padding=(12, 0, 12, 12))
+    btns.pack(side='bottom', fill='x')
+    for text, cmd in (('Make a backup', backup), ('Restore selected', restore), ('Export .zip...', export),
+                      ('Import .zip...', import_)):
+        ttk.Button(btns, text=text, command=cmd).pack(side='left', padx=(0, 6))
+    ttk.Button(btns, text='Close', command=win.destroy).pack(side='right')
+    win.bind('<Escape>', lambda e: win.destroy())
+    fill()
+    return win
+
+
+def show_updates(root_win, start_install, can_change):
+    """The Updates window: asks setup/run.py update --check (a git clone: how far behind its upstream; a release
+    ZIP: the newest release) and installs it. start_install(kind) runs the install and the rebuild in the
+    launcher (its log and progress bar)."""
+    import tkinter as tk
+    from tkinter import ttk, messagebox
+    import launcher_data as D
+    win = tk.Toplevel(root_win)
+    win.title("Updates - Demon's Souls")
+    win.geometry('620x420')
+    info = tk.StringVar(value='Press Check to ask for the newest version.')
+    ttk.Label(win, textvariable=info, wraplength=580, padding=(12, 12, 12, 6)).pack(anchor='w')
+    notes = tk.Text(win, height=12, wrap='word', takefocus=0)
+    notes.pack(fill='both', expand=True, padx=12)
+    notes.configure(state='disabled')
+    st = {'info': None}
+    btns = ttk.Frame(win, padding=12)
+    btns.pack(side='bottom', fill='x')
+    b_check = ttk.Button(btns, text='Check')
+    b_check.pack(side='left')
+    b_install = ttk.Button(btns, text='Install and rebuild', state='disabled')
+    b_install.pack(side='left', padx=6)
+    ttk.Button(btns, text='Close', command=win.destroy).pack(side='right')
+
+    def show(text, body=''):
+        info.set(text)
+        notes.configure(state='normal')
+        notes.delete('1.0', 'end')
+        notes.insert('end', body)
+        notes.configure(state='disabled')
+
+    def check():
+        b_check.configure(state='disabled')
+        b_install.configure(state='disabled')
+        show('Asking for the newest version...')
+
+        def work():
+            res = D.check_update(ROOT)
+            try:
+                win.after(0, got, res)
+            except (RuntimeError, tk.TclError):
+                pass    # the window was closed meanwhile
+        threading.Thread(target=work, daemon=True).start()
+
+    def got(res):
+        i, err = res
+        b_check.configure(state='normal')
+        st['info'] = i
+        if err or not i:
+            show('Could not check: %s' % err)
+            return
+        what = 'This copy: %s. Newest: %s.' % (i['current'], i['latest'])
+        if i['dirty']:
+            what += ' It has changes of its own, so an update may stop at a conflict.'
+        show(what + (' An update is available.' if i['available'] else ' It is up to date.'), i['notes'])
+        b_install.configure(state='normal' if i['available'] else 'disabled')
+
+    def install():
+        i = st['info']
+        if not i or not can_change():
+            messagebox.showinfo("Demon's Souls", 'The game or a build is running: close it first.', parent=win)
+        elif messagebox.askyesno("Demon's Souls", 'Update to %s, then rebuild what changed? The rebuild can take a '
+                                 'long while. Saves and settings are not touched.' % i['latest'], parent=win):
+            win.destroy()
+            start_install(i['kind'])
+    b_check.configure(command=check)
+    b_install.configure(command=install)
+    win.bind('<Escape>', lambda e: win.destroy())
+    return win
+
+
+def show_mods(root_win):
+    """The Mods window: the archives in mods/ that tools/make_mods.py builds the modded game from."""
+    import tkinter as tk
+    from tkinter import ttk
+    import launcher_data as D
+    win = tk.Toplevel(root_win)
+    win.title("Mods - Demon's Souls")
+    win.geometry('560x360')
+    mods = D.list_mods(ROOT)
+    ttk.Label(win, wraplength=520, padding=12, text=(
+        'Mod archives (.zip, .7z, .rar) in %s: %d. Play builds them into the game the next time it starts '
+        '(see mods/README.txt). Texture packs of the Windows / Mac launcher (PNG folders) are not used here.'
+        % (os.path.join(ROOT, 'mods'), len(mods)))).pack(anchor='w')
+    box = tk.Listbox(win, activestyle='none')
+    box.pack(fill='both', expand=True, padx=12)
+    for m in mods:
+        box.insert('end', '%s   (%.1f MB)' % (m['name'], m['size'] / 1048576.0))
+    if not mods:
+        box.insert('end', 'No mod archives in mods/ yet.')
+    ttk.Button(win, text='Close', command=win.destroy).pack(side='bottom', anchor='e', padx=12, pady=12)
+    win.bind('<Escape>', lambda e: win.destroy())
+    return win
+
+
 class Gamepads:
     """The kernel's joystick devices (/dev/input/js*), read without blocking: poll() returns the actions
     since the last call -- 'up' 'down' 'left' 'right' (D-pad or left stick, repeating while held), 'a', 'b',
@@ -1310,7 +1505,7 @@ def main_window(steam=False):
         running = busy()
         b_play.configure(state='disabled' if running else 'normal', text='Play' if built else 'Install...')
         b_build.configure(state='disabled' if running or not os.path.isfile(ELF) else 'normal')
-        b_update.configure(state='disabled' if running or not os.path.isdir(os.path.join(ROOT, '.git')) else 'normal')
+        b_update.configure(state='disabled' if running else 'normal')
         b_stop.configure(state='normal' if running else 'disabled')
         if not running:
             if built:
@@ -1450,13 +1645,19 @@ def main_window(steam=False):
         run('build', ['bash', BUILD] + (steps or []), env, on_line=build_line, on_done=done)
 
     def do_update():
-        if busy():
-            return
-        if messagebox.askyesno('Demon\'s Souls', 'Update: git pull this checkout, then rebuild what changed?'):
-            prog.set('Updating the checkout...')
-            run('build', ['git', 'pull', '--ff-only'], dict(os.environ),
-                on_done=lambda code: do_build(['toolkit', 'lift', 'build']) if code == 0 else
-                messagebox.showerror('Demon\'s Souls', 'git pull failed (see the log above).'))
+        if not busy():
+            show_updates(root, install_update, lambda: not busy())
+
+    def install_update(kind):
+        """A git clone: git pull --ff-only (no Python environment needed). A release ZIP: setup/run.py update
+        --install (it makes the .venv the setup's tools use, and downloads the release). Then the rebuild."""
+        rebuild = lambda code: do_build(['toolkit', 'lift', 'build']) if code == 0 else \
+            messagebox.showerror('Demon\'s Souls', 'The update failed (see the log above).')
+        prog.set('Updating...')
+        if kind == 'git' or os.path.isdir(os.path.join(ROOT, '.git')):
+            run('build', ['git', 'pull', '--ff-only'], dict(os.environ), on_done=rebuild)
+        else:
+            run('build', D.update_argv('install', ROOT), dict(os.environ), on_done=rebuild)
 
     def do_stop():
         p = state['proc']
@@ -1509,7 +1710,10 @@ def main_window(steam=False):
         run('steam', [sys.executable or 'python3', os.path.join(HERE, 'steam.py'), 'add', '--restart-steam'],
             dict(os.environ), on_done=done)
 
+    menu.add_command(label='Saves: backups, restore, .zip...',
+                     command=lambda: show_saves(root, lambda: not busy(), log))
     menu.add_command(label='Saves folder', command=lambda: open_path(os.path.join(ROOT, 'gamedata')))
+    menu.add_command(label='Mods in mods/ (list)...', command=lambda: show_mods(root))
     menu.add_command(label='Logs folder', command=lambda: open_path(LOGS))
     menu.add_command(label='Mods folder (put mod archives here; see mods/README.txt)',
                      command=lambda: open_path(os.path.join(ROOT, 'mods')))
