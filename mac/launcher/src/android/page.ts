@@ -202,7 +202,7 @@ export class AndroidPage {
     if (!this.notice) return;
     const k = `android.err.${this.notice}`;
     const text = this.notice === "cancelled" ? t("android.cancelled") : has(k) ? t(k, {}) : this.notice;
-    const todo = has(`${k}.do`) ? " " + t(`${k}.do` as Key, {}) : "";
+    const todo = has(`${k}.do`) ? ". " + t(`${k}.do` as Key, {}) : "";
     box.append(el("p", "banner android-notice", text + todo));
   }
 

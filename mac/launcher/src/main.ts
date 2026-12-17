@@ -2294,6 +2294,8 @@ async function main() {
     android = new AndroidPage(tauriApi, $("android-root"));
     await android.init().catch(reportError);
     android.render();
+    // the GUI smoke driver answers the page's dialogs through this (native dialogs cannot be clicked over CDP)
+    (window as unknown as Record<string, unknown>).__dsAndroid = android;
   }
   // Windows: the Setup view (it takes over while the kit has no build)
   const winSetup = await initWindowsSetup({ showView, startGame: () => startGame(false), gameRunning: () => gameRunning }).catch((e) => {
