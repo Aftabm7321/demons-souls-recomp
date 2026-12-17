@@ -7,9 +7,9 @@ export function shapeLabel(size: string): string {
   return "";
 }
 
-/** The window size list's text: "1280 × 960 (4:3)"; the default entry is 1280 × 720, 16:9. */
+/** The window size list's text: "1280 Ã— 960 (4:3)"; the default entry is 1280 Ã— 720, 16:9. */
 export function sizeOptionText(size: string, defaultText: string): string {
   const shape = shapeLabel(size || "1280x720");
-  const base = size ? size.replace("x", " × ") : defaultText;
+  const base = size ? size.replace("x", " Ã— ") : defaultText;
   return shape ? `${base} (${shape})` : base;
 }

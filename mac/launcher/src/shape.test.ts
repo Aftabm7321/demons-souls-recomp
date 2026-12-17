@@ -10,7 +10,7 @@ describe("the window size list says each picture's shape", () => {
     expect(shapeLabel("nonsense")).toBe("");
   });
   it("puts it after the size", () => {
-    expect(sizeOptionText("1440x1080", "x")).toBe("1440 × 1080 (4:3)");
-    expect(sizeOptionText("", "1280 × 720 (default)")).toBe("1280 × 720 (default) (16:9)");
+    expect(sizeOptionText("1440x1080", "x")).toBe("1440 Ã— 1080 (4:3)");
+    expect(sizeOptionText("", "1280 Ã— 720 (default)")).toBe("1280 Ã— 720 (default) (16:9)");
   });
 });
