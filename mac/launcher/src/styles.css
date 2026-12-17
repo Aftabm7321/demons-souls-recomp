@@ -753,3 +753,21 @@ details.more[open] > summary .chev { transform: rotate(90deg); }
 #report-card { margin-top: 14px; }
 #upd-install { margin-top: 32px; }
 #upd-install > .hint { margin: 8px 0 4px; }
+
+/* Android page (Windows): src/android/page.ts */
+.android-box { max-width: 640px; }
+.android-head { margin: 0 0 8px; }
+.android-lead { margin: 0 0 16px; }
+.android-notice { margin: 0 0 16px; }
+.android-wait { margin: 14px 0; }
+.android-wait > div { width: 30%; animation: android-wait 1.6s ease-in-out infinite alternate; }
+@keyframes android-wait { from { margin-left: 0; } to { margin-left: 70%; } }
+.android-usb { margin: 14px 0; }
+.android-usb summary { cursor: pointer; }
+.android-usb-steps { margin: 8px 0 0; padding-left: 22px; }
+.android-usb-steps li { margin: 4px 0; }
+.android-top { margin-bottom: 6px; }
+.android-pct { font-variant-numeric: tabular-nums; }
+.android-steps { margin: 14px 0; }
+.android-first, .android-time { margin: 10px 0 0; }
+.android-termux { margin-top: 28px; }

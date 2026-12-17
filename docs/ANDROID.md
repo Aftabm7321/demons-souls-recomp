@@ -278,6 +278,12 @@ From a folder that has been through the normal setup (SETUP.bat, the Mac app or 
 | macOS | double-click `android/setup.command`, or `android/setup.sh` in a terminal |
 | Linux | `android/setup.sh` |
 
+On Windows the launcher has an Android page that does the same with one button, "Install on my phone": it
+shows the phone when the cable is connected, asks once before the first download (about 1.5 GB of Android
+tools, Google's SDK licence) and shows the progress. It runs `setup/run.py android`, which runs
+`android/setup.sh` with `DS_GUI=1` (no questions; step, progress and error events as `@@DS` lines from
+`android/gui.sh`). `ANDROID.bat` stays as the console way.
+
 `android/setup.sh` does everything below in order and skips what is done: it looks for a JDK 17, the Android
 SDK packages, CMake and Ninja, lists what is missing and, after a yes, downloads it into `deps/android` in the
 game folder (a pinned Temurin JDK 17 checked against its sha256, Google's command-line tools checked against

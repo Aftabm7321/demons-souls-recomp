@@ -59,9 +59,11 @@ describe("the one Play page", () => {
     for (const id of ["q-fps-rate", "q-window-size", "q-fps", "q-awake"]) expect(byId(id), id).toBeNull();
   });
 
-  it("has the sidebar's five pages and no tabs", () => {
+  it("has the sidebar's pages (Android on Windows only) and no tabs", () => {
     const navs = Array.from(doc.querySelectorAll<HTMLElement>(".nav")).map((b) => b.dataset.view);
-    expect(navs).toEqual(["home", "saves", "controls", "updates", "credits"]);
+    expect(navs).toEqual(["home", "saves", "controls", "android", "updates", "credits"]);
+    expect(doc.querySelector('.nav[data-view="android"]')!.getAttribute("data-os")).toBe("windows");
+    expect(byId("view-android")!.getAttribute("data-os")).toBe("windows");
     expect(navs).toEqual(VIEWS);
     for (const v of navs) expect(byId(`view-${v}`), v).not.toBeNull();
     expect(byId("view-setup")).not.toBeNull();

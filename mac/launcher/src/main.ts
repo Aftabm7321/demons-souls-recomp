@@ -17,7 +17,8 @@ import { Runs, isRandom, restoreRun, runEntries, selectRun } from "./runs";
 import { showCredits } from "./credits";
 import { initWinKeys, renderWinKeys } from "./winkeys";
 import { scheduleFit, watchFit } from "./fit";
-import { initWindowsSetup, openSetup, playChecked, rebuildInSetup, relabelWindowsSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
+import { AndroidPage } from "./android/page";
+import { initWindowsSetup, openSetup, tauriApi, playChecked, rebuildInSetup, relabelWindowsSetup, setupBusy, setupRebuilds, setupSupported } from "./setup/wire";
 import { RebuildOutcome, compileFraction, outcomeOf, renderRebuildResult } from "./rebuildResult";
 import { resolveGo, withOpen } from "./nav";
 
@@ -231,6 +232,8 @@ let settings: Settings;
 let status: Status | null = null;
 let gameRunning = false;
 let rebuildRunning = false;
+/** The Android page (Windows only), made when the launcher starts. */
+let android: AndroidPage | null = null;
 const progress = new RebuildProgress();
 
 // ---- navigation ----------------------------------------------------------------
@@ -259,6 +262,8 @@ function showView(view: string) {
     renderPort();
   }
   if (view === "credits") showCredits();
+  if (view === "android") android?.show();
+  else android?.hide();
 }
 
 /** A page by name, old names included (nav.ts): opens the folded section it is in and scrolls to it. */
@@ -884,6 +889,7 @@ async function testRumble() {
 function applyLang(l: Lang) {
   setLang(l);
   translateDom();
+  android?.render();
   fillFixedSelects();
   syncAll();
   renderHome();
@@ -2284,6 +2290,13 @@ async function main() {
   // section reads its own when initMoreSections opens it)
   refreshScreens();
   refreshGame();
+  if (currentOs() === "windows") {
+    android = new AndroidPage(tauriApi, $("android-root"));
+    await android.init().catch(reportError);
+    android.render();
+    // the GUI smoke driver answers the page's dialogs through this (native dialogs cannot be clicked over CDP)
+    (window as unknown as Record<string, unknown>).__dsAndroid = android;
+  }
   // Windows: the Setup view (it takes over while the kit has no build)
   const winSetup = await initWindowsSetup({ showView, startGame: () => startGame(false), gameRunning: () => gameRunning }).catch((e) => {
     reportError(e);

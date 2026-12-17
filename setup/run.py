@@ -9,6 +9,7 @@
   run.py status                                                  done/todo, stale, versions, lock, game running
   run.py cleanup [--deep] [--dry-run]
   run.py image   [--trash --token ID [--with-key] [--allow-permanent]]    may the disc image be deleted? (then: do it)
+  run.py android [--accept-android-licence] [--serial S] [--replace-app]   the app on the phone (setup/android_op.py)
   every op: [--progress jsonl]  (or DS_PROGRESS=jsonl)          the protocol on stdout (docs/LAUNCHER.md)
 
 The launcher starts it as  deps\\python\\tools\\python.exe -I -X utf8 -u setup\\run.py <op> ... --progress jsonl
@@ -31,8 +32,8 @@ ROOT = os.path.dirname(HERE)
 import progress  # noqa: E402
 import runstate  # noqa: E402
 
-OPS = ('check', 'install', 'build', 'update', 'status', 'cleanup', 'image')
-MUTATING = ('install', 'build', 'update', 'cleanup')
+OPS = ('check', 'install', 'build', 'update', 'status', 'cleanup', 'image', 'android')
+MUTATING = ('install', 'build', 'update', 'cleanup', 'android')
 TITLES = {
     'venv': 'Python packages', 'game': 'Game files', 'decrypt': 'Decrypt the game', 'toolkit': 'Recompiler',
     'lift': 'Recompile the game code', 'patch': 'Apply the port\'s edits', 'compiler': 'Compiler',
@@ -79,6 +80,9 @@ def parser():
     p.add_argument('--token')
     p.add_argument('--with-key', action='store_true')
     p.add_argument('--allow-permanent', action='store_true')
+    p.add_argument('--accept-android-licence', action='store_true')
+    p.add_argument('--serial')
+    p.add_argument('--replace-app', action='store_true')
     return p
 
 
@@ -308,7 +312,16 @@ def watch_parent(p, done):
     threading.Thread(target=loop, daemon=True).start()
 
 
-def tee_run(cmd, root, log, env=None):
+def kill_tree(p):
+    """End a child and everything it started (bash and its tools)."""
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/PID', str(p.pid), '/T', '/F'], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        p.kill()
+
+
+def tee_run(cmd, root, log, env=None, kill_on_cancel=False):
     """Run a process: in protocol mode its output is forwarded line by line (and the text lines go to the log);
     in a console it simply shares it. The launcher's Cancel stops it. Returns (exit code, done event, seen)."""
     seen = {}
@@ -331,7 +344,8 @@ def tee_run(cmd, root, log, env=None):
                 rc = p.wait(timeout=0.5)
                 break
             except subprocess.TimeoutExpired:
-                pass
+                if kill_on_cancel and progress.cancelled():   # a child that does not read cancel.request itself
+                    kill_tree(p)
     except KeyboardInterrupt:
         rc = p.wait()
     finally:
@@ -404,6 +418,8 @@ def supervise(a, root):
         rc = setup_checks.check(a, root)
         progress.emit('done', ok=rc == 0, exit=rc)
         return rc
+    if a.op == 'android':
+        return supervise_android(a, root)
     if a.op == 'update' and not (a.check or a.install):
         raise BadArgs('update needs --check or --install')
     if a.op == 'update' and a.check:
@@ -452,6 +468,20 @@ def supervise(a, root):
         elif rc not in CRASH_CODES:
             finish_crash(root, a, rc)
         return rc
+    finally:
+        runstate.release(root)
+
+
+def supervise_android(a, root):
+    """The Android page's run: the lock (one run in this folder at a time), then android/setup.sh in this process."""
+    try:
+        runstate.acquire(root, 'android')
+    except runstate.Locked as e:
+        return refuse(a, root, 'locked', str(e), pid=e.info.get('pid'), op=e.info.get('op'))
+    try:
+        if a.low_priority:
+            set_low_priority()
+        return in_process(a, root)
     finally:
         runstate.release(root)
 
@@ -760,7 +790,12 @@ def op_dry(a, root):
     return 0, ({'rebuild': False} if a.op == 'update' else {})
 
 
-OPS_FN = {'install': op_install, 'build': op_build, 'update': op_update, 'cleanup': op_cleanup, 'image': op_image}
+def op_android(a, root):
+    import android_op
+    return android_op.op_android(a, root, tee_run)
+
+
+OPS_FN = {'android': op_android, 'install': op_install, 'build': op_build, 'update': op_update, 'cleanup': op_cleanup, 'image': op_image}
 
 
 def main(argv=None):
