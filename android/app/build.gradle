@@ -13,6 +13,9 @@ android {
         applicationId 'io.github.timboat.desrecomp'
         // -PdesSuffix=.name: installed beside the usual app (DES_APP_SUFFIX in build_apk.sh).
         if (project.hasProperty('desSuffix')) applicationIdSuffix project.property('desSuffix')
+        // The shell APK is its own app (io.github.timboat.desrecomp.shell): it installs beside one you built yourself
+        // (another signature, so it could never replace it) and keeps its own saves.
+        else if (shell) applicationIdSuffix '.shell'
         minSdk 29
         targetSdk 35
         versionCode 1

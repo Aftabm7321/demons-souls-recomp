@@ -122,13 +122,15 @@ core, the busiest being the SPU sound synthesis (0.64), mostly on the mid cores.
 It loads a `libmain.so` built elsewhere (`android/build_so.sh` on a computer, or clang in Termux on the device),
 looked for in this order:
 
-1. `/sdcard/Android/data/io.github.timboat.desrecomp/files/lib/` (adb can write there, other apps cannot);
+1. `/sdcard/Android/data/<the app's id>/files/lib/` (adb can write there, other apps cannot);
 2. `/sdcard/DemonsSoulsRecomp/lib/`, once the app has "All files access" (Settings > Special app access).
-   Whoever can write that folder can run code in this app. **Not tested yet.**
+   Whoever can write that folder can run code in this app. Tested on the Thor (2026-12-17).
 
 A `libc++_shared.so` beside it is loaded first (a Termux-built library needs Termux's; the NDK build does not).
 Both are copied into the app's private storage and made read-only; a source with another size or time is copied
-again. The game files go where they always do. `DES_APP_SUFFIX=.name` installs beside the usual app.
+again. The game files go where they always do. The shell APK is its own app, `io.github.timboat.desrecomp.shell`:
+it installs beside an APK you built yourself (a different signature, so it could not replace it) and keeps its own
+saves. `DES_APP_SUFFIX=.name` picks another id.
 
 ### Build on the handheld, no PC (experimental)
 
@@ -169,7 +171,7 @@ devices with less memory.
 **For the maintainer:** `release.yml` attaches the script to each release, and the shell APK once the repository
 has a signing key (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
 `ANDROID_KEY_PASSWORD`). Keep that key: an update signed with another one cannot be installed over the app
-without removing it, saves included.
+without removing it, saves included. The app's id is `io.github.timboat.desrecomp.shell`.
 
 ## The first screen
 
