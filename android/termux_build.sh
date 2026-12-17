@@ -40,12 +40,18 @@ PROG=0   # 1 once progress.txt can be written
 fail() { printf '\nERROR: %s\n' "$*" >&2; progress failed "$*"; exit 1; }
 # progress.txt for the app: step|steps|words|minutes left|time now (seconds since 1970). The app judges "still
 # working" by that time, not by the file's date (which shared storage can leave stale). Written in place.
-left_min() { local i t=0 spent=$(( (SECONDS - ${STEP_AT:-0}) / 60 )) rest=$(( ${EST[${N:-0}]:-0} - spent )); [ "$rest" -ge 1 ] || rest=1
-  for i in $(seq $((${N:-0} + 1)) "$TOTAL"); do t=$((t + EST[i])); done; echo $((t + rest)); }
+left_min() {
+  local i t=0 spent rest
+  spent=$(( ($(date +%s) - ${STEP_AT:-0}) / 60 ))   # a separate line: "local a=.. b=$a" would not see a
+  rest=$(( ${EST[${N:-0}]:-0} - spent )); [ "$rest" -ge 1 ] || rest=1
+  for i in $(seq $((${N:-0} + 1)) "$TOTAL"); do t=$((t + EST[i])); done
+  echo $((t + rest))
+}
 progress() { [ "$PROG" = 1 ] || return 0
   printf '%s|%s|%s|%s|%s\n' "${1:-$N}" "$TOTAL" "${2:-$STEP_WORDS}" "$(left_min)" "$(date +%s)" > "$shared/progress.txt" 2>>"${root:-/tmp}/port/beat.log" || true; }
 step() {
-  N=$((${N:-0} + 1)); STEP_AT=$SECONDS; STEP_WORDS=$*
+  N=$((${N:-0} + 1)); STEP_AT=$(date +%s);   # epoch seconds: SECONDS restarts in the background heartbeat
+  STEP_WORDS=$*
   local left; left=$(left_min)
   printf '\n############################################################\n'
   printf '  STEP %s OF %s: %s\n' "$N" "$TOTAL" "$*"
@@ -54,7 +60,7 @@ step() {
   printf '%s|%s|%s\n' "$N" "$STEP_AT" "$STEP_WORDS" > "$root/port/.step"
   progress
 }
-beat() {   # a subshell: the clock (SECONDS) goes on from the parent's value, the step comes from .step
+beat() {   # a subshell: the step comes from .step
   local line
   set +e
   while sleep 20; do
