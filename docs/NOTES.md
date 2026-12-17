@@ -3899,6 +3899,49 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      factor as the HUD fix) with the left margin and the top at the same fractions of the picture as in 16:9: width
      39% (as 16:9), margin 3%. 16:9 and no DES_SCREEN: unchanged (a wider shape keeps the panel's own aspect, so it is a little narrower). Row text and header scale with the image.
 
+310. **Final polish on the Mac for the release: the engine suite's stale texture check, the launcher's Run box
+     (2026-12-16, MacBook M2 Pro, on next-release 5dbb8ff):**
+   - **test_subchannels** (mac/test.sh exited 8 since fix 302; the same check fails on Linux): the SDK's engine
+     suite still expected "a write between the sampled blocks is noticed by the full hash" after 7 frames. Not a
+     renderer bug: the check wrote to a texture it had already rewritten three times, and since fix 302 a texture
+     whose bytes have ever changed is hashed in full on every frame it is used (as fix 138), so the write is seen
+     at once (0 frames). The 16-frame interval, for a texture that never changed, was not checked at all. The
+     check is now three (libs/video/tests/test_rsx_draw_engine.c, a new section in ps3recomp-local.patch): a
+     changed texture notices such a write at once; a fresh engine's first texture (slot 0, no stagger) notices it
+     exactly 15 presents after a write made one present after its upload, not before; after that it is a changed
+     texture too. The engine is untouched.
+   - **Native launcher:** the Run box cut its name off ("Run 1 (items + ene..."). It is now as wide as its
+     longest name (160 to 210), and Enemy HP takes the rest of the row with the label "HP".
+   - **Tauri launcher, seen in its window on the Mac:** the rows of the other systems (data-os) were never
+     hidden there. main.ts applied a system's rows only when the status named another system than the words
+     start with, and they start as the Mac's; so the Mac showed Windows' key rebinding ("No game folder yet",
+     for ever), True aspect ratio (DES_SCREEN, off on the Mac), the mod menu, G-Sync, Power saving and the 360p /
+     480p sizes. The first status is applied always now. "What this computer needs" called Python missing with
+     python.org's Python installed (only Homebrew's folder was looked at), and Install refused until Homebrew had
+     one too: /usr/local/bin counts, where mac/env.sh finds it. The runner's test of ending a backend that
+     ignores cancel is Windows' (win::Job does nothing elsewhere); with a `python` on the PATH it ran on the Mac,
+     failed and left its fake backend running: ignored off Windows.
+   - **Mod menu on the Mac** (DES_MODMENU=1; it was in the Mac build already, never tried): in the sandbox, US
+     disc, from a save copy at the Boletarian Palace, with tools/make_item_catalog.py's list: Select + L3 opens
+     the panel and R1 goes through its 5 pages (seen in the game's window; the Metal frame dump reads the game's
+     surface and never shows an overlay); through the test hooks, the same code as the rows: 2x Crest of Vinland
+     given (save backup made first, inventory count 0 -> 2), a Dregling and a Soldier spawned and Despawn all
+     removed both (the 7 other groups: "not near enough", as meant), boss 0 put the player at Phalanx's fog. 0
+     asserts. So the Tauri launcher's Mod menu row is offered on the Mac too (data-os "linux macos") and Play
+     passes DES_MODMENU there; DES_SCREEN stays Linux only. Not tried: F10 on a keyboard, the rows by hand, the
+     Teleport page's saved spots, souls, a long session with spawned enemies.
+   - tools/coop/run_coop_test.sh sets PS3RECOMP_JOIN_WAIT_MS=0 unless given, as mac/play.sh. docs/MACOS.md says
+     DES_SCREEN does nothing on the Mac.
+   - **Checked:** mac/rebuild.sh exit 0; mac/test.sh 44 of 44 (five des_screen tests stay disabled on the Mac);
+     tsc, vitest 96 / 96, cargo test 155 / 155 (4 ignored), the Tauri app builds and its Play, Controls,
+     Saves, Updates (with Install / rebuild) and Credits pages were looked at in the window; the Python tests of tools/, mac/tests and
+     mac/launcher/tests; the normal game and the Randomiser (run 1, items + enemies) each load the Boletarian
+     Palace from a copy of a save with 0 asserts; launcher snapshots in Normal, Boss rush and both Randomiser
+     kinds. Of setup/tests, test_no_prompts (winreg), test_run (the antivirus hint) and test_runstate
+     (pid_alive with a start time) fail on macOS; they are the Windows setup's and were left alone.
+   - **Not checked:** an install or a rebuild started from the Tauri launcher, its Play button; the Europe, Asia and Japan discs and a fresh install
+     from a disc image on this candidate; sound, a long session.
+
 150. **Branch dispq-batch, opt-in: the SPU dispatcher takes the rest of a fetched queue line without re-reserving
      (DES_DISPQ_BATCH=1); 1-1 walk 24.7 -> 29.2 real pictures a second with frame skip off (2026-11-12, GTX 1070
      Max-Q laptop, i7-8750H):**
@@ -5926,49 +5969,6 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      have are hidden, with Windows cards for mods, keys and Report a problem. Release CI: the launcher_ini test
      on a CRLF checkout; every ZIP keeps `linux/native/input.toml` (android/push_game.sh) and LF scripts. Not run:
      the workflow itself, the window on screen, a Mac.
-262. **Final polish on the Mac for the release: the engine suite's stale texture check, the launcher's Run box
-     (2026-12-16, MacBook M2 Pro, on next-release 5dbb8ff):**
-   - **test_subchannels** (mac/test.sh exited 8 since fix 302; the same check fails on Linux): the SDK's engine
-     suite still expected "a write between the sampled blocks is noticed by the full hash" after 7 frames. Not a
-     renderer bug: the check wrote to a texture it had already rewritten three times, and since fix 302 a texture
-     whose bytes have ever changed is hashed in full on every frame it is used (as fix 138), so the write is seen
-     at once (0 frames). The 16-frame interval, for a texture that never changed, was not checked at all. The
-     check is now three (libs/video/tests/test_rsx_draw_engine.c, a new section in ps3recomp-local.patch): a
-     changed texture notices such a write at once; a fresh engine's first texture (slot 0, no stagger) notices it
-     exactly 15 presents after a write made one present after its upload, not before; after that it is a changed
-     texture too. The engine is untouched.
-   - **Native launcher:** the Run box cut its name off ("Run 1 (items + ene..."). It is now as wide as its
-     longest name (160 to 210), and Enemy HP takes the rest of the row with the label "HP".
-   - **Tauri launcher, seen in its window on the Mac:** the rows of the other systems (data-os) were never
-     hidden there. main.ts applied a system's rows only when the status named another system than the words
-     start with, and they start as the Mac's; so the Mac showed Windows' key rebinding ("No game folder yet",
-     for ever), True aspect ratio (DES_SCREEN, off on the Mac), the mod menu, G-Sync, Power saving and the 360p /
-     480p sizes. The first status is applied always now. "What this computer needs" called Python missing with
-     python.org's Python installed (only Homebrew's folder was looked at), and Install refused until Homebrew had
-     one too: /usr/local/bin counts, where mac/env.sh finds it. The runner's test of ending a backend that
-     ignores cancel is Windows' (win::Job does nothing elsewhere); with a `python` on the PATH it ran on the Mac,
-     failed and left its fake backend running: ignored off Windows.
-   - **Mod menu on the Mac** (DES_MODMENU=1; it was in the Mac build already, never tried): in the sandbox, US
-     disc, from a save copy at the Boletarian Palace, with tools/make_item_catalog.py's list: Select + L3 opens
-     the panel and R1 goes through its 5 pages (seen in the game's window; the Metal frame dump reads the game's
-     surface and never shows an overlay); through the test hooks, the same code as the rows: 2x Crest of Vinland
-     given (save backup made first, inventory count 0 -> 2), a Dregling and a Soldier spawned and Despawn all
-     removed both (the 7 other groups: "not near enough", as meant), boss 0 put the player at Phalanx's fog. 0
-     asserts. So the Tauri launcher's Mod menu row is offered on the Mac too (data-os "linux macos") and Play
-     passes DES_MODMENU there; DES_SCREEN stays Linux only. Not tried: F10 on a keyboard, the rows by hand, the
-     Teleport page's saved spots, souls, a long session with spawned enemies.
-   - tools/coop/run_coop_test.sh sets PS3RECOMP_JOIN_WAIT_MS=0 unless given, as mac/play.sh. docs/MACOS.md says
-     DES_SCREEN does nothing on the Mac.
-   - **Checked:** mac/rebuild.sh exit 0; mac/test.sh 44 of 44 (five des_screen tests stay disabled on the Mac);
-     tsc, vitest 96 / 96, cargo test 155 / 155 (4 ignored), the Tauri app builds and its Play, Controls,
-     Saves, Updates (with Install / rebuild) and Credits pages were looked at in the window; the Python tests of tools/, mac/tests and
-     mac/launcher/tests; the normal game and the Randomiser (run 1, items + enemies) each load the Boletarian
-     Palace from a copy of a save with 0 asserts; launcher snapshots in Normal, Boss rush and both Randomiser
-     kinds. Of setup/tests, test_no_prompts (winreg), test_run (the antivirus hint) and test_runstate
-     (pid_alive with a start time) fail on macOS; they are the Windows setup's and were left alone.
-   - **Not checked:** an install or a rebuild started from the Tauri launcher, its Play button; the Europe, Asia and Japan discs and a fresh install
-     from a disc image on this candidate; sound, a long session.
-
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

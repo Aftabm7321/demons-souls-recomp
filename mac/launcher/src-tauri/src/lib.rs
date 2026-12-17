@@ -1091,7 +1091,7 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
     if platform::OS != platform::Os::Windows && valid_window_size(&s.window_size) && s.window_size != "1280x720" {
         env.push(("DES_SIZE".into(), s.window_size.clone()));
     }
-    // the mod menu runs on the Mac too (NOTES fix 262); DES_SCREEN does not (the Metal presenter shows 16:9 only)
+    // the mod menu runs on the Mac too (NOTES fix 310); DES_SCREEN does not (the Metal presenter shows 16:9 only)
     if platform::OS == platform::Os::Mac {
         env.extend(us_only_env(s, features, port.is_none_or(us_disc)).into_iter().filter(|(k, _)| k == "DES_MODMENU"));
     }
