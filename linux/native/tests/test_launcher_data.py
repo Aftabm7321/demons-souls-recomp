@@ -114,7 +114,7 @@ class Updates(unittest.TestCase):
 
     def test_argv(self):
         a = L.update_argv('install', '/r')
-        self.assertEqual(a[1:], ['/r/setup/run.py', 'update', '--install', '--progress', 'jsonl'])
+        self.assertEqual(a[1:], [os.path.join('/r', 'setup', 'run.py'), 'update', '--install', '--progress', 'jsonl'])
 
     def test_check_runs_dry(self):
         # the real run.py in --dry-run: no network, and it answers with an update event
