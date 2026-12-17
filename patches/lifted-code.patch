@@ -1358,7 +1358,25 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -40664,6 +40667,11 @@
+@@ -25340,6 +25343,8 @@
+         ctx->gpr[6] = ctx->gpr[6] ^ 0x3;
+         ctx->gpr[6] = ctx->gpr[6] + (int64_t)(-1);
+         ctx->gpr[6] = ppc_rldicl(ctx->gpr[6], 33, 63);
++        /* NL_BLOCK: area 7 starts at the requested block (m07_01 = Northern Limits 2), not block 0 */
++        if (ctx->gpr[5] == 7) ctx->gpr[6] = vm_read8(ctx->gpr[31] + 0x1);
+         ctx->gpr[8] = ctx->gpr[6] | ctx->gpr[6];
+         ctx->lr = 0x0017909C; func_00178F90(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+@@ -26658,6 +26663,8 @@
+         ctx->gpr[27] = ctx->gpr[3] | ctx->gpr[3];
+         ctx->gpr[29] = ppc_rldicl(ctx->gpr[29], 56, 56);
+         ctx->gpr[9] = ppc_rldicl(ctx->gpr[9], 33, 63);
++        /* NL_BLOCK: as in func_00179018 */
++        if (ctx->gpr[0] == 7) ctx->gpr[9] = ctx->gpr[6];
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[3], 0, 32);
+         ctx->gpr[7] = ctx->gpr[5] | ctx->gpr[5];
+         ctx->gpr[8] = ctx->gpr[31] | ctx->gpr[31];
+@@ -40664,6 +40671,11 @@
          goto loc_00185088;
  }
  
@@ -1370,7 +1388,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
  void func_00185158(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_29 = ctx->gpr[29];
-@@ -40704,7 +40712,7 @@
+@@ -40704,7 +40716,7 @@
          { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
          ctx->gpr[3] = (int64_t)(int32_t)(0);
          ctx->gpr[0] = ppc_rldicl(ctx->gpr[31], 0, 32);
@@ -1379,7 +1397,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          ctx->gpr[4] = vm_read32(ctx->gpr[30] + -0x7E64);
          ctx->lr = 0x001851E8; func_008860A0(ctx); DRAIN_TRAMPOLINE(ctx);
          /* nop */;
-@@ -40737,7 +40745,8 @@
+@@ -40737,7 +40749,8 @@
          ctx->gpr[4] = (int64_t)(int32_t)(2);
          ctx->gpr[6] = (int64_t)(int32_t)(3);
          ctx->gpr[7] = (int64_t)(int32_t)(4);
@@ -1389,7 +1407,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          ctx->gpr[9] = vm_read32(ctx->gpr[29] + 0x8);
          ctx->gpr[9] = ctx->gpr[9] + (int64_t)(1);
          vm_write32(ctx->gpr[29] + 0x8, ctx->gpr[9]);
-@@ -41017,6 +41026,7 @@
+@@ -41017,6 +41030,7 @@
          ctx->lr = 0x001855E0; func_00720F50(ctx); DRAIN_TRAMPOLINE(ctx);
          /* nop */;
          ctx->lr = 0x001855E8; func_00721690(ctx); DRAIN_TRAMPOLINE(ctx);
@@ -1397,7 +1415,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          /* nop */;
          { int64_t a = (int32_t)ctx->gpr[3]; int64_t b = (int64_t)1; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
          if (((ctx->cr >> 1) & 1)) goto loc_00185710;
-@@ -63474,9 +63484,30 @@
+@@ -63474,9 +63488,30 @@
          ctx->gpr[1] = ctx->gpr[1] + (int64_t)(0x80);
          return;
  loc_001978F0:
@@ -1431,7 +1449,6 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          ctx->gpr[0] = vm_read64(ctx->gpr[1] + 0x90);
          ctx->gpr[30] = _cs_30;
          ctx->gpr[31] = _cs_31;
-diff -ruN a/recompiled/ppu_recomp_019.cpp b/recompiled/ppu_recomp_019.cpp
 --- a/recompiled/ppu_recomp_019.cpp	2026-10-31 08:09:10.760296500 -0700
 +++ b/recompiled/ppu_recomp_019.cpp	2026-10-31 08:09:16.419155200 -0700
 @@ -242,12 +242,14 @@

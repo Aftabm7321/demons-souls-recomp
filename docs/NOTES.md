@@ -5938,7 +5938,22 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      0xC40000-byte arena (func_0003B3B8, ppu_recomp_012.cpp) is too small for the 13.8 MB
      m07_0000.tpf.dcx, so NOW LOADING never ended. All three sites now use 0x1800000, in
      patches/lifted-code.patch (US lift only; EU / Asia / Japan unchanged). Found and tested on Linux by
-     the 980. Northern Limits 2 and 3 still do not load.
+     the 980. Northern Limits 2 and 3 still do not load (2 fixed by fix 320, 3 is unfinished disc data).
+
+320. **Northern Limits 2 loads; Northern Limits 3 is empty on the disc (2026-12-17; US lift).**
+     - NL3 (map 7,2): the disc has no geometry for it. MAP/M07_02_00_00 holds only the two list files and a
+       32-byte .mcg + 16-byte .mcp (no .flver, no .tpf, no .nvm, no .hkx); MAP/M07/m07.arealoadlist lists 7_00 and
+       7_01 only, there is no m07_0002.tpf, and SCRIPT/m07_02_00_00.lua has its content commented out with a developer
+       note (until the map-studio data exists). Warping there gives a grey void with the HUD, no crash. Nothing to fix.
+     - NL2 (map 7,1): the data is all there (50 MB, m07_0001.tpf.dcx 10.9 MB fits the fix 258 arena). The title's
+       stage start (func_00179018 / func_0017A158, the "map:/m%02d_%02d_00_00/...arealoadlist" path for areas <= 7)
+       ignores the requested block: it hard-codes block 0, or 1 for area 3 (Latria), so a request for 7,1 loaded
+       m07_00's list and then waited forever for a block that was never queued (NOW LOADING, area 255,255).
+     - Now area 7 uses the block of the request (patches/lifted-code.patch, ppu_recomp_018.cpp, marked NL_BLOCK).
+       Every other area, and 7,0, are unchanged. DES_WARP_AT=<s>:7,1,999 plays NL2 (rendered hall, player, no crash).
+     - Tested (testenv smoke, build of this branch): NL1 loads, NL2 loads and renders, NL3 void without crash, Boletaria
+       (2,0) 76 fps unlimited, 0 crash lines everywhere. Not tested: EU / Asia / Japan lifts (unchanged), a real
+       save-based route into NL2 (none exists in the retail game; only the warp helper / mod menu reach it).
 
 260. **Randomiser runs: a world and saves per playthrough (tools/make_random.py; 2026-12-16):**
     - Before: one random/seed.txt and one random/gamedata, so every randomiser character shared one world.
