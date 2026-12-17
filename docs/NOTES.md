@@ -3870,6 +3870,13 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      SPU_DISPQ_WAIT=1: the dispatcher sleeps whenever its queue is empty, in play too -- cooler, up to ~6% fewer
      frames in the heaviest areas. macOS and native Linux already default to SPU_DISPQ_WAIT=1.
    - Not measured on Windows or an Intel laptop; the audio mixer's ~21% of a core with sound muted is still open.
+307. **The AppImage kit ships mods/, translations/, models/ and textures/ (2026-12-16).** linux/appimage/build-appimage.sh
+    copied only setup tools patches project linux docs fonts, so in the AppImage's data folder there was no mods/ (linux/play.sh
+    skips mods when `$D/mods` is missing) and no translations/. The pathspec now includes the four folders (tracked files only:
+    mods/models/textures are their README, translations/ is 1.8 MB); AppRun already copies the whole kit share into the data
+    folder with `cp -rf`, which leaves the player's own archives in mods/ alone. The workflow's path filter covers them too.
+    tools/tests/test_appimage_kit.py checks, offline, that the pathspec expands to those files (fails on 5dbb8ff, passes now).
+    Not run: the AppImage build itself and its selftest (needs downloads: python-appimage, LLVM, xwin, appimagetool; none cached).
 
 150. **Branch dispq-batch, opt-in: the SPU dispatcher takes the rest of a fetched queue line without re-reserving
      (DES_DISPQ_BATCH=1); 1-1 walk 24.7 -> 29.2 real pictures a second with frame skip off (2026-11-12, GTX 1070
