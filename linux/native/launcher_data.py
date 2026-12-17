@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import time
 import zipfile
 
@@ -144,9 +145,10 @@ def restore_backup(root, bid):
     slots = [s for s in sorted(os.listdir(sv)) if valid_slot(s) and os.path.isdir(os.path.join(sv, s))]
     if not slots:
         raise SaveError('backup %s has no Demon\'s Souls saves' % bid)
-    # copied aside first: the safety backup below may prune the oldest of the ten, which could be this one
-    stage = os.path.join(backups_dir(root), '.restore')
-    shutil.rmtree(stage, ignore_errors=True)
+    # copied aside first: the safety backup below may prune the oldest of the ten, which could be this one. The
+    # stage is beside mod_backups, not in it: make_mods.backup_saves prunes every folder in there (a dot-name too).
+    os.makedirs(backups_dir(root), exist_ok=True)
+    stage = tempfile.mkdtemp(prefix='.restore_', dir=os.path.dirname(backups_dir(root)))
     try:
         for s in slots:
             shutil.copytree(os.path.join(sv, s), os.path.join(stage, s))

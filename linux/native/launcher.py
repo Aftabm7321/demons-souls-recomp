@@ -860,7 +860,7 @@ def show_saves(root_win, can_change, say):
         elif guard() and messagebox.askyesno("Demon's Souls", 'Put the saves of backup %s back? The saves now are '
                                              'backed up first.' % sel[0], parent=win):
             attempt(lambda: D.restore_backup(ROOT, sel[0]),
-                    lambda r: 'Restored %d save(s); the saves from before are in backup %s.' % (len(r[0]), r[1]))
+                    lambda r: 'Restored %d save(s)%s.' % (len(r[0]), '; the saves from before are in backup %s' % r[1] if r[1] else ''))
 
     def export():
         names = list(slots.selection()) or None
@@ -910,6 +910,13 @@ def show_updates(root_win, start_install, can_change):
     b_install = ttk.Button(btns, text='Install and rebuild', state='disabled')
     b_install.pack(side='left', padx=6)
     ttk.Button(btns, text='Close', command=win.destroy).pack(side='right')
+    if os.environ.get('APPIMAGE'):
+        # the AppImage copies its own bundled scripts over the data folder at every start: an update installed here
+        # would be undone, so a new version is a new AppImage download
+        b_check.configure(state='disabled')
+        info.set('This is the AppImage: to update, download the newest AppImage from the releases page '
+                 '(github.com/timboat/demons-souls-recomp/releases). Your saves and the built game are kept.')
+        return
 
     def show(text, body=''):
         info.set(text)

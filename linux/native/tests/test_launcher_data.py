@@ -23,6 +23,21 @@ class Saves(unittest.TestCase):
         self.assertFalse(L.valid_slot('../BLUS30443X'))
         self.assertFalse(L.valid_slot('NPUB12345X'))
 
+    def test_restore_the_oldest_of_ten_backups(self):
+        """the safety backup prunes the oldest of the ten kept: the restore must still work, from a copy made first"""
+        with tempfile.TemporaryDirectory() as t:
+            sd = make_root(t, b'v0')
+            ids = []
+            for i in range(10):
+                open(os.path.join(sd, SLOT, 'USR-DATA'), 'wb').write(b'v%d' % i)
+                ids.append(L.make_backup(t, 'b%d' % i))
+            open(os.path.join(sd, SLOT, 'USR-DATA'), 'wb').write(b'now')
+            slots, safety = L.restore_backup(t, sorted(ids)[0])
+            self.assertEqual(slots, [SLOT])
+            self.assertEqual(open(os.path.join(sd, SLOT, 'USR-DATA'), 'rb').read(), b'v0')
+            self.assertEqual(open(os.path.join(L.backups_dir(t), safety, 'savedata', SLOT, 'USR-DATA'), 'rb').read(), b'now')
+            self.assertEqual([d for d in os.listdir(os.path.dirname(L.backups_dir(t))) if d.startswith('.restore')], [])
+
     def test_backup_restore(self):
         with tempfile.TemporaryDirectory() as t:
             sd = make_root(t)

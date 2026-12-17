@@ -3871,6 +3871,12 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      frames in the heaviest areas. macOS and native Linux already default to SPU_DISPQ_WAIT=1.
    - Not measured on Windows or an Intel laptop; the audio mixer's ~21% of a core with sound muted is still open.
 307. **The AppImage kit ships mods/, translations/, models/ and textures/ (2026-12-16).** linux/appimage/build-appimage.sh
+    copied only setup tools patches project linux docs fonts, so in the AppImage's data folder there was no mods/ (linux/play.sh
+    skips mods when `$D/mods` is missing) and no translations/. The pathspec now includes the four folders (tracked files only:
+    mods/models/textures are their README, translations/ is 1.8 MB); AppRun already copies the whole kit share into the data
+    folder with `cp -rf`, which leaves the player's own archives in mods/ alone. The workflow's path filter covers them too.
+    tools/tests/test_appimage_kit.py checks, offline, that the pathspec expands to those files (fails on 5dbb8ff, passes now).
+    Not run: the AppImage build itself and its selftest (needs downloads: python-appimage, LLVM, xwin, appimagetool; none cached).
 
 308. **The Tk launcher (linux/native/launcher.py) gets a Saves window, an Updates window and a mod list (2026-12-16):**
      it had none of the Tauri launcher's saves page, and its Update button only worked in a git clone. The logic is
@@ -3891,13 +3897,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      (rpf_overlay_image_rect) pushed it to the edge, no margin. project/ds_modmenu.cpp now asks des_screen_picture for
      the picture's shape and, when narrower than 16:9, shows the panel at A / (16/9) of its size (0.75 in 4:3, the same
      factor as the HUD fix) with the left margin and the top at the same fractions of the picture as in 16:9: width
-     39% (as 16:9), margin 3%. Wider shapes and no DES_SCREEN: unchanged. Row text and header scale with the image.
-    copied only setup tools patches project linux docs fonts, so in the AppImage's data folder there was no mods/ (linux/play.sh
-    skips mods when `$D/mods` is missing) and no translations/. The pathspec now includes the four folders (tracked files only:
-    mods/models/textures are their README, translations/ is 1.8 MB); AppRun already copies the whole kit share into the data
-    folder with `cp -rf`, which leaves the player's own archives in mods/ alone. The workflow's path filter covers them too.
-    tools/tests/test_appimage_kit.py checks, offline, that the pathspec expands to those files (fails on 5dbb8ff, passes now).
-    Not run: the AppImage build itself and its selftest (needs downloads: python-appimage, LLVM, xwin, appimagetool; none cached).
+     39% (as 16:9), margin 3%. 16:9 and no DES_SCREEN: unchanged (a wider shape keeps the panel's own aspect, so it is a little narrower). Row text and header scale with the image.
 
 150. **Branch dispq-batch, opt-in: the SPU dispatcher takes the rest of a fetched queue line without re-reserving
      (DES_DISPQ_BATCH=1); 1-1 walk 24.7 -> 29.2 real pictures a second with frame skip off (2026-11-12, GTX 1070
@@ -5926,6 +5926,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      have are hidden, with Windows cards for mods, keys and Report a problem. Release CI: the launcher_ini test
      on a CRLF checkout; every ZIP keeps `linux/native/input.toml` (android/push_game.sh) and LF scripts. Not run:
      the workflow itself, the window on screen, a Mac.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:
