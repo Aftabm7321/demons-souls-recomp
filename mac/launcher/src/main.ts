@@ -1,3 +1,4 @@
+import { sizeOptionText } from "./shape";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
@@ -443,7 +444,7 @@ function fillFixedSelects() {
     for (const v of currentOs() === "macos" ? WINDOW_SIZES : WINDOW_SIZES_PC) {
       const o = document.createElement("option");
       o.value = v;
-      o.textContent = v ? v.replace("x", " × ") : t("settings.windowSizeDefault");
+      o.textContent = sizeOptionText(v, t("settings.windowSizeDefault"));
       sel.appendChild(o);
     }
   });
