@@ -1045,11 +1045,14 @@ function renderPlayMode() {
 function renderLinuxExtras() {
   const id = status?.game.titleId;
   const otherDisc = !!id && id !== "BLUS30443";
-  for (const row of ["screen-shape-row", "mod-menu-row"]) $(row).classList.toggle("region-off", otherDisc);
+  // the true shape has its camera hunks for the US, Asia and Japan discs (not Europe); the mod menu for the US one
+  const noShape = !!id && !["BLUS30443", "BCAS20071", "BCJS30022"].includes(id);
+  $("screen-shape-row").classList.toggle("region-off", noShape);
+  $("mod-menu-row").classList.toggle("region-off", otherDisc);
   const lacking = (row: string) => $(row).classList.contains("feature-off");
   $<HTMLInputElement>("mod-menu").disabled = lacking("mod-menu-row") || settings.gameCopy === "bossrush" || (!ownCopy() && settings.coop !== "off");
   $<HTMLSelectElement>("aspect").disabled =
-    currentOs() === "linux" && !!settings.screenShape && !otherDisc && !lacking("screen-shape-row");
+    (currentOs() === "linux" || currentOs() === "windows") && !!settings.screenShape && !noShape && !lacking("screen-shape-row");
 }
 
 /** The system the launcher runs on: its words (i18n forOs), and the rows only one system has

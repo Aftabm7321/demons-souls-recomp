@@ -41,11 +41,12 @@ pub const PICS: &[(&str, &str, &[Option<&str>], usize)] = &[
     ("pic_size", "DES_SIZE", &[None, Some("640x480"), Some("800x600"), Some("960x720"), Some("1024x768"), Some("1280x960"), Some("1440x1080"), Some("1280x800"), Some("1600x900"), Some("1920x1080"), Some("2560x1440")], 0),
     ("pic_shape", "DES_ASPECT", &[None, Some("stretch"), Some("crop")], 0),
     ("pic_upscale", "DES_UPSCALE", &[None, Some("nearest")], 0),
+    ("pic_screen", "DES_SCREEN", &[None, Some("4:3"), Some("5:4"), Some("16:10"), Some("21:9"), Some("window")], 0),
 ];
 
 /// Every variable game_env sets or clears (the test reads launcher.cpp and fails on one missing here).
 pub const ENV_NAMES: &[&str] = &[
-    "LD_ASPECT", "LD_UPSCALE", "DES_SIZE", "DES_ASPECT", "DES_UPSCALE", "DES_FPS", "LD_RES_SCALE", "DES_RES_SCALE", "LD_RES_SCALE_SHADOW", "DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS",
+    "LD_ASPECT", "LD_UPSCALE", "DES_SIZE", "DES_ASPECT", "DES_UPSCALE", "DES_SCREEN", "DES_FPS", "LD_RES_SCALE", "DES_RES_SCALE", "LD_RES_SCALE_SHADOW", "DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS",
     "DES_RANDOM", "DES_RANDOM_HP", "DES_RANDOM_RUN", "DES_FULLSCREEN", "DES_MOVIES", "DES_GOD", "DES_EASY", "DES_RECORD", "LD_TEX_DUMP", "PAD_KEYS_BY_LETTER", "PAD_KEYS",
     "DES_AFFINITY", "PS3_AA", "PS3_SHARPEN", "PS3_VIBRANCE", "PS3_CONTRAST", "PS3_LUT_PRESET", "PS3_VIGNETTE", "PS3_GRAIN",
     "PS3_ANISO", "DES_HDR", "DES_NO_REBUILD", "DES_SKIP_INTRO", "DES_OMNIROLL", "DES_MANA_REGEN", "DES_POWER_SAVE", "DES_VRR",
@@ -522,6 +523,9 @@ pub fn to_settings(ini: &Ini, s: &mut Settings) {
     if let Some(v) = pic("pic_upscale") {
         s.scale_filter = pic_value("pic_upscale", &v).unwrap_or_default();
     }
+    if let Some(v) = pic("pic_screen") {
+        s.screen_shape = pic_value("pic_screen", &v).unwrap_or_default();
+    }
     if let Some(v) = pic("pic_aa") {
         s.aa = v;
     }
@@ -632,7 +636,7 @@ pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
     if old.hdr != new.hdr {
         put("pic_hdr", if new.hdr.is_empty() { "off".into() } else { new.hdr.clone() });
     }
-    for (key, o, n) in [("pic_size", &old.window_size, &new.window_size), ("pic_shape", &old.aspect, &new.aspect), ("pic_upscale", &old.scale_filter, &new.scale_filter)] {
+    for (key, o, n) in [("pic_size", &old.window_size, &new.window_size), ("pic_shape", &old.aspect, &new.aspect), ("pic_upscale", &old.scale_filter, &new.scale_filter), ("pic_screen", &old.screen_shape, &new.screen_shape)] {
         if o != n {
             put(key, pic_value(key, n).unwrap_or_else(|| "off".into()));
         }
@@ -758,6 +762,18 @@ mod tests {
     }
 
     #[test]
+    fn the_true_picture_shape_reaches_the_game_and_back() {
+        let env = |ini: &str| env_map(&Ini::parse(ini), &[]);
+        let e = env("[launcher]\npic_screen=4:3\npic_size=1280x960\n");
+        assert_eq!(e.get("DES_SCREEN").cloned().flatten().as_deref(), Some("4:3"));
+        assert_eq!(e.get("DES_SIZE").cloned().flatten().as_deref(), Some("1280x960"));
+        assert_eq!(env("[launcher]\n").get("DES_SCREEN").cloned().flatten(), None);
+        let mut s = Settings::default();
+        to_settings(&Ini::parse("[launcher]\npic_screen=21:9\n"), &mut s);
+        assert_eq!(s.screen_shape, "21:9");
+    }
+
+    #[test]
     fn a_fixture_ini_gives_the_classic_s_environment() {
         let ini = Ini::parse(FIXTURE);
         let e = env_map(&ini, &[("PS3_LANG".into(), "fr".into())]);
@@ -786,6 +802,7 @@ mod tests {
             ("DES_SIZE", None),
             ("DES_ASPECT", None),
             ("DES_UPSCALE", None),
+            ("DES_SCREEN", None),
             ("PS3_AA", Some("smaa")),
             ("PS3_SHARPEN", Some("0.50")),
             ("PS3_VIBRANCE", None),

@@ -583,16 +583,16 @@ fn true_shape_and_mod_menu_are_us_disc_only() {
     let features: Features = ["DES_SCREEN", "DES_MODMENU"].iter().map(|s| s.to_string()).collect();
     let mut s = Settings { screen_shape: "4:3".into(), mod_menu: true, ..Default::default() };
     let names = |v: Vec<(String, String)>| v.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>();
-    assert_eq!(names(us_only_env(&s, &features, true)), ["DES_SCREEN=4:3", "DES_MODMENU=1"]);
-    assert!(us_only_env(&s, &features, false).is_empty(), "another release");
-    assert!(us_only_env(&s, &Features::new(), true).is_empty(), "a build without them");
+    assert_eq!(names(us_only_env(&s, &features, true, true)), ["DES_SCREEN=4:3", "DES_MODMENU=1"]);
+    assert!(us_only_env(&s, &features, false, false).is_empty(), "another release");
+    assert!(us_only_env(&s, &Features::new(), true, true).is_empty(), "a build without them");
     s.coop = "host".into();
     s.screen_shape = "3:2".into();
-    assert!(us_only_env(&s, &features, true).is_empty(), "co-op; a shape the list does not have");
+    assert!(us_only_env(&s, &features, true, true).is_empty(), "co-op; a shape the list does not have");
     s.coop = "off".into();
     s.game_copy = "bossrush".into();
-    assert!(us_only_env(&s, &features, true).is_empty(), "boss rush");
-    assert!(us_only_env(&Settings::default(), &features, true).is_empty());
+    assert!(us_only_env(&s, &features, true, true).is_empty(), "boss rush");
+    assert!(us_only_env(&Settings::default(), &features, true, true).is_empty());
 }
 
 /// launcher.ini's choices clear DES_RANDOM_RUN; the Run box's choice must still reach the game.

@@ -168,6 +168,11 @@ inline constexpr PicOpt PICS[] = {
     {L"pic_upscale", L"Upscale filter", L"DES_UPSCALE", {L"Smooth", L"Nearest"}, {nullptr, L"nearest"}, 2, 0,
      L"How the picture is enlarged to the window. Smooth: blended, soft. Nearest: hard, square pixels, crisp at 360p "
      L"and 480p. Needs a game build that has it."},
+    {L"pic_screen", L"True picture shape", L"DES_SCREEN", {L"Off (16:9)", L"4:3", L"5:4", L"16:10", L"21:9", L"Window's shape"},
+     {nullptr, L"4:3", L"5:4", L"16:10", L"21:9", L"window"}, 6, 0,
+     L"The game draws the world for this shape, so nothing is stretched or cropped (the camera is changed). Pick a "
+     L"Window size of the same shape (1280x960 is 4:3). It replaces Picture shape: leave that on Letterbox. US, "
+     L"Asia and Japan discs; not Europe. HUD icons are corrected; loading screens and logos stay squeezed."},
 };
 inline constexpr int PIC_COUNT = (int)(sizeof PICS / sizeof *PICS);
 

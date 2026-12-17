@@ -1025,6 +1025,11 @@ fn us_disc(port: &Path) -> bool {
     matches!(game_info(Some(port)).title_id.as_str(), "" | "BLUS30443")
 }
 
+/// The disc has the true-shape camera hunks: the US, Asia and Japan ones (not Europe).
+fn shape_disc(port: &Path) -> bool {
+    matches!(game_info(Some(port)).title_id.as_str(), "" | "BLUS30443" | "BCAS20071" | "BCJS30022")
+}
+
 /// The Randomiser's mode (DES_RANDOM) for a game copy, None when it is not one.
 fn random_mode(game_copy: &str) -> Option<&'static str> {
     match game_copy {
@@ -1056,16 +1061,13 @@ fn linux_aspect(s: &Settings, true_shape: bool) -> Option<String> {
 
 /// DES_SCREEN (the native Linux build only) and DES_MODMENU (Linux and the Mac); the caller checks the system: the game
 /// has the camera hunks and the menu's addresses for the US disc alone.
-fn us_only_env(s: &Settings, features: &Features, us: bool) -> Vec<(String, String)> {
+fn us_only_env(s: &Settings, features: &Features, us: bool, shape_ok: bool) -> Vec<(String, String)> {
     let mut v = Vec::new();
-    if !us {
-        return v;
-    }
-    if features.contains("DES_SCREEN") && matches!(s.screen_shape.as_str(), "4:3" | "5:4" | "16:10" | "21:9" | "window") {
+    if shape_ok && features.contains("DES_SCREEN") && matches!(s.screen_shape.as_str(), "4:3" | "5:4" | "16:10" | "21:9" | "window") {
         v.push(("DES_SCREEN".into(), s.screen_shape.clone()));
     }
     // the game ignores the menu with boss rush and co-op
-    if features.contains("DES_MODMENU") && s.mod_menu && s.game_copy != "bossrush" && (own_copy(&s.game_copy) || !matches!(s.coop.as_str(), "host" | "join")) {
+    if us && features.contains("DES_MODMENU") && s.mod_menu && s.game_copy != "bossrush" && (own_copy(&s.game_copy) || !matches!(s.coop.as_str(), "host" | "join")) {
         v.push(("DES_MODMENU".into(), "1".into()));
     }
     v
@@ -1093,10 +1095,10 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
     }
     // the mod menu runs on the Mac too (NOTES fix 310); DES_SCREEN does not (the Metal presenter shows 16:9 only)
     if platform::OS == platform::Os::Mac {
-        env.extend(us_only_env(s, features, port.is_none_or(us_disc)).into_iter().filter(|(k, _)| k == "DES_MODMENU"));
+        env.extend(us_only_env(s, features, port.is_none_or(us_disc), false).into_iter().filter(|(k, _)| k == "DES_MODMENU"));
     }
     if platform::OS == platform::Os::Linux {
-        let extras = us_only_env(s, features, port.is_none_or(us_disc));
+        let extras = us_only_env(s, features, port.is_none_or(us_disc), port.is_none_or(shape_disc));
         if let Some(a) = linux_aspect(s, extras.iter().any(|(k, _)| k == "DES_SCREEN")) {
             env.push(("DES_ASPECT".into(), a));
         }
