@@ -161,9 +161,10 @@ clone, and the SDL2 and glslang sources all downloaded, and the script ended wit
 15 minutes. Two things to know: until a release holds this script, `releases/latest` still answers with the
 December 5 release, and the script then stops with "has no on-device build" (set `DES_SRC_ARCHIVE` to a source
 `.tar.gz` of the branch); and the question before the key download needs a terminal (`DS_ASSUME_YES=1` answers it
-when the script runs in the background). **Not tested yet:** the app reading `/sdcard/DemonsSoulsRecomp` with "All
-files access" on (the test copied the library into the app's folder), the release workflow, a `.zip`, European,
-Asian or Japanese disc, and devices with less memory.
+when the script runs in the background). The app reading the library and the game from `/sdcard/DemonsSoulsRecomp` with "All files access" on was run
+too (2026-12-17: it copied the library, loaded the game files and reached the title screen at about 31 fps).
+**Not tested yet:** the release workflow with a real signing key, a `.zip`, European, Asian or Japanese disc, and
+devices with less memory.
 
 **For the maintainer:** `release.yml` attaches the script to each release, and the shell APK once the repository
 has a signing key (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
