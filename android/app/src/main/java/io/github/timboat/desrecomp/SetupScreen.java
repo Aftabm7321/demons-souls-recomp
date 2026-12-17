@@ -490,7 +490,9 @@ final class SetupScreen extends View {
                 c.drawRoundRect(new RectF(tx, yy + 0.1f * u, tx + Math.max(0.3f * u, tw * frac), yy + 0.4f * u), 0.15f * u, 0.15f * u, p);
                 yy += 0.8f * u;
             } catch (Exception e) { /* no bar */ }
-            return button(c, "Open Termux", tx, yy, 1.5f * u, false, this::openTermux);
+            float bottom = button(c, "Open Termux", tx, yy, 1.5f * u, false, this::openTermux);
+            primary = btn.size() - 1;
+            return bottom;
         }
         if (progress != null && progress.length >= 3 && "failed".equals(progress[0])) {
             yy = para(c, "The build stopped: " + progress[2] + " Press the button, paste again and press Enter: it goes on where it stopped.",
