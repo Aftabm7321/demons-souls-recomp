@@ -5918,6 +5918,14 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      check as --dry-run. Not run: `update --install` of either kind, a check against GitHub, a restore with a real
      save, the pad in the new windows.
 
+307. **Mod menu panel in a 4:3 picture (DES_SCREEN=4:3; 2026-12-16):** the panel was placed for a 16:9 picture (left margin
+     3% of the picture, 500 texels at 1/1280 of the picture width each), but in a 4:3 picture the image keeps its own
+     aspect and 1 texel is 1/960 of the width, so it took 52% of the width and the clamp against the picture's edge
+     (rpf_overlay_image_rect) pushed it to the edge, no margin. project/ds_modmenu.cpp now asks des_screen_picture for
+     the picture's shape and, when narrower than 16:9, shows the panel at A / (16/9) of its size (0.75 in 4:3, the same
+     factor as the HUD fix) with the left margin and the top at the same fractions of the picture as in 16:9: width
+     39% (as 16:9), margin 3%. Wider shapes and no DES_SCREEN: unchanged. Row text and header scale with the image.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

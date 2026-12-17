@@ -64,6 +64,7 @@
 #include "ds_modmenu_spawn.h"
 #include "ds_modmenu_spawnpage.h"
 #include "ds_overlay.h"   /* the one image slot, shared with the trophy popup */
+extern "C" int des_screen_picture(int* aw, int* ah);   /* libs/video/des_screen.c: 0 = 16:9 guest picture, else the DES_SCREEN shape */
 
 extern "C" {
 extern volatile int g_ps3_modmenu_allow;
@@ -365,12 +366,19 @@ void draw()
     /* only the rows that can be on the picture (the window plus one) matter; the count covers the rest */
     sig += "#" + std::to_string(v.rows.size());
     for (int i = ui::clampi(v.first, 0, (int)v.rows.size()), e = std::min((int)v.rows.size(), i + m.visible + 1); i < e; i++) { const ui::Row& x = v.rows[(size_t)i]; sig += "|" + x.label + "=" + x.value + (x.on ? "+" : "-") + (x.enabled ? "e" : "d"); }
+    /* the picture's shape: in a narrower picture (4:3) the 2D layer is laid out for 16:9, so the panel is shown smaller in the same
+     * proportion (A / (16/9)); then its left margin and width are the same fractions of the picture as in 16:9 */
+    float aspect = 16.0f / 9.0f;
+    { int aw = 0, ah = 0; if (des_screen_picture(&aw, &ah) && aw > 0 && ah > 0) aspect = (float)aw / (float)ah; }
+    const float pscale = aspect < 16.0f / 9.0f - 0.001f ? aspect / (16.0f / 9.0f) : 1.0f;
+    sig += "@" + std::to_string((int)(pscale * 1000.0f));
     if (g_shown && sig == g_last_sig) return;
     g_last_sig = sig;
     ui::Image im; ui::Theme th;
     ui::render(v, th, m, &im);
-    /* the picture is shown at height / 720 of the screen (1 texel = 1 px at 720p), at the left, 16:9 assumed for the width */
-    const float hf = (float)im.h / 720.0f, wf = (float)im.w / 1280.0f;
+    /* the panel is shown at height / 720 of the picture (1 texel = 1 px at 720p) times pscale; its width follows from its own aspect,
+     * so as a fraction of the picture it is w / (720 * aspect) * pscale (16:9: w / 1280); the left margin is 3% of the picture */
+    const float hf = (float)im.h / 720.0f * pscale, wf = (float)im.w * pscale / (720.0f * aspect);
     ds_overlay_image(DS_OV_MODMENU, im.px.data(), im.w, im.h, 0.03f + wf * 0.5f, 0.07f + hf, hf);
     g_shown = 1;
 }
