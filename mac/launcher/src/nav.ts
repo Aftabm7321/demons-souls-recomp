@@ -13,7 +13,7 @@ export interface Target {
 
 /** The pages (`#view-<name>`) a name can lead to. The Windows Setup view is shown by setup/wire.ts
  *  alone. */
-export const VIEWS = ["home", "saves", "controls", "updates", "credits"];
+export const VIEWS = ["home", "saves", "controls", "android", "updates", "credits"];
 
 const INSTALL: Target = { view: "updates", anchor: "upd-install" };
 

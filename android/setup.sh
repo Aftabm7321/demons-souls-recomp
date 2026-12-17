@@ -24,6 +24,13 @@
 #   --yes           answer yes to the download and licence questions (also DES_YES=1)
 #   --no-device     stop after the APK
 #   --no-bossrush   do not make and copy boss rush's files
+#   --replace-app   uninstall the app from the device first (its saves there go too): for a device that has
+#                   the app from another computer's build (INSTALL_FAILED_UPDATE_INCOMPATIBLE)
+#
+# Under the launcher (DS_GUI=1, DS_PROGRESS=jsonl: setup/run.py android, the Android page of the Windows launcher)
+# it never asks: --yes is the launcher's own dialog, without it the download and licence questions end the run with
+# the error "licence_needed". Its progress goes out as "@@DS" lines (android/gui.sh). Steps: tools, deps, build, apk,
+# install, copy, bossrush.
 #
 # Environment: android/env.sh's (ANDROID_HOME, ANDROID_NDK, JAVA_HOME, ...), JOBS (compile jobs; default by
 # this computer's memory), ANDROID_SERIAL (which device, with several connected), DES_VENV / DES_PY (the
@@ -34,6 +41,8 @@ set -eo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 DES_ROOT=$(cd "$here/.." && pwd)
 . "$here/env.sh"
+. "$here/gui.sh"
+trap 'ds_copy_watch_stop' EXIT
 
 NDK_V=$DES_NDK_V                # android/env.sh
 CLT_V=13114758                 # Google's command-line tools archive (it then updates itself to "latest")
@@ -51,22 +60,34 @@ JDK_SHA_mac_x64=63a1469b52a8063a9f70e539f815093f3a33ef71e6f901b5f43545dbe4e72858
 JDK_SHA_mac_aarch64=2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109
 CMAKE_PKG_V=3.22.1             # the SDK's CMake package: cmake and ninja in one folder
 PKG=io.github.timboat.desrecomp
-YES=${DES_YES:-}; DEVICE=1; BOSSRUSH=1
+YES=${DES_YES:-}; DEVICE=1; BOSSRUSH=1; REPLACE_APP=
 for a in "$@"; do
   case $a in
     --yes|-y)      YES=1 ;;
     --no-device)   DEVICE= ;;
     --no-bossrush) BOSSRUSH= ;;
+    --replace-app) REPLACE_APP=1 ;;
     -h|--help)     sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (android/setup.sh --help)" >&2; exit 2 ;;
   esac
 done
 
 step() { printf '\n== %s\n' "$*"; }
-fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
-# A yes/no question, yes by default. Without a terminal and without --yes the answer is no.
+# failc code text...: the error (the launcher says what to do from the code), the current step failed, exit 1
+failc() {
+  local c=$1; shift
+  printf '\nERROR: %s\n' "$*" >&2
+  ds_copy_watch_stop
+  [ -n "$DS_STEP" ] && ds_step "$DS_STEP" fail
+  ds_error "$c" "$*"
+  exit 1
+}
+fail() { failc internal "$@"; }
+# A yes/no question, yes by default. Without a terminal and without --yes the answer is no; under the launcher
+# there is no terminal and the launcher has asked already: without --yes it ends the run (licence_needed).
 ask() {
   [ -n "$YES" ] && { echo "$1 [Y/n] y (--yes)"; return 0; }
+  ds_gui && failc licence_needed "the Android tools are downloaded after you agree to it (and to Google's SDK licence): nothing was downloaded"
   [ -t 0 ] || { echo "$1 -- no terminal to ask on: run with --yes to agree" >&2; return 1; }
   local a; read -r -p "$1 [Y/n] " a
   case $a in n*|N*) return 1 ;; *) return 0 ;; esac
@@ -97,7 +118,7 @@ tidy() {
 # ---- 0. the normal setup has to be done: the lifted code and the game files come from it -----------------
 step "Checking this folder"
 [ -f "$DES_ROOT/port/.lifted" ] && [ -f "$DES_ROOT/game/PS3_GAME/USRDIR/EBOOT.elf" ] ||
-  fail "this folder has not been through the normal setup yet (no lifted code in port/ or no game/): run
+  failc android_not_ready "this folder has not been through the normal setup yet (no lifted code in port/ or no game/): run
        $DES_LIFT_HINT first, then this again."
 echo "the game's lifted code and game files are here"
 PY=${DES_PY:-}
@@ -108,9 +129,11 @@ if [ -z "$PY" ]; then
 fi
 [ -n "$PY" ] || fail "the setup's Python (.venv) is not here: run $DES_LIFT_HINT first"
 command -v curl >/dev/null 2>&1 || fail "curl is needed for the downloads and was not found"
+CURL=(curl); ds_gui && CURL=(curl -sS)    # no progress meter in the launcher's log
 
 # ---- 1. the tools ---------------------------------------------------------------------------------------
 step "Tools"
+ds_step tools start
 # Java 17 or newer: JAVA_HOME (env.sh finds Homebrew's on macOS), one this script fetched before, java on PATH.
 java_major() { "$1" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -n 1; }
 JDK_DIR=$base/jdk-17
@@ -146,26 +169,33 @@ if ! { command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; }; 
 fi
 
 [ -n "$DES_OWN_SDK" ] || echo "Android SDK: $ANDROID_HOME (yours, used as it is; nothing in it is cleaned up)"
+# the tools step's share per stage (for its progress): the JDK, the command-line tools, the SDK packages
+TW_J=0; TW_C=0; TW_P=0
+[ -z "$have_java" ] && TW_J=10
+[ ${#want[@]} -gt 0 ] && [ -z "$SDKM" ] && TW_C=5
+[ ${#want[@]} -gt 0 ] && TW_P=85
+TW=$((TW_J + TW_C + TW_P)); TACC=0
+[ "$TW" -gt 0 ] && ds_progress tools 0 "$TW" %
 if [ -z "$have_java" ] || [ ${#want[@]} -gt 0 ]; then
   echo "Missing, to be downloaded into $base (nothing is installed system-wide):"
   [ -z "$have_java" ] && echo "  - a JDK 17 (Eclipse Temurin, from adoptium.net): about 190 MB"
   [ ${#want[@]} -gt 0 ] && [ -z "$SDKM" ] && echo "  - Google's Android command-line tools (dl.google.com): about 150 MB"
   [ ${#want[@]} -gt 0 ] && echo "  - Android SDK packages from Google: ${want[*]} (the NDK is about 1 GB down, 3 GB on disk)"
-  ask "Download them now?" || fail "the tools are needed to build the app. Nothing was downloaded."
+  ask "Download them now?" || failc licence_needed "the tools are needed to build the app. Nothing was downloaded."
 fi
 
 if [ -z "$have_java" ]; then
   case "$(uname -m)" in arm64|aarch64) arch=aarch64 ;; *) arch=x64 ;; esac
   case $DES_HOST_OS in darwin) os=mac ;; windows) os=windows ;; *) os=linux ;; esac
   eval "want_sha=\${JDK_SHA_${os}_${arch}:-}"
-  [ -n "$want_sha" ] || fail "no pinned JDK 17 for $os/$arch: set JAVA_HOME to a JDK 17 and run this again"
+  [ -n "$want_sha" ] || failc internal "no pinned JDK 17 for $os/$arch: set JAVA_HOME to a JDK 17 and run this again"
   ext=tar.gz; [ "$os" = windows ] && ext=zip
   url="https://github.com/adoptium/temurin17-binaries/releases/download/${JDK_REL/+/%2B}/OpenJDK17U-jdk_${arch}_${os}_hotspot_$JDK_FILE.$ext"
   echo "downloading the JDK ($JDK_REL) ..."
   rm -rf "$JDK_DIR" "$JDK_DIR.part"; mkdir -p "$JDK_DIR.part"
-  curl -fL --retry 3 -o "$JDK_DIR.part/jdk.pkg" "$url" || fail "the JDK download failed ($url)"
+  "${CURL[@]}" -fL --retry 3 -o "$JDK_DIR.part/jdk.pkg" "$url" || failc network "the JDK download failed ($url)"
   sum_ok "$JDK_DIR.part/jdk.pkg" sha256 "$want_sha" ||
-    { rm -rf "$JDK_DIR.part"; fail "the JDK download does not match its checksum ($url)"; }
+    { rm -rf "$JDK_DIR.part"; failc download_hash "the JDK download does not match its checksum ($url)"; }
   if [ "$os" = windows ]; then
     "$PY" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
       "$(winp "$JDK_DIR.part/jdk.pkg")" "$(winp "$JDK_DIR.part")" || fail "the JDK archive could not be unpacked"
@@ -175,6 +205,7 @@ if [ -z "$have_java" ]; then
   rm -f "$JDK_DIR.part/jdk.pkg"; mv "$JDK_DIR.part" "$JDK_DIR"
   j=$(jdk_home) || fail "no bin/java in the unpacked JDK ($JDK_DIR)"
   export JAVA_HOME=$j
+  TACC=$((TACC + TW_J)); ds_progress tools "$TACC" "$TW" %
 fi
 [ -n "${JAVA_HOME:-}" ] && echo "Java: $JAVA_HOME" || echo "Java: $(command -v java)"
 
@@ -185,10 +216,10 @@ if [ ${#want[@]} -gt 0 ]; then
     echo "downloading the Android command-line tools ..."
     tmp=$ANDROID_HOME/cmdline-tools/.part
     rm -rf "$tmp"; mkdir -p "$tmp"
-    curl -fL --retry 3 -o "$tmp/clt.zip" "$url" || fail "the command-line tools download failed ($url)"
+    "${CURL[@]}" -fL --retry 3 -o "$tmp/clt.zip" "$url" || failc network "the command-line tools download failed ($url)"
     eval "want_sha=\$CLT_SHA1_$os"
     sum_ok "$tmp/clt.zip" sha1 "$want_sha" ||
-      { rm -rf "$tmp"; fail "the command-line tools download does not match its checksum ($url)"; }
+      { rm -rf "$tmp"; failc download_hash "the command-line tools download does not match its checksum ($url)"; }
     "$PY" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
       "$(winp "$tmp/clt.zip")" "$(winp "$tmp")" || fail "the command-line tools archive could not be unpacked"
     [ -d "$tmp/cmdline-tools/bin" ] || fail "unexpected layout in the command-line tools archive"
@@ -196,14 +227,20 @@ if [ ${#want[@]} -gt 0 ]; then
     mv "$tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"; rm -rf "$tmp"
     chmod +x "$ANDROID_HOME/cmdline-tools/latest/bin/"* 2>/dev/null || true   # zipfile drops the x bits
     SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager$BAT
+    TACC=$((TACC + TW_C)); ds_progress tools "$TACC" "$TW" %
   fi
   echo
   echo "Google's Android SDK packages come under licences you have to accept (the Android Software Development"
   echo "Kit License Agreement and the others sdkmanager lists: https://developer.android.com/studio/terms)."
-  ask "Do you accept them?" || fail "the SDK packages cannot be installed without accepting their licences"
+  ask "Do you accept them?" || failc licence_needed "the SDK packages cannot be installed without accepting their licences"
   yes 2>/dev/null | "$SDKM" --sdk_root="$(winp "$ANDROID_HOME")" --licenses >/dev/null || true
   echo "installing: ${want[*]} ..."
-  "$SDKM" --sdk_root="$(winp "$ANDROID_HOME")" "${want[@]}" || fail "sdkmanager could not install the packages"
+  if ds_jsonl; then
+    "$SDKM" --sdk_root="$(winp "$ANDROID_HOME")" "${want[@]}" 2>&1 | ds_sdkmanager_progress tools ${#want[@]} "$TACC" "$TW_P" "$TW" ||
+      failc network "sdkmanager could not install the packages (the lines above say why)"
+  else
+    "$SDKM" --sdk_root="$(winp "$ANDROID_HOME")" "${want[@]}" || fail "sdkmanager could not install the packages"
+  fi
 fi
 # env.sh picked the NDK before it was there: read it again, and keep to the tested one when it is installed.
 [ -z "${ANDROID_NDK:-}" ] && [ -d "$ANDROID_HOME/ndk/$NDK_V" ] && export ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_V
@@ -212,13 +249,17 @@ fi
 command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1 || fail "cmake and ninja were not found (PATH or $SDK_CMAKE)"
 ADB=${ADB:-$ANDROID_HOME/platform-tools/adb$DES_EXE}
 echo "SDK: $ANDROID_HOME    NDK: $(basename "$NDK")    $(cmake --version | head -n 1)"
+if [ "$TW" -gt 0 ]; then ds_progress tools "$TW" "$TW" %; ds_step tools done; else ds_step tools skip "all there"; fi
 
 # ---- 2-4. build ------------------------------------------------------------------------------------------
 step "SDL2 and glslang for arm64"
 if [ -f "$PREFIX/lib/libSDL2.so" ] && [ -f "$PREFIX/lib/libglslang.a" ]; then
   echo "already built in $PREFIX"
+  ds_step deps skip "already built"
 else
-  "$here/build_deps.sh" || fail "SDL2 / glslang did not build (see the lines above)"
+  ds_step deps start
+  "$here/build_deps.sh" || failc build_failed "SDL2 / glslang did not build (see the lines above)"
+  ds_step deps done
 fi
 
 step "The game's code for Android (the long step: finished files are not built again)"
@@ -233,62 +274,93 @@ if [ -z "${JOBS:-}" ]; then
   export JOBS
 fi
 echo "compiling with $JOBS jobs (JOBS=<n> sets another number)"
-"$here/build_so.sh" || fail "the game's code did not build (see the lines above). Run this again to continue."
+ds_step build start
+if ds_jsonl; then
+  "$here/build_so.sh" 2>&1 | ds_ninja_progress build ||
+    failc build_failed "the game's code did not build (see the lines above). Run this again to continue."
+else
+  "$here/build_so.sh" || fail "the game's code did not build (see the lines above). Run this again to continue."
+fi
+ds_step build done
 
 step "The APK"
-PYTHON="$PY" "$here/build_apk.sh" || fail "the APK was not built (see the lines above)"
+ds_step apk start
+PYTHON="$PY" "$here/build_apk.sh" || failc build_failed "the APK was not built (see the lines above)"
+ds_step apk done
 APK=$here/app/build/outputs/apk/debug/app-debug.apk
 
 # ---- 5. the device ---------------------------------------------------------------------------------------
+# later code "what to do": the app is built but cannot go to the device yet. A console run ends well (run it again
+# later); the launcher gets an error with the code and shows the phone's page again.
 later() {
   tidy
   echo
   echo "The app is built: $APK"
-  echo "$1"
+  echo "$2"
   echo "Then run this again: the build steps are skipped and it goes on from here."
+  ds_gui && failc "$1" "$2"
   exit 0
 }
-[ -n "$DEVICE" ] || { tidy; echo; echo "The app is built: $APK (--no-device: not installed)"; exit 0; }
+[ -n "$DEVICE" ] || { tidy; echo; echo "The app is built: $APK (--no-device: not installed)"; ds_step install skip "no device wanted"; exit 0; }
 step "Your device"
+ds_step install start
 "$ADB" start-server >/dev/null 2>&1 || true
 devs=$("$ADB" devices | awk 'NR>1 && NF>=2 {print $1 "=" $2}')
 n=$(printf '%s\n' "$devs" | grep -c . || true)
 if [ -n "${ANDROID_SERIAL:-}" ]; then
-  printf '%s\n' "$devs" | grep -q "^$ANDROID_SERIAL=" || later "The device $ANDROID_SERIAL (ANDROID_SERIAL) is not connected."
+  printf '%s\n' "$devs" | grep -q "^$ANDROID_SERIAL=" || later android_no_device "The device $ANDROID_SERIAL (ANDROID_SERIAL) is not connected."
   state=$(printf '%s\n' "$devs" | sed -n "s/^$ANDROID_SERIAL=//p")
 elif [ "$n" -eq 0 ]; then
-  later "No device found. On the device: Settings > About > tap \"Build number\" seven times, then Settings >
+  later android_no_device "No device found. On the device: Settings > About > tap \"Build number\" seven times, then Settings >
 Developer options > USB debugging on. Connect it by USB and tap Allow when it asks about this computer."
 elif [ "$n" -gt 1 ]; then
   echo "Several devices are connected:"; "$ADB" devices -l | sed -n '2,$p'
-  later "Say which one: ANDROID_SERIAL=<the first word of its line> android/setup.sh"
+  later android_several "Say which one: ANDROID_SERIAL=<the first word of its line> android/setup.sh"
 else
   export ANDROID_SERIAL=${devs%%=*}; state=${devs#*=}
 fi
-[ "$state" = unauthorized ] && later "The device asks whether to allow USB debugging from this computer: tap Allow on its screen."
-[ "$state" = device ] || later "The device is \"$state\": unplug it, plug it in again and unlock it."
-echo "device: $("$ADB" shell getprop ro.product.model | tr -d '\r') (Android $("$ADB" shell getprop ro.build.version.release | tr -d '\r'))"
+[ "$state" = unauthorized ] && later android_unauthorized "The device asks whether to allow USB debugging from this computer: tap Allow on its screen."
+[ "$state" = device ] || later android_device_state "The device is \"$state\": unplug it, plug it in again and unlock it."
+model=$("$ADB" shell getprop ro.product.model | tr -d '\r')
+echo "device: $model (Android $("$ADB" shell getprop ro.build.version.release | tr -d '\r'))"
 abi=$("$ADB" shell getprop ro.product.cpu.abi | tr -d '\r')
-[ "$abi" = arm64-v8a ] || fail "this device's processor is $abi: the app is built for arm64-v8a only"
+[ "$abi" = arm64-v8a ] || failc android_abi "this device's processor is $abi: the app is built for arm64-v8a only"
 
+if [ -n "$REPLACE_APP" ]; then
+  echo "removing the app from the device first (--replace-app): its game files and saves there go with it"
+  "$ADB" uninstall "$PKG" || true
+fi
 echo "installing the app ..."
 if ! out=$("$ADB" install -r "$(winp "$APK")" 2>&1); then
   printf '%s\n' "$out"
   case $out in
     *INSTALL_FAILED_UPDATE_INCOMPATIBLE*)
-      fail "the device has this app from another computer's build (each computer signs with its own key).
+      failc android_other_key "the device has this app from another computer's build (each computer signs with its own key).
        To keep the saves on the device, copy them off first (docs/ANDROID.md, Run), then remove the app
        (\"$ADB\" uninstall $PKG -- that deletes its game files and saves on the device) and run this again." ;;
-    *INSTALL_FAILED_INSUFFICIENT_STORAGE*) fail "the device is out of space: the app needs 0.4 GB and the game files 8 GB" ;;
-    *) fail "the app could not be installed (the lines above say why)" ;;
+    *INSTALL_FAILED_INSUFFICIENT_STORAGE*) failc android_storage "the device is out of space: the app needs 0.4 GB and the game files 8 GB" ;;
+    *) failc android_install "the app could not be installed (the lines above say why)" ;;
   esac
 fi
+ds_step install done
 # The app's own folder exists once it has been installed; the game files go there.
-"$here/push_game.sh" || fail "the game files were not copied (see the lines above). Run this again to continue."
+ds_step copy start
+ds_copy_watch_start copy "$DES_ROOT/game"
+"$here/push_game.sh" || failc android_copy "the game files were not copied (see the lines above). Run this again to continue."
+ds_copy_watch_stop
+ds_step copy done
 if [ -n "$BOSSRUSH" ]; then
   step "Boss rush"
-  DES_PY="$PY" "$here/push_bossrush.sh" ||
+  ds_step bossrush start
+  if DES_PY="$PY" "$here/push_bossrush.sh"; then
+    ds_step bossrush done
+  else
     echo "warning: boss rush's files were not made or copied (see above). The normal game is ready; \"Boss rush\" stays greyed out." >&2
+    ds_msg "boss rush's files were not copied: the game itself is ready" warn
+    ds_step bossrush skip "not copied"
+  fi
+else
+  ds_step bossrush skip "not wanted"
 fi
 
 tidy

@@ -21,6 +21,7 @@
       <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" /></symbol>
       <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" /></symbol>
       <symbol id="i-saves" viewBox="0 0 24 24"><path d="M6 3.5h9.5L19 7v13.5H6z" /><path d="M9 3.5V8h6V3.5M9 20.5V14h7v6.5" /></symbol>
+      <symbol id="i-android" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2" /><path d="M10.5 18.5h3" /></symbol>
       <symbol id="i-updates" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 0 1-13.1 5" /><path d="M4.5 12a7.5 7.5 0 0 1 13.1-5" /><path d="M18 3.5v4h-4M6 20.5v-4h4" /></symbol>
       <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 5.5 6.5 6.5L9 18.5" /></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 21.5 20h-19z" /><path d="M12 10v4.5M12 17.2v.01" /></symbol>
@@ -37,6 +38,7 @@
       <button class="nav active" data-view="home"><svg class="ico"><use href="#i-home" /></svg><span data-i18n="nav.play">Jogar</span></button>
       <button class="nav" data-view="saves"><svg class="ico"><use href="#i-saves" /></svg><span data-i18n="nav.saves">Saves e troféus</span></button>
       <button class="nav" data-view="controls"><svg class="ico"><use href="#i-controls" /></svg><span data-i18n="nav.controls">Controles</span></button>
+      <button class="nav hidden" data-view="android" data-os="windows"><svg class="ico"><use href="#i-android" /></svg><span data-i18n="nav.android">Android</span></button>
       <button class="nav" data-view="updates"><svg class="ico"><use href="#i-updates" /></svg><span data-i18n="update.title">Atualizações</span></button>
       <button class="nav" data-view="credits"><svg class="ico"><use href="#i-credits" /></svg><span data-i18n="nav.credits">Créditos</span></button>
       <div class="spacer"></div>
@@ -848,6 +850,18 @@
           <button data-url="https://github.com/timboat/demons-souls-recomp/issues" data-i18n="credits.issues">Problemas (GitHub)</button>
         </div>
         <div id="credits-body" class="credits"></div>
+      </section>
+
+      <!-- Windows: the game on a phone or handheld in one button (src/android) -->
+      <section id="view-android" class="view" data-os="windows">
+        <header class="page-head">
+          <div>
+            <h1 data-i18n="nav.android">Android</h1>
+            <p class="lead" data-i18n="page.android"></p>
+          </div>
+        </header>
+        <div id="android-root" class="android-root"></div>
+        <p class="small android-termux"><button class="link" id="android-termux" data-url="https://github.com/timboat/demons-souls-recomp/blob/main/docs/ANDROID.md" data-i18n="android.termux"></button></p>
       </section>
 
       <!-- Windows: install, update and rebuild in the window (src/setup) -->

@@ -24,7 +24,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// The ops the window may start (run.py's, plus the launcher's own bootstrap).
-pub const OPS: &[&str] = &["bootstrap", "check", "install", "build", "update", "status", "cleanup", "image"];
+pub const OPS: &[&str] = &["bootstrap", "check", "install", "build", "update", "status", "cleanup", "image", "android"];
 
 /// The run in progress.
 #[derive(Default)]
@@ -225,6 +225,17 @@ pub fn check_args(op: &str, args: &[String]) -> Result<(), String> {
             return Err("bad argument".into());
         }
     }
+    if op == "android" {
+        // only what the Android page sends; a serial goes into an environment variable and a command line
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--accept-android-licence" | "--replace-app" => {}
+                "--serial" if it.next().is_some_and(|s| crate::android::serial_ok(s)) => {}
+                _ => return Err(format!("{a}: not an argument of the Android install")),
+            }
+        }
+    }
     Ok(())
 }
 
@@ -246,6 +257,7 @@ pub fn child_env(disc_key: Option<&str>) -> Vec<(String, String)> {
 /// the kit (settings.port_dir).
 struct WindowSink {
     app: AppHandle,
+    ch: &'static str,
     on_exit: Mutex<Option<Box<dyn FnOnce(i64, bool) + Send>>>,
 }
 
@@ -260,10 +272,10 @@ impl runner::Sink for WindowSink {
                         let _ = crate::write_settings(&st);
                     }
                 }
-                let _ = self.app.emit("setup-event", e.json);
+                let _ = self.app.emit(&format!("{}-event", self.ch), e.json);
             }
             Item::Text(t) => {
-                let _ = self.app.emit("setup-line", t);
+                let _ = self.app.emit(&format!("{}-line", self.ch), t);
             }
         }
     }
@@ -274,22 +286,32 @@ impl runner::Sink for WindowSink {
     }
 }
 
+/// The event names of the run in progress: the Setup view's `setup-*`, the Android page's `android-*`.
+fn chan(app: &AppHandle) -> &'static str {
+    if app.state::<AppState>().setup_run.lock().unwrap().op == "android" {
+        "android"
+    } else {
+        "setup"
+    }
+}
+
 fn emit_ev(app: &AppHandle, mut v: Value) {
     if let Some(o) = v.as_object_mut() {
         o.entry("v").or_insert(json!(1));
         o.entry("t").or_insert(json!(crate::now_ms() as f64 / 1000.0));
     }
-    let _ = app.emit("setup-event", v);
+    let _ = app.emit(&format!("{}-event", chan(app)), v);
 }
 
 fn finish(app: &AppHandle, code: i64, saw_done: bool) {
+    let ch = chan(app);
     {
         let st = app.state::<AppState>();
         let mut r = st.setup_run.lock().unwrap();
         r.active = false;
         r.handle = None;
     }
-    let _ = app.emit("setup-exit", json!({"code": code, "sawDone": saw_done}));
+    let _ = app.emit(&format!("{ch}-exit"), json!({"code": code, "sawDone": saw_done}));
 }
 
 /// The bootstrap half: Python and Git into the kit. Err = it ended the run (events sent).
@@ -365,7 +387,7 @@ fn spawn_backend(app: &AppHandle, root: &Path, req: &StartRequest) -> Result<run
         cancel_file: root.join("logs").join("cancel.request"),
     };
     let app2 = app.clone();
-    let sink = Arc::new(WindowSink { app: app.clone(), on_exit: Mutex::new(Some(Box::new(move |code, done| finish(&app2, code, done)))) });
+    let sink = Arc::new(WindowSink { app: app.clone(), ch: chan(app), on_exit: Mutex::new(Some(Box::new(move |code, done| finish(&app2, code, done)))) });
     runner::start(&spec, sink).map_err(|e| format!("{}: {e}", spec.program.display()))
 }
 
@@ -393,7 +415,8 @@ pub fn setup_start(app: AppHandle, state: State<'_, AppState>, req: StartRequest
         let standalone = req.op == "bootstrap";
         // the fake backend (debug builds) needs no Python
         let fake = cfg!(debug_assertions) && std::env::var_os("DS_BACKEND_CMD").is_some();
-        if !fake && run_bootstrap(&app2, &root, &cancel, standalone).is_err() {
+        // the Android install needs the finished setup: Python is there already
+        if !fake && req.op != "android" && run_bootstrap(&app2, &root, &cancel, standalone).is_err() {
             return;
         }
         if standalone {
@@ -576,7 +599,7 @@ pub fn last_run_events(text: &str) -> Vec<Value> {
     let starts: Vec<usize> = evs
         .iter()
         .enumerate()
-        .filter(|(_, e)| e["ev"] == "hello" && !matches!(e["op"].as_str(), Some("status") | Some("check") | Some("image")))
+        .filter(|(_, e)| e["ev"] == "hello" && !matches!(e["op"].as_str(), Some("status") | Some("check") | Some("image") | Some("android")))
         .map(|(i, _)| i)
         .collect();
     let Some(&from) = starts.last() else { return Vec::new() };
@@ -584,7 +607,7 @@ pub fn last_run_events(text: &str) -> Vec<Value> {
     let mut in_query = false;
     for e in &evs[from..] {
         if e["ev"] == "hello" && !out.is_empty() {
-            in_query = matches!(e["op"].as_str(), Some("status") | Some("check") | Some("image"));
+            in_query = matches!(e["op"].as_str(), Some("status") | Some("check") | Some("image") | Some("android"));
             if !in_query {
                 break;
             }
@@ -689,6 +712,25 @@ mod tests {
         std::fs::write(d.join("setup").join("run.py"), "").unwrap();
         assert!(has_run_py(&d));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_android_run_takes_its_three_arguments_only() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(check_args("android", &a(&["--accept-android-licence", "--serial", "a60cdc6f", "--replace-app"])).is_ok());
+        assert!(check_args("android", &[]).is_ok());
+        assert!(check_args("android", &a(&["--serial"])).is_err());
+        assert!(check_args("android", &a(&["--serial", "x y"])).is_err());
+        assert!(check_args("android", &a(&["--image", "C:\\x.iso"])).is_err());
+        assert!(check_args("install", &a(&["--serial", "x"])).is_ok(), "other ops are checked by run.py");
+    }
+
+    #[test]
+    fn an_android_run_does_not_hide_the_installs_events() {
+        let t = "{\"ev\":\"hello\",\"op\":\"install\"}\n{\"ev\":\"step\",\"id\":\"game\"}\n{\"ev\":\"hello\",\"op\":\"android\"}\n{\"ev\":\"done\",\"ok\":true}\n";
+        let e = last_run_events(t);
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0]["op"], "install");
     }
 
     #[test]

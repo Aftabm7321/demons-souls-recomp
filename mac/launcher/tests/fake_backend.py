@@ -78,7 +78,42 @@ def made(op, a):
                 ev('step', id='cleanup', state='start'),
                 ev('cleanup', freed=0 if a.dry_run else 2100000000, items=items, deep=a.deep, dry_run=a.dry_run),
                 ev('step', id='cleanup', state='done'), ev('done', ok=True, exit=0), '@@EXIT {"code":0,"sawDone":true}']
+    if op == 'android':
+        return android(a, hello)
     return None
+
+
+ANDROID_STEPS = [('bash', 'Git tools', 2), ('tools', 'Android tools', 10), ('deps', 'SDL2 and glslang', 3),
+                 ('build', "The game's code for Android", 60), ('apk', 'The app', 5), ('install', 'Install on the phone', 2),
+                 ('copy', 'Copy the game files', 17), ('bossrush', 'Boss rush', 2)]
+
+
+def android(a, hello):
+    """run.py android: DS_FAKE_ANDROID = ok | licence (needs --accept-android-licence) | nodevice | other_key | fail"""
+    mode = os.environ.get('DS_FAKE_ANDROID', 'ok')
+    end = [ev('done', ok=False, exit=1), '@@EXIT {"code":1,"sawDone":true}']
+    out = [hello, ev('plan', op='android', steps=[{'id': i, 'title': t, 'weight': w, 'state': 'todo'} for i, t, w in ANDROID_STEPS])]
+    out += [ev('step', id='bash', state='skip', why='there'), ev('step', id='tools', state='start')]
+    if mode == 'licence' and not a.accept_android_licence:
+        return out + [ev('step', id='tools', state='fail'), ev('error', step='tools', code='licence_needed', text='not agreed')] + end
+    for d in (10, 40, 70, 100):
+        out.append(ev('progress', id='tools', done=d, total=100, unit='%'))
+    out += [ev('step', id='tools', state='done'), ev('step', id='deps', state='skip', why='already built'), ev('step', id='build', state='start')]
+    for n in range(0, 101, 10):
+        out.append(ev('progress', id='build', done=n * 40, total=4000, unit='files'))
+    if mode == 'fail':
+        return out + [ev('step', id='build', state='fail'), ev('error', step='build', code='build_failed', text='the game code did not build')] + end
+    out += [ev('step', id='build', state='done'), ev('step', id='apk', state='start'), ev('step', id='apk', state='done'), ev('step', id='install', state='start')]
+    if mode == 'nodevice':
+        return out + [ev('step', id='install', state='fail'), ev('error', step='install', code='android_no_device', text='No device found.')] + end
+    if mode == 'other_key' and not a.replace_app:
+        return out + [ev('step', id='install', state='fail'), ev('error', step='install', code='android_other_key', text='other key')] + end
+    out += [ev('step', id='install', state='done'), ev('step', id='copy', state='start')]
+    for n in range(0, 101, 10):
+        out.append(ev('progress', id='copy', done=n * 80_000_000, total=8_000_000_000, unit='bytes'))
+    out += [ev('step', id='copy', state='done'), ev('step', id='bossrush', state='done'), ev('done', ok=True, exit=0),
+            '@@EXIT {"code":0,"sawDone":true}']
+    return out
 
 
 def fixture_for(op, a):
@@ -99,10 +134,10 @@ def main(argv=None):
     p.add_argument('--ignore-cancel', action='store_true')
     p.add_argument('op')
     p.add_argument('rest', nargs='*')
-    for o in ('--image', '--target', '--key-file', '--update', '--jobs', '--progress'):
+    for o in ('--image', '--target', '--key-file', '--update', '--jobs', '--progress', '--serial'):
         p.add_argument(o)
     for o in ('--key-env', '--low-priority', '--accept-microsoft-license', '--plan-only', '--check', '--install',
-              '--deep', '--dry-run'):
+              '--deep', '--dry-run', '--accept-android-licence', '--replace-app'):
         p.add_argument(o, action='store_true')
     a = p.parse_args(argv)
     # each command line, for the GUI smoke checks (e.g. that Parallel jobs reached the build)
@@ -117,7 +152,7 @@ def main(argv=None):
     os.makedirs('logs', exist_ok=True)
     cancel = os.path.join('logs', 'cancel.request')
     lock = os.path.join('logs', 'setup.lock')
-    locking = a.op in ('install', 'build', 'cleanup') or (a.op == 'update' and a.install)
+    locking = a.op in ('install', 'build', 'cleanup', 'android') or (a.op == 'update' and a.install)
     if locking:
         with open(lock, 'w', encoding='utf-8') as f:
             f.write(json.dumps({'op': a.op, 'pid': os.getpid(), 'start': time.time()}))

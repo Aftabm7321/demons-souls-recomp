@@ -11,6 +11,7 @@
 //! for the name) or mac/play.sh does, and only when it differs from play.sh's default. With the
 //! default settings Play's environment is exactly what `mac/play.sh` alone would do.
 
+mod android;
 mod app_icon;
 mod bootstrap;
 mod coop;
@@ -3516,6 +3517,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            android::android_status,
             setup::setup_info,
             setup::setup_folder_check,
             setup::setup_start,
