@@ -5948,6 +5948,15 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      one too: /usr/local/bin counts, where mac/env.sh finds it. The runner's test of ending a backend that
      ignores cancel is Windows' (win::Job does nothing elsewhere); with a `python` on the PATH it ran on the Mac,
      failed and left its fake backend running: ignored off Windows.
+   - **Mod menu on the Mac** (DES_MODMENU=1; it was in the Mac build already, never tried): in the sandbox, US
+     disc, from a save copy at the Boletarian Palace, with tools/make_item_catalog.py's list: Select + L3 opens
+     the panel and R1 goes through its 5 pages (seen in the game's window; the Metal frame dump reads the game's
+     surface and never shows an overlay); through the test hooks, the same code as the rows: 2x Crest of Vinland
+     given (save backup made first, inventory count 0 -> 2), a Dregling and a Soldier spawned and Despawn all
+     removed both (the 7 other groups: "not near enough", as meant), boss 0 put the player at Phalanx's fog. 0
+     asserts. So the Tauri launcher's Mod menu row is offered on the Mac too (data-os "linux macos") and Play
+     passes DES_MODMENU there; DES_SCREEN stays Linux only. Not tried: F10 on a keyboard, the rows by hand, the
+     Teleport page's saved spots, souls, a long session with spawned enemies.
    - tools/coop/run_coop_test.sh sets PS3RECOMP_JOIN_WAIT_MS=0 unless given, as mac/play.sh. docs/MACOS.md says
      DES_SCREEN does nothing on the Mac.
    - **Checked:** mac/rebuild.sh exit 0; mac/test.sh 44 of 44 (five des_screen tests stay disabled on the Mac);

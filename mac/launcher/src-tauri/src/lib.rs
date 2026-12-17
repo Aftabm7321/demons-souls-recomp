@@ -1054,7 +1054,7 @@ fn linux_aspect(s: &Settings, true_shape: bool) -> Option<String> {
     }
 }
 
-/// DES_SCREEN and DES_MODMENU (the native Linux build only; the caller checks the system): the game
+/// DES_SCREEN (the native Linux build only) and DES_MODMENU (Linux and the Mac); the caller checks the system: the game
 /// has the camera hunks and the menu's addresses for the US disc alone.
 fn us_only_env(s: &Settings, features: &Features, us: bool) -> Vec<(String, String)> {
     let mut v = Vec::new();
@@ -1090,6 +1090,10 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
     // (on Windows these three come from launcher.ini, like every key there: launcher_ini.rs)
     if platform::OS != platform::Os::Windows && valid_window_size(&s.window_size) && s.window_size != "1280x720" {
         env.push(("DES_SIZE".into(), s.window_size.clone()));
+    }
+    // the mod menu runs on the Mac too (NOTES fix 262); DES_SCREEN does not (the Metal presenter shows 16:9 only)
+    if platform::OS == platform::Os::Mac {
+        env.extend(us_only_env(s, features, port.is_none_or(us_disc)).into_iter().filter(|(k, _)| k == "DES_MODMENU"));
     }
     if platform::OS == platform::Os::Linux {
         let extras = us_only_env(s, features, port.is_none_or(us_disc));

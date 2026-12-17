@@ -345,9 +345,10 @@ Pictures with text (NOW LOADING, YOU DIED, area titles) are still English.
 
 Packs and models are the game's art; share them only where that is allowed.
 
-## Experimental: mod menu and true aspect ratio (native Linux, USA disc)
+## Experimental: mod menu and true aspect ratio (native Linux, USA disc; the mod menu on macOS too)
 
-Set as environment variables for `linux/native/play.sh`:
+Set as environment variables for `linux/native/play.sh` (the mod menu also for `mac/play.sh`, or the Mod menu switch
+of the Mac's launcher app):
 
 - `DES_MODMENU=1`: an in-game menu, opened with **F10** or **Select + L3**. Not with boss rush or co-op.
 - `DES_SCREEN=4:3` (also `5:4`, `16:10`, `21:9`, `window`): the game draws the world for that shape instead of
