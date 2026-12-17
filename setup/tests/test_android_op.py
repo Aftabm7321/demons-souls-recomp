@@ -128,6 +128,34 @@ class Android(unittest.TestCase):
         self.assertEqual(next(e for e in ev if e['ev'] == 'error')['code'], 'locked')
 
 
+    def test_every_script_that_names_the_app_honours_the_app_suffix(self):
+        # push_game.sh once ignored DES_APP_SUFFIX and would have emptied the usual app's game folder
+        for name in ('setup.sh', 'push_game.sh', 'push_bossrush.sh'):
+            with open(os.path.join(REPO, 'android', name), encoding='utf-8') as f:
+                sh = f.read()
+            self.assertIn('PKG=io.github.timboat.desrecomp${DES_APP_SUFFIX:-}', sh, name)
+            code = [l for l in sh.splitlines() if not l.lstrip().startswith('#')]
+            self.assertEqual(sum('io.github.timboat.desrecomp' in l for l in code), 1, name)   # only the PKG line names it
+
+    def test_native_windows_programs_get_windows_paths(self):
+        with open(os.path.join(REPO, 'android', 'setup.sh'), encoding='utf-8') as f:
+            sh = f.read()
+        for m in re.finditer(r'curl\S* .*?-o (\S+)', sh.replace('"${CURL[@]}"', 'curl')):
+            self.assertIn('winp', m.group(1), m.group(0))
+        self.assertIn('JAVA_HOME=$(winp', sh)          # sdkmanager.bat is not an MSYS program
+        self.assertNotIn('export MSYS_NO_PATHCONV', sh)  # the build scripts rely on MSYS turning /c/... into C:/...
+
+    @unittest.skipUnless(BASH, 'no bash')
+    def test_sdkmanager_percentage_is_one_for_the_whole_run(self):
+        import subprocess
+        gui = os.path.join(REPO, 'android', 'gui.sh').replace('\\', '/')
+        feed = r"printf '[==] 3%% Fetch\r[==] 50%% Downloading\r[==] 20%% Unzipping\r[==] 100%% Unzipping\n'"
+        sh = f'export DS_PROGRESS=jsonl; . "{gui}"; {feed} | ds_sdkmanager_progress tools 5 15 75 90'
+        out = subprocess.run([BASH, '-c', sh], capture_output=True, timeout=30).stdout.decode('utf-8', 'replace')
+        done = [json.loads(l[5:])['done'] for l in out.splitlines() if l.startswith('@@DS ')]
+        self.assertEqual(done, [17, 52, 90])   # up with the percentage, never back, ending at the step's total
+
+
 class Steps(unittest.TestCase):
     def test_the_plan_lists_the_steps_setup_sh_sends(self):
         with open(os.path.join(REPO, 'android', 'setup.sh'), encoding='utf-8') as f:

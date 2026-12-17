@@ -13,7 +13,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 DES_ROOT=$(cd "$here/.." && pwd)
 . "$here/env.sh"
 ADB=${ADB:-$ANDROID_HOME/platform-tools/adb$DES_EXE}
-PKG=io.github.timboat.desrecomp
+PKG=io.github.timboat.desrecomp${DES_APP_SUFFIX:-}     # DES_APP_SUFFIX=.name: build_apk.sh's id beside the usual app
 DST=/sdcard/Android/data/$PKG/files
 fail() { echo "ERROR: $*" >&2; exit 1; }
 if [ "$DES_HOST_OS" = windows ]; then
@@ -33,13 +33,13 @@ fi
 "$ADB" get-state >/dev/null 2>&1 || fail "no device (adb devices; accept the USB debugging prompt on the phone)"
 "$ADB" shell "[ -f '$DST/game/PS3_GAME/USRDIR/EBOOT.elf' ]" || fail "the game is not on the phone yet: android/push_game.sh first"
 
-"$PY" "$DES_ROOT/tools/make_boss_rush.py" || fail "game_bossrush could not be made from your game files (the messages above say why)"
+"$PY" "$(winp "$DES_ROOT/tools/make_boss_rush.py")" || fail "game_bossrush could not be made from your game files (the messages above say why)"
 [ -f "$DES_ROOT/bossrush/timer_font.bin" ] || fail "no bossrush/timer_font.bin after make_boss_rush.py"
 
 # The files of game_bossrush/ that differ from game/ (by content: a hard link is the same file), as a small tree.
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-"$PY" - "$DES_ROOT/game" "$DES_ROOT/game_bossrush" "$TMP/game_bossrush" <<'EOF'
+"$PY" - "$(winp "$DES_ROOT/game")" "$(winp "$DES_ROOT/game_bossrush")" "$(winp "$TMP/game_bossrush")" <<'EOF'
 import filecmp, os, shutil, sys
 game, br, out = sys.argv[1:4]
 n = size = 0

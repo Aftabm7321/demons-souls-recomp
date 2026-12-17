@@ -13,7 +13,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 DES_ROOT=$(cd "$here/.." && pwd)
 . "$here/env.sh"
 ADB=${ADB:-$ANDROID_HOME/platform-tools/adb$DES_EXE}
-PKG=io.github.timboat.desrecomp
+PKG=io.github.timboat.desrecomp${DES_APP_SUFFIX:-}     # DES_APP_SUFFIX=.name: build_apk.sh's id beside the usual app
 DST=/sdcard/Android/data/$PKG/files
 SRC=$(cd "${1:-$DES_ROOT/game}" && pwd)
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -29,7 +29,8 @@ fi
 "$ADB" get-state >/dev/null 2>&1 || fail "no device (adb devices; accept the USB debugging prompt on the phone)"
 # adb push cannot make folders below an app's Android/data folder on Android 13 ("remote secure_mkdirs
 # failed: Operation not permitted"; AYN Thor), even ones the shell has just made. So the game goes to a
-# staging folder in /sdcard first and is moved in afterwards by the phone's shell (a rename, instant).
+# staging folder in /sdcard first and is moved in afterwards by the phone's shell (a copy on some phones: minutes).
+# DES_APP_SUFFIX=.name (also for setup.sh and build_apk.sh) goes to that app's folder, never the usual app's.
 STAGE=/sdcard/.desrecomp_stage/game
 "$ADB" shell mkdir -p "$STAGE" "$DST"
 if "$ADB" shell "[ -f '$DST/game/.desrecomp_pushed' ] && [ ! -e '$STAGE/PS3_GAME' ]"; then

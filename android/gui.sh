@@ -39,19 +39,18 @@ ds_ninja_progress() {
         printf "@@DS {\"v\":1,\"ev\":\"progress\",\"id\":\"%s\",\"done\":%d,\"total\":%d,\"unit\":\"files\"}\n", id, a[1], a[2]; fflush() }
     }'
 }
-# sdkmanager's "[=====   ] 42% Downloading ..." (it redraws one line with \r): progress of step $1, where one
-# package after the other counts 0..100 (a percentage that falls back by more than 50 starts the next one).
-# $2 = packages to install, $3 = the step's share already done, $4 = the share this takes, $5 = the step's total.
+# sdkmanager's "[=====   ] 42% Downloading ..." (it redraws one line with \r): progress of step $1. The percentage
+# is one for the whole run, over all the packages (3% ... 100%), not one per package.
+# $2 = packages to install (not needed), $3 = the step's share already done, $4 = the share this takes, $5 = the step's total.
 ds_sdkmanager_progress() {
   if ! ds_jsonl; then cat; return; fi
-  tr '\r' '\n' | awk -v id="$1" -v npk="$2" -v base="$3" -v span="$4" -v total="$5" 'BEGIN{pk=0; prev=0; lastp=-1}
+  tr '\r' '\n' | awk -v id="$1" -v base="$3" -v span="$4" -v total="$5" 'BEGIN{best=0; lastp=-1}
     { print; fflush() }
     match($0, /[0-9]+% /) {
       p = substr($0, RSTART, RLENGTH - 2) + 0
-      if (p < prev - 50) pk++
-      prev = p
-      frac = (pk + p / 100) / (npk > 0 ? npk : 1); if (frac > 1) frac = 1
-      d = int(base + span * frac)
+      if (p > 100) p = 100
+      if (p > best) best = p
+      d = int(base + span * best / 100)
       if (d != lastp) { lastp = d
         printf "@@DS {\"v\":1,\"ev\":\"progress\",\"id\":\"%s\",\"done\":%d,\"total\":%d,\"unit\":\"%%\"}\n", id, d, total; fflush() }
     }'
@@ -64,10 +63,16 @@ ds_copy_watch_start() {   # ds_copy_watch_start id game_dir
   local id=$1 src=$2 total
   total=$(du -sk "$src" 2>/dev/null | cut -f1); [ "${total:-0}" -gt 0 ] 2>/dev/null || return 0
   (
+    # The game goes to a staging folder first and is then moved into the app's folder (a copy on some phones, minutes
+    # long, the staging folder shrinking while the other grows): both are counted, and the bar never goes back.
+    # The last percent is the step's own end.
+    local last=0 cap=$((total * 99 / 100))
     while sleep 4; do
-      got=$("$ADB" shell "du -sk /sdcard/.desrecomp_stage/game 2>/dev/null || du -sk /sdcard/Android/data/$PKG/files/game 2>/dev/null" 2>/dev/null | tr -d '\r' | awk 'NR==1{print $1}')
+      got=$(MSYS_NO_PATHCONV=1 "$ADB" shell "du -sk /sdcard/.desrecomp_stage/game /sdcard/Android/data/$PKG/files/game 2>/dev/null" 2>/dev/null | tr -d '\r' | awk '{s += $1} END {print s + 0}')
       [ -n "$got" ] && [ "$got" -ge 0 ] 2>/dev/null || continue
-      [ "$got" -gt "$total" ] && got=$total
+      [ "$got" -gt "$cap" ] && got=$cap
+      [ "$got" -lt "$last" ] && got=$last
+      last=$got
       ds_progress "$id" $((got * 1024)) $((total * 1024)) bytes
     done
   ) &

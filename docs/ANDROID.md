@@ -130,7 +130,8 @@ A `libc++_shared.so` beside it is loaded first (a Termux-built library needs Ter
 Both are copied into the app's private storage and made read-only; a source with another size or time is copied
 again. The game files go where they always do. The shell APK is its own app, `io.github.timboat.desrecomp.shell`:
 it installs beside an APK you built yourself (a different signature, so it could not replace it) and keeps its own
-saves. `DES_APP_SUFFIX=.name` picks another id.
+saves. `DES_APP_SUFFIX=.name` picks another id; android/setup.sh, build_apk.sh, push_game.sh and push_bossrush.sh all
+read it, so a whole setup can run under that id (tested 2026-12-17 on the Thor) without touching the usual app.
 
 ### Build on the handheld, no PC (experimental)
 

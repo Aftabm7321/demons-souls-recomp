@@ -34,7 +34,8 @@
 #
 # Environment: android/env.sh's (ANDROID_HOME, ANDROID_NDK, JAVA_HOME, ...), JOBS (compile jobs; default by
 # this computer's memory), ANDROID_SERIAL (which device, with several connected), DES_VENV / DES_PY (the
-# setup's Python when it is not .venv).
+# setup's Python when it is not .venv), DES_APP_SUFFIX (e.g. .test: the app is built, installed and filled under the
+# id io.github.timboat.desrecomp.test, beside the usual app and without touching its files or saves).
 #
 # The APK holds code made from your own disc: it is for your devices only. Never share it.
 set -eo pipefail
@@ -59,7 +60,7 @@ JDK_SHA_linux_aarch64=1d808f4b558e9de63d8ba3ead21ffc8b9de204894eff3c19d52c1480aa
 JDK_SHA_mac_x64=63a1469b52a8063a9f70e539f815093f3a33ef71e6f901b5f43545dbe4e72858
 JDK_SHA_mac_aarch64=2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109
 CMAKE_PKG_V=3.22.1             # the SDK's CMake package: cmake and ninja in one folder
-PKG=io.github.timboat.desrecomp
+PKG=io.github.timboat.desrecomp${DES_APP_SUFFIX:-}     # DES_APP_SUFFIX=.name: build_apk.sh's id beside the usual app
 YES=${DES_YES:-}; DEVICE=1; BOSSRUSH=1; REPLACE_APP=
 for a in "$@"; do
   case $a in
@@ -93,7 +94,9 @@ ask() {
   case $a in n*|N*) return 1 ;; *) return 0 ;; esac
 }
 if [ "$DES_HOST_OS" = windows ]; then
-  export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+  # No MSYS_NO_PATHCONV here: the build scripts below pass /c/... paths to native cmake and the NDK, which MSYS must
+  # convert (push_game.sh and push_bossrush.sh turn it off for the phone's /sdcard/... paths themselves).
+  unset MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL   # also when the caller had them set
   winp() { cygpath -m "$1"; }
 else
   winp() { printf '%s\n' "$1"; }
@@ -146,14 +149,14 @@ have_java=
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java$DES_EXE" ] && [ "$(java_major "$JAVA_HOME/bin/java$DES_EXE")" -ge 17 ] 2>/dev/null; then
   have_java=1
 elif j=$(jdk_home); then
-  export JAVA_HOME=$j; have_java=1
+  export JAVA_HOME=$(winp "$j"); have_java=1   # C:/... on Windows: sdkmanager.bat is not an MSYS program
 elif [ "$DES_HOST_OS" != darwin ] && command -v java >/dev/null 2>&1 && [ "$(java_major java)" -ge 17 ] 2>/dev/null; then
   have_java=1; unset JAVA_HOME     # macOS's /usr/bin/java is a stub that opens a dialog: never tried there
 fi
 
 SDKM=
 for c in "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager$BAT" "$(command -v sdkmanager 2>/dev/null || true)"; do
-  [ -n "$c" ] && [ -x "$c" ] && { SDKM=$c; break; }
+  [ -n "$c" ] && [ -f "$c" ] && { SDKM=$c; break; }   # -f: Git Bash's -x is false for a .bat
 done
 
 want=()
@@ -193,7 +196,7 @@ if [ -z "$have_java" ]; then
   url="https://github.com/adoptium/temurin17-binaries/releases/download/${JDK_REL/+/%2B}/OpenJDK17U-jdk_${arch}_${os}_hotspot_$JDK_FILE.$ext"
   echo "downloading the JDK ($JDK_REL) ..."
   rm -rf "$JDK_DIR" "$JDK_DIR.part"; mkdir -p "$JDK_DIR.part"
-  "${CURL[@]}" -fL --retry 3 -o "$JDK_DIR.part/jdk.pkg" "$url" || failc network "the JDK download failed ($url)"
+  "${CURL[@]}" -fL --retry 3 -o "$(winp "$JDK_DIR.part/jdk.pkg")" "$url" || failc network "the JDK download failed ($url)"
   sum_ok "$JDK_DIR.part/jdk.pkg" sha256 "$want_sha" ||
     { rm -rf "$JDK_DIR.part"; failc download_hash "the JDK download does not match its checksum ($url)"; }
   if [ "$os" = windows ]; then
@@ -204,7 +207,7 @@ if [ -z "$have_java" ]; then
   fi
   rm -f "$JDK_DIR.part/jdk.pkg"; mv "$JDK_DIR.part" "$JDK_DIR"
   j=$(jdk_home) || fail "no bin/java in the unpacked JDK ($JDK_DIR)"
-  export JAVA_HOME=$j
+  export JAVA_HOME=$(winp "$j")
   TACC=$((TACC + TW_J)); ds_progress tools "$TACC" "$TW" %
 fi
 [ -n "${JAVA_HOME:-}" ] && echo "Java: $JAVA_HOME" || echo "Java: $(command -v java)"
@@ -216,7 +219,7 @@ if [ ${#want[@]} -gt 0 ]; then
     echo "downloading the Android command-line tools ..."
     tmp=$ANDROID_HOME/cmdline-tools/.part
     rm -rf "$tmp"; mkdir -p "$tmp"
-    "${CURL[@]}" -fL --retry 3 -o "$tmp/clt.zip" "$url" || failc network "the command-line tools download failed ($url)"
+    "${CURL[@]}" -fL --retry 3 -o "$(winp "$tmp/clt.zip")" "$url" || failc network "the command-line tools download failed ($url)"
     eval "want_sha=\$CLT_SHA1_$os"
     sum_ok "$tmp/clt.zip" sha1 "$want_sha" ||
       { rm -rf "$tmp"; failc download_hash "the command-line tools download does not match its checksum ($url)"; }
