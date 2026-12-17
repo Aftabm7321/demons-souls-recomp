@@ -162,6 +162,7 @@ class Questions(Gui):
         self.assertEqual(len(calls), 1)   # fetch_keys.py ran without a question
         self.assertEqual(setup.DECRYPT_WHY, 'network')
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows only (the registry)')
     def test_long_path_is_a_warning(self):
         import winreg as W
         with mock.patch.object(setup, 'ROOT', 'C:\\' + 'x' * 120), mock.patch.object(setup.os, 'name', 'nt'), \
@@ -324,7 +325,9 @@ class Folders(unittest.TestCase):
     def test_path_problems(self):
         for p in ('C:\\Games\\a&b', 'C:\\Games\\[x]', 'C:\\Games\\100%', 'C:\\Games\\wow!'):
             self.assertEqual(setup_checks.path_problem(p)[0], 'path_chars', p)
-        self.assertEqual(setup_checks.path_problem('\\\\server\\share\\DS')[0], 'path_unc')
+        # a backslash is not a separator off Windows: there the network form is two leading slashes
+        unc = '\\\\server\\share\\DS' if os.name == 'nt' else '//server/share/DS'
+        self.assertEqual(setup_checks.path_problem(unc)[0], 'path_unc')
         self.assertIsNone(setup_checks.path_problem("C:\\Games\\Demon's Souls (copy)"))
 
     def test_warnings(self):

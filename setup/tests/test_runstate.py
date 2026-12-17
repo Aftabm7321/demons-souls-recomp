@@ -151,6 +151,13 @@ class Lock(Tree):
             child.kill()
             child.wait()
 
+    def test_ps_elapsed_time(self):   # macOS: the process's age from `ps -o etime=`
+        for text, secs in (('00:07', 7), ('  12:34\n', 754), ('01:02:03', 3723), ('3-00:00:01', 259201)):
+            self.assertEqual(runstate._etime_seconds(text), secs, text)
+        for text in ('', 'x', '7', '1:2:3:4', '-1:00', 'a-00:01'):
+            self.assertIsNone(runstate._etime_seconds(text), text)
+        self.assertIsNone(runstate._mac_proc_start('no pid'))
+
     def test_garbage_lock_is_stale(self):
         touch(self.root, 'logs', 'setup.lock', data=b'not json')
         self.assertIsNone(runstate.read_lock(self.root))

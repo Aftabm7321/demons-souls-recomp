@@ -3937,8 +3937,14 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      Saves, Updates (with Install / rebuild) and Credits pages were looked at in the window; the Python tests of tools/, mac/tests and
      mac/launcher/tests; the normal game and the Randomiser (run 1, items + enemies) each load the Boletarian
      Palace from a copy of a save with 0 asserts; launcher snapshots in Normal, Boss rush and both Randomiser
-     kinds. Of setup/tests, test_no_prompts (winreg), test_run (the antivirus hint) and test_runstate
-     (pid_alive with a start time) fail on macOS; they are the Windows setup's and were left alone.
+     kinds.
+   - **setup/tests on the Mac** (3 failed): runstate.pid_alive(pid, start) could not tell a reused pid there (no
+     /proc), so a stale setup.lock whose pid was reused counted as held: the process's age now comes from
+     `ps -o etime=` (_mac_proc_start; None when ps does not say, as before). The two others were the tests:
+     the long-path one needs winreg (skipped off Windows), the network-folder check used a backslash path
+     (off Windows it is tried with //server/share), and the crash hint's "antivirus" is asserted on Windows only
+     (elsewhere the exit code is its low byte). `python -m unittest discover -s setup/tests`: 131 run, 11 skipped,
+     OK on macOS. Not run on Windows or Linux after this change.
    - **Not checked:** an install or a rebuild started from the Tauri launcher, its Play button; the Europe, Asia and Japan discs and a fresh install
      from a disc image on this candidate; sound, a long session.
 

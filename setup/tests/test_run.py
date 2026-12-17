@@ -219,7 +219,10 @@ class Worker(Kit):
         self.assertProtocol(ev)
         e = self.error(ev)
         self.assertEqual(e['code'], 'crashed')
-        self.assertIn('antivirus', e['hint'])
+        if os.name == 'nt':   # elsewhere the exit code is its low byte, not the NTSTATUS the crash hint knows
+            self.assertIn('antivirus', e['hint'])
+        else:
+            self.assertTrue(e['hint'])
         self.assertFalse(ev[-1]['ok'])
         self.assertIn('worker dies', lines)
 

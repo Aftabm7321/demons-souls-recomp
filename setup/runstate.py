@@ -225,10 +225,39 @@ def pid_alive(pid, start=None):
     except OSError:
         return False
     if start:
-        created = _linux_proc_start(pid)
+        created = _mac_proc_start(pid) if sys.platform == 'darwin' else _linux_proc_start(pid)
         if created is not None and created > float(start) + 2:
             return False   # created after the lock: the pid was reused
     return True
+
+
+def _etime_seconds(text):
+    """ps's etime, [[dd-]hh:]mm:ss, as seconds; None when it is not that."""
+    try:
+        days, _, rest = text.strip().rpartition('-')
+        if '-' in text and not days.isdigit():
+            return None
+        parts = [int(x) for x in rest.split(':')]
+        if not 2 <= len(parts) <= 3 or any(x < 0 for x in parts):
+            return None
+        secs = 0
+        for x in parts:
+            secs = secs * 60 + x
+        return secs + (int(days) * 86400 if days else 0)
+    except ValueError:
+        return None
+
+
+def _mac_proc_start(pid):
+    """macOS has no /proc: when the process was created (epoch seconds) from `ps -o etime=`, None when ps does not
+    say."""
+    try:
+        import subprocess
+        r = subprocess.run(['/bin/ps', '-o', 'etime=', '-p', str(int(pid))], capture_output=True, text=True, timeout=5)
+        elapsed = _etime_seconds(r.stdout) if r.returncode == 0 else None
+        return None if elapsed is None else time.time() - elapsed
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def _linux_proc_start(pid):
