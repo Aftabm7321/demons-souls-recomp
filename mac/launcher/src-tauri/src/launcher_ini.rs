@@ -49,7 +49,7 @@ pub const ENV_NAMES: &[&str] = &[
     "LD_ASPECT", "LD_UPSCALE", "DES_SIZE", "DES_ASPECT", "DES_UPSCALE", "DES_SCREEN", "DES_FPS", "LD_RES_SCALE", "DES_RES_SCALE", "LD_RES_SCALE_SHADOW", "DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS",
     "DES_RANDOM", "DES_RANDOM_HP", "DES_RANDOM_RUN", "DES_FULLSCREEN", "DES_MOVIES", "DES_GOD", "DES_EASY", "DES_RECORD", "LD_TEX_DUMP", "PAD_KEYS_BY_LETTER", "PAD_KEYS",
     "DES_AFFINITY", "PS3_AA", "PS3_SHARPEN", "PS3_VIBRANCE", "PS3_CONTRAST", "PS3_LUT_PRESET", "PS3_VIGNETTE", "PS3_GRAIN",
-    "PS3_ANISO", "DES_HDR", "DES_NO_REBUILD", "DES_SKIP_INTRO", "DES_OMNIROLL", "DES_MANA_REGEN", "DES_POWER_SAVE", "DES_VRR",
+    "PS3_ANISO", "DES_HDR", "DES_NO_REBUILD", "DES_SKIP_INTRO", "DES_OMNIROLL", "DES_MANA_REGEN", "DES_MODMENU", "DES_POWER_SAVE", "DES_VRR",
     "LD_GPU_WARM", "DES_COOP", "DES_COOP_JOIN", "PS3_LANG", "DES_LAUNCHER",
 ];
 
@@ -442,6 +442,7 @@ pub fn game_env(ini: &Ini, lang: &[(String, String)]) -> Vec<(String, Option<Str
     set("DES_SKIP_INTRO", on("skip_intro").then(|| "1".into()));
     set("DES_OMNIROLL", on("omniroll").then(|| "1".into()));
     set("DES_MANA_REGEN", on("mana_regen").then(|| "1".into()));
+    set("DES_MODMENU", on("mod_menu").then(|| "1".into())); // the game itself keeps it off for another disc, boss rush and co-op
     set("DES_POWER_SAVE", on("power_save").then(|| "1".into()));
     set("DES_VRR", on("vrr").then(|| "1".into()));
     let (warm, extra) = gpu_warm_and_extra(ini);
@@ -501,6 +502,7 @@ pub fn to_settings(ini: &Ini, s: &mut Settings) {
     s.easy_mode = flag("easy_mode", s.easy_mode);
     s.omniroll = flag("omniroll", s.omniroll);
     s.mana_regen = flag("mana_regen", s.mana_regen);
+    s.mod_menu = flag("mod_menu", s.mod_menu);
     if has("game") {
         s.game_copy = GAME_IDS[ini.int("game", 0).clamp(0, GAME_MAX) as usize].into();
     }
@@ -656,7 +658,7 @@ pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
         put("res_q", RES[i].1.to_string());
         put("res_scale", (RES[i].1 / 4).to_string());
     }
-    for (k, o, n) in [("god_mode", old.god_mode, new.god_mode), ("easy_mode", old.easy_mode, new.easy_mode), ("omniroll", old.omniroll, new.omniroll), ("mana_regen", old.mana_regen, new.mana_regen)] {
+    for (k, o, n) in [("god_mode", old.god_mode, new.god_mode), ("easy_mode", old.easy_mode, new.easy_mode), ("omniroll", old.omniroll, new.omniroll), ("mana_regen", old.mana_regen, new.mana_regen), ("mod_menu", old.mod_menu, new.mod_menu)] {
         if o != n {
             put(k, b(n));
         }
@@ -774,6 +776,21 @@ mod tests {
     }
 
     #[test]
+    fn the_mod_menu_reaches_the_game_and_back() {
+        let env = |ini: &str| env_map(&Ini::parse(ini), &[]);
+        assert_eq!(env("[launcher]\nmod_menu=1\n").get("DES_MODMENU").cloned().flatten().as_deref(), Some("1"));
+        assert_eq!(env("[launcher]\nmod_menu=0\n").get("DES_MODMENU").cloned().flatten(), None);
+        assert!(env("[launcher]\n").contains_key("DES_MODMENU"), "cleared when the box is off, like the other options");
+        let mut s = Settings::default();
+        to_settings(&Ini::parse("[launcher]\nmod_menu=1\n"), &mut s);
+        assert!(s.mod_menu);
+        let mut ini = Ini::parse("[launcher]\n");
+        let new = Settings { mod_menu: true, ..Default::default() };
+        sync_changes(&Settings::default(), &new, &mut ini);
+        assert_eq!(ini.get("launcher", "mod_menu").as_deref(), Some("1"));
+    }
+
+    #[test]
     fn a_fixture_ini_gives_the_classic_s_environment() {
         let ini = Ini::parse(FIXTURE);
         let e = env_map(&ini, &[("PS3_LANG".into(), "fr".into())]);
@@ -816,6 +833,7 @@ mod tests {
             ("DES_SKIP_INTRO", Some("1")),
             ("DES_OMNIROLL", Some("1")),
             ("DES_MANA_REGEN", None),
+            ("DES_MODMENU", None),
             ("DES_POWER_SAVE", Some("1")),
             ("DES_VRR", Some("1")),
             ("LD_GPU_WARM", Some("2")),

@@ -186,9 +186,9 @@ describe("the classic launcher's Windows-only choices (launcher.ini)", () => {
       expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("windows");
     }
   });
-  it("offer the true aspect ratio on Linux only, the mod menu on Linux and the Mac", () => {
+  it("offer the true aspect ratio on Linux and Windows, the mod menu on Linux, the Mac and Windows", () => {
     expect(byId("screen-shape")!.closest("[data-os]")?.getAttribute("data-os")).toBe("linux windows");
-    expect(byId("mod-menu")!.closest("[data-os]")?.getAttribute("data-os")).toBe("linux macos");
+    expect(byId("mod-menu")!.closest("[data-os]")?.getAttribute("data-os")).toBe("linux macos windows");
     for (const id of ["screen-shape-row", "mod-menu-row"]) expect(byId(id)!.getAttribute("data-feature"), id).toMatch(/^DES_(SCREEN|MODMENU)$/);
   });
   it("include the 1.25x and 4x resolutions, Windows only, and 360p / 480p off the Mac", () => {

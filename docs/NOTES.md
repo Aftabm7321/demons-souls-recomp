@@ -5993,6 +5993,48 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
        (2,0) 76 fps unlimited, 0 crash lines everywhere. Not tested: EU / Asia / Japan lifts (unchanged), a real
        save-based route into NL2 (none exists in the retail game; only the warp helper / mod menu reach it).
 
+321. **The mod menu on Windows (DES_MODMENU=1; branch modmenu-windows, 2026-12-17; US disc, same rules as fixes 251-256: off with boss rush, co-op and other discs).**
+   - Why it was off: three Linux / macOS-only pieces. (1) The menu calls lifted functions (player lookup func_004142A8, map lookup
+     func_0033BBB8, the lua bindings of the Teleport / Items / Spawn pages) as WEAK symbols; a Windows COFF link has none.
+     Now `project/ds_modmenu_guest.h` gives `mm_thunk<ADDR>`, a `ppu_context*` function that sets CTR to the guest address and
+     calls `ps3_indirect_call` (the registered lifted function runs, the trampoline is drained); the menu's own frame set-up
+     (r1 / r2 / r3.. / LR, restore) is unchanged. Linux and macOS keep the weak references (`#ifdef _WIN32` only adds a branch).
+     `player_chr`, `read_where` and the info page, the Teleport / Items / Spawn call tables no longer return nothing on Windows.
+     (The research spike ds_modmenu_spawn.cpp stays a stub on Windows; it is test-only.) (2) cellPad.c's pad_modmenu_apply was
+     `#ifndef _WIN32`; now it runs on Windows too (patches/ps3recomp-local.patch): the chord and the masking are the same shared
+     logic (libs/input/modmenu_input.h); the F10 level comes from the Windows keyboard code (`pad_key_down(VK_F10)`, only while
+     the game window is in front or PAD_KEY_SCRIPT holds it, like ps3_host_hotkey), the lock is `__atomic_test_and_set`.
+     The pad chord (SELECT + L3, also the keyboard's Backspace + C) is seen on the finished port-0 packet, so the XInput pad,
+     the keyboard / mouse layout and PAD_SCRIPT all open it; while open the game sees a pad at rest. (3) `setenv` / `unsetenv`
+     (the menu turns the lifted block's DES_EASY on and DES_GOD / DES_MANA_REGEN off before its first step) are `_putenv_s` on Windows.
+   - F7 / F9 (Easy / God mode) keep working with the menu on: the lifted per-step block runs after dsmod_step and shares
+     ps3_host_hotkey's edge state, so the menu asks first (`win_hotkeys`), toggles ITS settings (the rows show the change) and the
+     lifted block never sees the press. The window title's "[GOD MODE - F9]" / "[EASY MODE - F7]" suffix is re-sent from the menu's
+     state (the lifted block shows [EASY MODE] at its start because the menu forces DES_EASY=1); with DES_PERF=1 the recording
+     suffix is then not shown while the menu is on (the recording itself is unchanged).
+   - Launchers: Tauri launcher: the Mod menu row is offered on Windows (data-os "linux macos windows"), `mod_menu` in launcher.ini
+     -> DES_MODMENU exactly like omniroll (launcher_ini.rs: game_env, ENV_NAMES, to_settings, sync_changes + a test); the classic
+     launcher has a "Mod menu (F10)" box (launcher.cpp, launcher.ini `mod_menu`) in the QoL group. The game itself keeps it off
+     for another disc, boss rush and co-op (it says so in the log).
+   - **Tested** (Windows, US disc, own build of this branch in testenv\modmenuwin, save at the Boletarian Palace, 1280x720, 60 fps
+     mode, PAD_SCRIPT / PAD_KEY_SCRIPT / PAD_STICK_SEQ / the menu's DES_MODMENU_TEST_* hooks, muted, 0 crash lines in every run):
+     F10 (key script) opened it (`pad: OPEN key=1`), SELECT + L3 closed and reopened it, Circle closed it; Cross on God mode set god=1;
+     R1 x4 cycled Player -> Info -> Teleport -> Items -> Spawn; the panel is drawn over the game (screenshots: Info page with
+     live area / position / HP, Teleport page); with the stick held back the player stood still while the menu was open and ran
+     again the moment it closed (about 0.3 vs 6 units a second). Through the hooks (same code as the rows): 2x Crest of Vinland
+     given after the save-folder backup (16 files; inventory 0 -> 2), a friendly Soldier spawned and Despawn all removed it, spot 1
+     saved, "boss,0" put the player at Phalanx's fog and "spot,1" back at the saved coordinates (-91.72 57.41 -52.57 -> -91.69 57.41
+     -52.57). F9 / F7 with the menu on: "[des] god mode ON/OFF (F9, mod menu)" and the Easy mode lines, the menu's state line followed
+     (god 0/1, easy 100/50/100), the lifted block printed nothing of its own. Regression with the menu off (DES_MODMENU=0, same
+     exe): the lifted F9 / F7 still say "[des] god mode ON (F9)" / "easy mode ON (F7)", Boletaria loads and a warp to Northern
+     Limit 1 (7,0) loads and renders. Launcher suites: npx tsc --noEmit clean, npx vitest run 98 passed, cargo test 165 passed (3 ignored), including the new mod_menu test and the ENV_NAMES-vs-launcher.cpp check.
+   - **Not tested:** a real keyboard F10 by hand and a real XInput pad (a PAD_KEY_SCRIPT F10 and PAD_SCRIPT buttons stand in; an
+     earlier run opened the menu with a real F10 press, key=1 with no script, the window was then closed by hand);
+     the Windows-only paths on the EU / Asia / Japan discs (the menu is US-only there, init refuses on another TOC and the tested exe
+     is the US lift); the Items page's list by hand, Spawn hostile enemies, souls rows; the classic launcher's new box and the Tauri
+     launcher's Windows row were not run (the classic launcher is compiled by CI; the Tauri side by cargo / vitest only);
+     Linux / macOS were not run (their code paths are unchanged apart from the shared `#ifdef _WIN32` blocks; read, not built).
+
 260. **Randomiser runs: a world and saves per playthrough (tools/make_random.py; 2026-12-16):**
     - Before: one random/seed.txt and one random/gamedata, so every randomiser character shared one world.
     - Now random/runs/<n>/ = seed.txt, gamedata/ (PS3_GAMEDATA_ROOT), settings.txt (`mode=items|enemies|both`,

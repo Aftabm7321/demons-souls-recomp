@@ -63,6 +63,7 @@
 #include "ds_modmenu_items.h"
 #include "ds_modmenu_spawn.h"
 #include "ds_modmenu_spawnpage.h"
+#include "ds_modmenu_guest.h"   /* Windows: calls by guest address, no weak symbols */
 #include "ds_overlay.h"   /* the one image slot, shared with the trophy popup */
 extern "C" int des_screen_picture(int* aw, int* ah);   /* libs/video/des_screen.c: 0 = 16:9 guest picture, else the DES_SCREEN shape */
 
@@ -88,6 +89,13 @@ uint32_t des_easy_damage(uint32_t chr, uint32_t damage);   /* the lifted hit hoo
 #ifndef _WIN32
 void func_004142A8(ppu_context* ctx) __attribute__((weak));
 void func_0033BBB8(ppu_context* ctx) __attribute__((weak));
+#else
+/* Windows (COFF) has no weak symbols: the same two, by guest address through the dispatcher (ds_modmenu_guest.h). The
+ * menu only turns on for the US disc (init checks the TOC), whose addresses these are. */
+static void (* const mm_player_lookup)(ppu_context*) = mm_thunk<0x4142A8>;
+static void (* const mm_map_lookup)(ppu_context*) = mm_thunk<0x33BBB8>;
+#define func_004142A8 mm_player_lookup
+#define func_0033BBB8 mm_map_lookup
 #endif
 
 DsModSettings g_dsmod = { 0, 100, 0, 180, 0 };
@@ -145,6 +153,16 @@ struct Info {
 } g_info;
 unsigned long long g_steps = 0, g_steps_log = 0, g_info_steps = 0;
 
+/* setenv / unsetenv, portably: the lifted per-step block reads these with getenv once, in the same process */
+void set_env(const char* n, const char* v)
+{
+#ifdef _WIN32
+    _putenv_s(n, v ? v : "");        /* an empty value removes the variable */
+#else
+    if (v) setenv(n, v, 1); else unsetenv(n);
+#endif
+}
+
 bool env_on(const char* n) { const char* e = getenv(n); return e && *e && *e != '0'; }
 
 void set_banner(const std::string& t, bool bad)
@@ -164,9 +182,6 @@ std::string fmt_int(int64_t v)      /* 12,345 */
 /* ---- the game: the lifted per-step block's logic, from project code ---- */
 uint32_t player_chr(ppu_context* ctx)
 {
-#ifdef _WIN32
-    (void)ctx; return 0;      /* no menu input path on Windows yet (cellPad.c: pad_modmenu_apply is non-Windows) */
-#else
     const uint32_t toc = vm_read32((uint32_t)ctx->gpr[2] - 0x7884);
     const uint32_t pp = toc ? vm_read32(toc - 0x7F0C) : 0;
     const uint32_t obj = pp ? vm_read32(pp) : 0;
@@ -180,7 +195,6 @@ uint32_t player_chr(ppu_context* ctx)
     const uint32_t chr = (uint32_t)ctx->gpr[3];
     *ctx = save;
     return chr;
-#endif
 }
 
 /* PlayerGameData = *(*(*(TOC[-0x788C] - 0x8000)) + 8) (as func_00414F88 -> func_00224B10 and boss rush's souls); souls at +0x78 */
@@ -204,7 +218,6 @@ uint32_t souls_cap(ppu_context* ctx)
     return (v >= 9999999u && v < kSoulsMax) ? v : kSoulsMax;
 }
 
-#ifndef _WIN32
 /* area / block / position of the player: the same lookups as the lifted des_chr_where (DES_WHERE), read-only */
 void read_where(ppu_context* ctx, uint32_t chr, Info& n)
 {
@@ -233,7 +246,6 @@ void read_where(ppu_context* ctx, uint32_t chr, Info& n)
     }
     *ctx = save;
 }
-#endif
 
 void refresh_info(ppu_context* ctx, unsigned long long now)
 {
@@ -244,9 +256,7 @@ void refresh_info(ppu_context* ctx, unsigned long long now)
         n.hp = (int32_t)vm_read32(chr + 0x3C4); n.hpm = (int32_t)vm_read32(chr + 0x3C8);
         n.mp = (int32_t)vm_read32(chr + 0x3CC); n.mpm = (int32_t)vm_read32(chr + 0x3D0);
         n.sp = (int32_t)vm_read32(chr + 0x3D4); n.spm = (int32_t)vm_read32(chr + 0x3D8);
-#ifndef _WIN32
         read_where(ctx, chr, n);
-#endif
         const uint32_t pd = player_data(ctx);
         if (pd) { n.souls = (int32_t)vm_read32(pd + 0x78); n.souls_ok = true; }
         /* the stage manager's last spawn point request (DES_WARP_AT's mgr + 0xC): where the last warp / archstone put us */
@@ -593,6 +603,37 @@ void handle_input(const unsigned d[EV_N])
     g_ps3_modmenu_circle_back = g_sub ? 1 : 0;
 }
 
+#ifdef _WIN32
+/* Windows only (NOTES fix 321): the lifted per-step block's F9 (god mode) and F7 (Easy mode) hotkeys keep working with the
+ * menu on, but through the menu's own settings. The lifted block runs after dsmod_step and shares ps3_host_hotkey's edge
+ * state, so asking first here takes the press and the lifted block never sees it (its own god / easy / mana are off: init
+ * removed DES_GOD / DES_MANA_REGEN, and its DES_EASY is only there for the player lookup). The window title's
+ * "[GOD MODE - F9]" / "[EASY MODE - F7]" suffix is the menu's state too: the lifted block shows [EASY MODE] at its start
+ * because init forces DES_EASY=1, so the right suffix is sent again at a few steps and with every change. */
+extern "C" int ps3_host_hotkey(int vk);
+extern "C" void ps3_host_title_suffix(const char* s);
+void win_hotkeys()
+{
+    static int easy_last = 50;
+    static std::string sent;
+    static unsigned long long n = 0;
+    int force = (n++ % 120 == 0 && n < 1000);
+    if (ps3_host_hotkey(0x78 /* VK_F9 */)) {
+        g_dsmod.god = !g_dsmod.god; force = 1;
+        fprintf(stderr, "[des] god mode %s (F9, mod menu)\n", g_dsmod.god ? "ON" : "OFF");
+    }
+    if (ps3_host_hotkey(0x76 /* VK_F7 */)) {
+        if (g_dsmod.easy_pct < 100) { easy_last = g_dsmod.easy_pct; g_dsmod.easy_pct = 100; } else g_dsmod.easy_pct = easy_last;
+        force = 1;
+        fprintf(stderr, "[des] easy mode %s (F7, mod menu)\n", g_dsmod.easy_pct < 100 ? "ON" : "OFF");
+    }
+    std::string s;
+    if (g_dsmod.god) s += "  [GOD MODE - F9]";
+    if (g_dsmod.easy_pct < 100) s += "  [EASY MODE - F7]";
+    if (s != sent || force) { sent = s; ps3_host_title_suffix(s.c_str()); }
+}
+#endif
+
 bool load_font()
 {
     std::vector<std::string> tries;
@@ -634,16 +675,13 @@ void init(ppu_context* ctx)
           int best = kEasySteps[1];                       /* the table's nearest step (75 / 50 / 25) */
           for (int i = 1; i < kEasyN; i++) if (abs(kEasySteps[i] - p) < abs(best - p)) best = kEasySteps[i];
           g_dsmod.easy_pct = best; } }
-#ifdef _WIN32
-    fprintf(stderr, "[modmenu] DES_MODMENU ignored: no menu input on Windows yet (the lifted F7 / F9 hotkeys live there)\n");
-    return;
-#else
+#ifndef _WIN32
     if (!func_004142A8 || !func_0033BBB8) { fprintf(stderr, "[modmenu] DES_MODMENU ignored: this region's lift has no func_004142A8 / func_0033BBB8 (US only for now)\n"); return; }
+#endif
     /* see the header comment: keeps the lifted block's player lookup running for the damage hook */
-    setenv("DES_EASY", "1", 1);
+    set_env("DES_EASY", "1");
     /* ... and the menu owns god mode and mana regen: the lifted block must not also apply (or never undo) them */
-    unsetenv("DES_GOD"); unsetenv("DES_MANA_REGEN");
-#endif   /* setenv is POSIX; Windows has returned above */
+    set_env("DES_GOD", nullptr); set_env("DES_MANA_REGEN", nullptr);
     { const char* h = getenv("DES_MODMENU_TEST_HURT");
       while (h && *h && g_hurt_n < 4) { g_hurt_at[g_hurt_n++] = strtol(h, (char**)&h, 10); while (*h == ',' || *h == ' ') h++; } }
     { const char* t = getenv("DES_MODMENU_TEST_SOULS"); if (t && *t) { g_tsouls_at = strtol(t, (char**)&t, 10); if (*t == ':') g_tsouls_n = strtoll(t + 1, nullptr, 10); } }
@@ -682,6 +720,9 @@ extern "C" void dsmod_step(ppu_context* ctx)
         if (now - g_t_info >= 250000ull) { refresh_info(ctx, now); g_dirty = 1; }     /* ~4 Hz: the readouts and the enabled state of the actions */
         if (!g_banner.empty() && now >= g_banner_until) { g_banner.clear(); g_dirty = 1; }
     } else for (int i = 0; i < EV_N; i++) g_ev_seen[i] = ev[i];
+#ifdef _WIN32
+    win_hotkeys();
+#endif
     modworld::world_tick(ctx, ps3_qpc_us());              /* the Teleport page's queue; cheap when idle */
     moditems::items_tick(ctx, ps3_qpc_us());              /* the Items page's give; cheap when idle */
     modsp::set_visible(g_open && !g_sub && g_page == PG_SPAWN);

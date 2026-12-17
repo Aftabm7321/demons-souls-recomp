@@ -93,6 +93,7 @@ struct Settings {
     bool skip_intro = false;  // DES_SKIP_INTRO: straight to PRESS START
     bool omniroll = false;    // DES_OMNIROLL: locked-on rolls follow the stick (the OmniRoll mod, NOTES fix 165)
     bool mana = false;        // DES_MANA_REGEN: the player gets MP back over time (QoL Fixes)
+    bool modmenu = false;     // DES_MODMENU: the in-game mod menu, F10 or SELECT + L3 (NOTES fix 321; US disc, not with boss rush or co-op)
     bool power_save = false;  // DES_POWER_SAVE: laptops; PLAY.bat makes it SPU_DISPQ_WAIT=1 (an idle thread sleeps)
     bool vrr = false;         // DES_VRR: a G-Sync / FreeSync screen (vsync off may tear, 60 fps vsync off)
     int br_souls = 2;         // DES_BR_SOULS: boss rush souls multiplier (BR_SOULS_CHOICES); 2x unless chosen
@@ -287,6 +288,7 @@ static void load_settings() {
     s.skip_intro = ini_int(L"skip_intro", s.skip_intro) != 0;
     s.omniroll = ini_int(L"omniroll", s.omniroll) != 0;
     s.mana = ini_int(L"mana_regen", s.mana) != 0;
+    s.modmenu = ini_int(L"mod_menu", s.modmenu) != 0;
     s.power_save = ini_int(L"power_save", s.power_save) != 0;
     s.vrr = ini_int(L"vrr", s.vrr) != 0;
     s.br_souls = std::clamp(ini_int(L"boss_rush_souls", s.br_souls), 1, 100);
@@ -336,6 +338,7 @@ static void save_settings() {
     ini_put(L"skip_intro", s.skip_intro);
     ini_put(L"omniroll", s.omniroll);
     ini_put(L"mana_regen", s.mana);
+    ini_put(L"mod_menu", s.modmenu);
     ini_put(L"power_save", s.power_save);
     ini_put(L"vrr", s.vrr);
     ini_put(L"boss_rush_souls", s.br_souls);
@@ -476,6 +479,7 @@ static wstring game_env(const Settings& s, const LangEnv* lang) {
     envif(L"DES_SKIP_INTRO", s.skip_intro, L"1");
     envif(L"DES_OMNIROLL", s.omniroll, L"1");
     envif(L"DES_MANA_REGEN", s.mana, L"1");
+    envif(L"DES_MODMENU", s.modmenu, L"1");
     envif(L"DES_POWER_SAVE", s.power_save, L"1");
     envif(L"DES_VRR", s.vrr, L"1");
     envif(L"LD_GPU_WARM", s.gpu_warm, L"2");
@@ -635,7 +639,7 @@ static HANDLE start_game(const Settings& s, const LangEnv* lang) {
 enum {
     ID_PLAY = IDOK, ID_FPS = 100, ID_CUSTOM, ID_FPS_HINT, ID_RES, ID_SHADOW, ID_GAME0, ID_GAME1, ID_GAME2, ID_GAME3,
     ID_FULLSCREEN, ID_MOVIES, ID_GOD, ID_RECORD, ID_DUMP, ID_LETTER, ID_PIN, ID_NOREBUILD, ID_SKIPINTRO, ID_VRR, ID_EXTRA,
-    ID_UPDATE, ID_REPORT, ID_CONTROLS, ID_FOLDERS, ID_STATUS, ID_BRSOULS, ID_GPUWARM, ID_LANG, ID_EASY, ID_OMNIROLL, ID_QOL, ID_MANA, ID_ADV, ID_WMIN, ID_WCLOSE, ID_BRSOULS_LBL,
+    ID_UPDATE, ID_REPORT, ID_CONTROLS, ID_FOLDERS, ID_STATUS, ID_BRSOULS, ID_GPUWARM, ID_LANG, ID_EASY, ID_OMNIROLL, ID_QOL, ID_MANA, ID_MODMENU, ID_ADV, ID_WMIN, ID_WCLOSE, ID_BRSOULS_LBL,
     ID_POWERSAVE, ID_CREDITS, ID_TROPHIES, ID_RHP, ID_RHP_LBL, ID_RUN, ID_RUN_LBL,
     ID_COOP, ID_COOP_LBL, ID_COOP_JOIN, ID_COOP_ADDR, ID_COOP_HINT, ID_COOP_NETLBL, ID_COOP_NET, ID_COOP_NETNOTE,
     ID_COOP_LANLBL, ID_COOP_COPY,
@@ -1160,6 +1164,7 @@ static void read_controls() {
     s.skip_intro = checked(ID_SKIPINTRO);
     s.omniroll = checked(ID_OMNIROLL);
     s.mana = checked(ID_MANA);
+    s.modmenu = checked(ID_MODMENU);
     s.power_save = checked(ID_POWERSAVE);
     s.vrr = checked(ID_VRR);
     {
@@ -1201,6 +1206,7 @@ static void write_controls() {
     check(ID_SKIPINTRO, s.skip_intro);
     check(ID_OMNIROLL, s.omniroll);
     check(ID_MANA, s.mana);
+    check(ID_MODMENU, s.modmenu);
     check(ID_POWERSAVE, s.power_save);
     check(ID_VRR, s.vrr);
     {
@@ -2902,7 +2908,7 @@ static void create_controls() {
     g_sections.clear();
     g_page_main.clear();
     g_page_adv.clear();
-    g_ring_ids = {ID_EASY, ID_OMNIROLL, ID_MANA};
+    g_ring_ids = {ID_EASY, ID_OMNIROLL, ID_MANA, ID_MODMENU};
     g_links = {ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_TROPHIES, ID_CREDITS};
     auto main_ = [](HWND h) { g_page_main.push_back(GetDlgCtrlID(h)); return h; };
     auto adv_ = [](HWND h) { g_page_adv.push_back(GetDlgCtrlID(h)); return h; };
@@ -3008,6 +3014,10 @@ static void create_controls() {
               L"the port."));
     main_(add(WC_BUTTONW, L"Mana regen", BS_AUTOCHECKBOX | WS_TABSTOP, ID_MANA, CL + 10, y + 56, 126, 22,
               L"You slowly get MP back over time (3 MP a second of game time), like a mana-regenerating ring that is always on. DES_MANA_REGEN_RATE in Extra settings changes the rate (1-600 MP a minute)."));
+    main_(add(WC_BUTTONW, L"Mod menu (F10)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_MODMENU, C2, y + 56, 124, 22,
+              L"An in-game menu, opened with F10 or Select + L3 on the pad: god mode, damage, mana, souls, teleport, items and "
+              L"enemy spawns. The game does not pause while it is open. US disc only; it stays off with Boss rush and "
+              L"co-op. Souls and items are written to your save: a backup of the save folder is made first."));
     y += 84;
     const int yr = y;
 

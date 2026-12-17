@@ -33,6 +33,7 @@
 #include <algorithm>
 #include "ppu_recomp.h"
 #include "ds_modmenu_spawnpage.h"
+#include "ds_modmenu_guest.h"   /* Windows: calls by guest address, no weak symbols */
 
 extern "C" {
 extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
@@ -53,7 +54,13 @@ typedef void (*GuestFn)(ppu_context*);
 GuestFn guest_fn(uint32_t addr)
 {
 #ifdef _WIN32
-    (void)addr; return nullptr;
+    switch (addr) {
+    case 0x2997A8: return mm_thunk<0x2997A8>;
+    case 0x2999C8: return mm_thunk<0x2999C8>;
+    case 0x273BE0: return mm_thunk<0x273BE0>;
+    case 0x272E28: return mm_thunk<0x272E28>;
+    }
+    return nullptr;
 #else
     switch (addr) {
     case 0x2997A8: return func_002997A8;
