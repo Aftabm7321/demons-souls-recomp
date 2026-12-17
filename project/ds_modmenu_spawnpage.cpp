@@ -525,8 +525,42 @@ void init(ppu_context* ctx, int log)
     fprintf(stderr, "[modmenu] spawn page: on (%zu test command(s)); creators %s / %s\n", g_test.size(), guest_fn(0x2997A8) ? "yes" : "MISSING", guest_fn(0x2999C8) ? "yes" : "MISSING");
 }
 
+static int g_chrs_req = 0;
+static std::string g_chrs_tag;
+/* DES_MODMENU_TEST_SPAWNPAGE "chrs,<tag>": log every placed type-2 part and its live character (fix 322 research): slot, model, entity id,
+ * think / npc rows, team, hp, state flags, position, distance to the player. */
+static void log_chrs(ppu_context* ctx, const std::string& tag)
+{
+    const uint32_t cm = chr_man(ctx);
+    if (!plausible(cm)) { fprintf(stderr, "[nl2] %s: no character manager\n", tag.c_str()); return; }
+    uint32_t pchr = 0; int a = -1, b = -1; float pp[3] = { 0, 0, 0 };
+    modworld::guest_player_where(ctx, &pchr, &a, &b, pp);
+    const uint32_t bl = vm_read32(cm + 4), nb = plausible(bl) ? vm_read32(bl + 8) : 0;
+    const uint32_t arr = vm_read32(cm + 0xC), cap = vm_read32(cm + 0x10);
+    fprintf(stderr, "[nl2] %s: cm %08X blocks %u cap %u n %u player %d,%d %.1f %.1f %.1f hp %d\n", tag.c_str(), cm, nb, cap, vm_read32(cm + 0x14), a, b, (double)pp[0], (double)pp[1], (double)pp[2], plausible(pchr) ? (int)vm_read32(pchr + 0x3C4) : -1);
+    uint32_t counter = 0;
+    for (uint32_t bi = 0; bi < nb && bi < 16; bi++) {
+        const uint32_t C = vm_read32(bl + 0xC + 4 * bi), L = plausible(C) ? vm_read32(C + 0x28) : 0, np = plausible(L) ? vm_read32(L + 8) : 0;
+        for (uint32_t j = 0; j < np && j < 8192; j++) {
+            const uint32_t P = vm_read32(L + 0xC + 4 * j);
+            if (!plausible(P) || vm_read32(P + 4) != 2) continue;
+            const uint32_t slot = counter++;
+            const uint32_t E = vm_read32(P + 0x5C), donor = (slot < cap && plausible(arr)) ? vm_read32(arr + 4 * slot) : 0;
+            const uint32_t ep = vm_read32(P + 0x58);
+            float q[3] = { 0, 0, 0 }; const bool pos = plausible(donor) && chr_pos(ctx, donor, q);
+            const double dist = pos ? sqrt((q[0] - pp[0]) * (q[0] - pp[0]) + (q[1] - pp[1]) * (q[1] - pp[1]) + (q[2] - pp[2]) * (q[2] - pp[2])) : -1;
+            fprintf(stderr, "[nl2] part b%u j%u slot %u ent %d think %d npc %d | chr %08X model %d team %d hp %d/%d fl310 %08X%08X pos %.1f %.1f %.1f dist %.1f\n", bi, j, slot,
+                    plausible(ep) ? (int)vm_read32(ep) : -1, plausible(E) ? (int)vm_read32(E + 0xC) : -9, plausible(E) ? (int)vm_read32(E + 0x18) : -9, donor,
+                    plausible(donor) ? (int)vm_read32(donor + 0x64) : -1, plausible(donor) ? (int)vm_read32(donor + 0x6C) : -1,
+                    plausible(donor) ? (int)vm_read32(donor + 0x3C4) : -1, plausible(donor) ? (int)vm_read32(donor + 0x3C8) : -1,
+                    plausible(donor) ? vm_read32(donor + 0x310) : 0, plausible(donor) ? vm_read32(donor + 0x314) : 0, (double)q[0], (double)q[1], (double)q[2], dist);
+        }
+    }
+}
+
 static void run_test(const std::string& cmd)
 {
+    if (cmd.compare(0, 5, "chrs,") == 0) { g_chrs_tag = cmd.substr(5); g_chrs_req = 1; return; }
     char w[16] = { 0 };
     if (sscanf(cmd.c_str(), "%15[a-z]", w) < 1) return;
     const std::string k = w;
@@ -551,6 +585,7 @@ static void run_test(const std::string& cmd)
 void tick(ppu_context* ctx, uint64_t now)
 {
     if (!g_on) return;
+    if (g_chrs_req) { g_chrs_req = 0; log_chrs(ctx, g_chrs_tag); }
     for (TestCmd& t : g_test) if (!t.done && now - g_t_first >= (uint64_t)(t.sec * 1e6)) { t.done = true; fprintf(stderr, "[modmenu] spawn page: test command: %s\n", t.cmd.c_str()); run_test(t.cmd); }
     /* the manager: a new signature = a new area / block: forget everything */
     const uint32_t cm = chr_man(ctx);
