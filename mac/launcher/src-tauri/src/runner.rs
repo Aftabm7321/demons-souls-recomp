@@ -345,7 +345,11 @@ mod tests {
         assert_eq!(got.last().map(String::as_str), Some("ev:done"));
     }
 
+    // Windows only: the termination is the job object's, and win::Job does nothing elsewhere (the Mac and Linux
+    // do not run the setup through this runner). With a `python` on the PATH it ran there, timed out and left
+    // the fake backend running.
     #[test]
+    #[cfg_attr(not(windows), ignore = "win::Job terminates only on Windows")]
     fn a_backend_that_ignores_cancel_is_terminated_after_the_grace() {
         let d = tmp("fake-ignore");
         let Some(spec) = fake(&d, &["--delay", "200", "--ignore-cancel", "install"]) else { return };

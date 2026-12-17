@@ -77,7 +77,19 @@ pub const BREW_NEEDS: &[(&str, &[&str])] = &[
 ];
 
 pub fn brew_missing(prefix: &Path) -> Vec<&'static str> {
-    BREW_NEEDS.iter().filter(|(_, marks)| !marks.iter().any(|m| prefix.join(m).exists())).map(|(f, _)| *f).collect()
+    brew_missing_in(prefix, Path::new("/usr/local"))
+}
+
+/// A Python 3.10+ from python.org counts too: its python3.x is in /usr/local/bin (`other`), where
+/// mac/env.sh looks as well, so the install must not ask Homebrew for a second one.
+pub fn brew_missing_in(prefix: &Path, other: &Path) -> Vec<&'static str> {
+    BREW_NEEDS
+        .iter()
+        .filter(|(f, marks)| {
+            !marks.iter().any(|m| prefix.join(m).exists() || (f.starts_with("python@") && other.join(m).exists()))
+        })
+        .map(|(f, _)| *f)
+        .collect()
 }
 
 /// What the player chose, as the Home card sends it (and the settings keep it).
@@ -284,12 +296,20 @@ mod tests {
     #[test]
     fn brew_formulas() {
         let d = tmp("brew");
-        assert_eq!(brew_missing(&d), vec!["sdl2", "glslang", "spirv-cross", "ffmpeg", "python@3.12"]);
+        let none = d.join("none");
+        assert_eq!(brew_missing_in(&d, &none), vec!["sdl2", "glslang", "spirv-cross", "ffmpeg", "python@3.12"]);
+        // python.org's Python, outside Homebrew: only the Python is found there
+        let other = d.join("usr-local");
+        fs::create_dir_all(other.join("bin")).unwrap();
+        fs::create_dir_all(other.join("lib")).unwrap();
+        fs::write(other.join("bin/python3.12"), "").unwrap();
+        fs::write(other.join("lib/libSDL2.dylib"), "").unwrap();
+        assert_eq!(brew_missing_in(&d, &other), vec!["sdl2", "glslang", "spirv-cross", "ffmpeg"]);
         fs::create_dir_all(d.join("bin")).unwrap();
         fs::write(d.join("bin/cmake"), "").unwrap();
         fs::write(d.join("bin/python3.14"), "").unwrap();
         fs::create_dir_all(d.join("opt/sdl2-compat")).unwrap();
-        assert_eq!(brew_missing(&d), vec!["glslang", "spirv-cross", "ffmpeg"]);
+        assert_eq!(brew_missing_in(&d, &none), vec!["glslang", "spirv-cross", "ffmpeg"]);
         fs::remove_dir_all(&d).unwrap();
     }
 }

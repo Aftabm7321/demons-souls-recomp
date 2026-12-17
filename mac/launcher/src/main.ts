@@ -931,12 +931,16 @@ async function toggleFinderIcon() {
 
 // ---- home ---------------------------------------------------------------------
 let statusSeq = 0;
+let osApplied = false;
 async function refreshStatus() {
   const seq = ++statusSeq;
   const s = await invoke<Status>("get_status");
   if (seq !== statusSeq) return;
   status = s;
-  if (s.os !== currentOs()) applyOs(s);
+  // the first status always: the words start as the Mac's, so on a Mac the systems would compare equal and the
+  // rows of the other systems (data-os) would never be hidden
+  if (!osApplied || s.os !== currentOs()) applyOs(s);
+  osApplied = true;
   gameRunning = s.gameRunning;
   rebuildRunning = s.rebuildRunning || rebuildRunning;
   $("app-version").textContent = `v${s.version}`;

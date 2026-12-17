@@ -5939,15 +5939,25 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      texture too. The engine is untouched.
    - **Native launcher:** the Run box cut its name off ("Run 1 (items + ene..."). It is now as wide as its
      longest name (160 to 210), and Enemy HP takes the rest of the row with the label "HP".
+   - **Tauri launcher, seen in its window on the Mac:** the rows of the other systems (data-os) were never
+     hidden there. main.ts applied a system's rows only when the status named another system than the words
+     start with, and they start as the Mac's; so the Mac showed Windows' key rebinding ("No game folder yet",
+     for ever), True aspect ratio (DES_SCREEN, off on the Mac), the mod menu, G-Sync, Power saving and the 360p /
+     480p sizes. The first status is applied always now. "What this computer needs" called Python missing with
+     python.org's Python installed (only Homebrew's folder was looked at), and Install refused until Homebrew had
+     one too: /usr/local/bin counts, where mac/env.sh finds it. The runner's test of ending a backend that
+     ignores cancel is Windows' (win::Job does nothing elsewhere); with a `python` on the PATH it ran on the Mac,
+     failed and left its fake backend running: ignored off Windows.
    - tools/coop/run_coop_test.sh sets PS3RECOMP_JOIN_WAIT_MS=0 unless given, as mac/play.sh. docs/MACOS.md says
      DES_SCREEN does nothing on the Mac.
    - **Checked:** mac/rebuild.sh exit 0; mac/test.sh 44 of 44 (five des_screen tests stay disabled on the Mac);
-     tsc, vitest 96 / 96, cargo test 156 / 156, the Tauri app builds; the Python tests of tools/, mac/tests and
+     tsc, vitest 96 / 96, cargo test 155 / 155 (4 ignored), the Tauri app builds and its Play, Controls,
+     Saves, Updates (with Install / rebuild) and Credits pages were looked at in the window; the Python tests of tools/, mac/tests and
      mac/launcher/tests; the normal game and the Randomiser (run 1, items + enemies) each load the Boletarian
      Palace from a copy of a save with 0 asserts; launcher snapshots in Normal, Boss rush and both Randomiser
      kinds. Of setup/tests, test_no_prompts (winreg), test_run (the antivirus hint) and test_runstate
      (pid_alive with a start time) fail on macOS; they are the Windows setup's and were left alone.
-   - **Not checked:** the Tauri launcher's window on screen; the Europe, Asia and Japan discs and a fresh install
+   - **Not checked:** an install or a rebuild started from the Tauri launcher, its Play button; the Europe, Asia and Japan discs and a fresh install
      from a disc image on this candidate; sound, a long session.
 
 ### Where it stands (2026-10-27)
