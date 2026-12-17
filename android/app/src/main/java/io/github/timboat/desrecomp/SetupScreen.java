@@ -140,11 +140,19 @@ final class SetupScreen extends View {
             if (pf.isFile()) {
                 try (BufferedReader r = new BufferedReader(new FileReader(pf))) {
                     String line = r.readLine();
-                    if (line != null) { progress = line.split("\\|", -1); progressAge = (System.currentTimeMillis() - pf.lastModified()) / 1000; }
+                    if (line != null) { progress = line.split("\\|", -1); progressAge = ageOf(progress, pf); }
                 } catch (Exception e) { progress = null; }
             }
         }
         invalidate();
+    }
+
+    /** Seconds since Termux last wrote the progress: by the time written inside it (shared storage can leave the
+     *  file's own date stale), else by the file's date. */
+    private static long ageOf(String[] f, File file) {
+        try { if (f.length > 4) return Math.max(0, System.currentTimeMillis() / 1000 - Long.parseLong(f[4].trim())); }
+        catch (NumberFormatException e) { /* old format */ }
+        return (System.currentTimeMillis() - file.lastModified()) / 1000;
     }
 
     private File savedDisc() {
@@ -474,7 +482,7 @@ final class SetupScreen extends View {
 
     private float buildBody(Canvas c, float tx, float tw, float yy, float sz, float u) {
         boolean numeric = progress != null && progress.length >= 3 && progress[0].matches("\\d+");
-        boolean running = numeric && progressAge < 240;
+        boolean running = numeric && progressAge < 150;
         if (running) {
             String what = "Building: step " + progress[0] + " of " + progress[1] + ", " + progress[2];
             yy = para(c, what, tx, yy + 0.5f * u, tw, sz, GOLD);
@@ -497,9 +505,10 @@ final class SetupScreen extends View {
         if (progress != null && progress.length >= 3 && "failed".equals(progress[0])) {
             yy = para(c, "The build stopped: " + progress[2] + " Press the button, paste again and press Enter: it goes on where it stopped.",
                     tx, yy + 0.5f * u, tw, sz, WARN);
-        } else if (numeric && progressAge >= 240) {
-            yy = para(c, "The build looks stopped (last news from Termux: step " + progress[0] + " of " + progress[1] + "). Press the button, "
-                    + "paste again and press Enter: it goes on where it stopped.", tx, yy + 0.5f * u, tw, sz, WARN);
+        } else if (numeric && progressAge >= 150) {
+            yy = para(c, "No news from Termux for " + (progressAge / 60) + " minutes (last: step " + progress[0] + " of " + progress[1]
+                    + "). Open Termux: if lines are still scrolling, the build is working. If not, press the button below, paste and press Enter: "
+                    + "it goes on where it stopped.", tx, yy + 0.5f * u, tw, sz, WARN);
         } else if (commandCopied) {
             yy = para(c, "The command is copied. In Termux wait for the $ sign, then press and hold on the screen, tap Paste, and "
                     + "press Enter. Keep the charger plugged in.", tx, yy + 0.5f * u, tw, sz, INK);
