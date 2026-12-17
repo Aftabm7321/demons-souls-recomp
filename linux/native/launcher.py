@@ -790,7 +790,7 @@ def show_trophies(root_win):
 
 
 def show_saves(root_win, can_change, say):
-    """The Saves window (NOTES fix 262): the save slots, the backups (tools/make_mods.py's mod_backups, newest 10),
+    """The Saves window (NOTES fix 308): the save slots, the backups (tools/make_mods.py's mod_backups, newest 10),
     make a backup, restore one, export / import a .zip. The logic is launcher_data.py. can_change() is False while
     the game or a build runs (the saves are in use then); say(text) goes to the launcher's log."""
     import tkinter as tk

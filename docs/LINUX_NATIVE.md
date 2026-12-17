@@ -223,7 +223,7 @@ What the Tk launcher does **not** do (the Windows / Mac Tauri launcher does):
   (`PS3_MODS_DIR`, `PS3_MODS`). Here the Mods window only lists the mod archives in `mods/` that
   `tools/make_mods.py` builds, read-only; the archive list cannot be reordered or switched off per mod.
 - The Update window does not show download progress apart from the log below the settings, has no "skip this
-  version", and the release-ZIP install was not run on a real ZIP copy (see fix 262 in NOTES.md).
+  version", and the release-ZIP install was not run on a real ZIP copy (see fix 308 in NOTES.md).
 - The Saves and Updates windows are keyboard / mouse windows: the controller navigation of the main window
   (D-pad, A, B) does not reach inside them.
 
