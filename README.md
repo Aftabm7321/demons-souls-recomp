@@ -68,7 +68,7 @@ keeps its own saves.
 
 | | Windows | Linux / Steam Deck | macOS |
 |---|---|---|---|
-| **computer** | Windows 10/11 x64, a Direct3D 12 GPU | x86-64 with a Vulkan driver, or a Steam Deck | Apple silicon |
+| **computer** | Windows 10/11 x64, a Direct3D 12 GPU, a CPU with AVX2 and BMI2 (Intel Haswell 2013 / AMD Ryzen or newer) | x86-64 with a Vulkan driver, or a Steam Deck | Apple silicon |
 | **free space** | about 14 GB | about 14 GB (25 GB for the Proton build) | about 14 GB |
 | **tools** | none: SETUP fetches portable ones | the compiler + libraries from your package manager | Xcode tools + Homebrew libraries |
 
@@ -382,7 +382,12 @@ Windows user name is removed. Recording costs nothing visible (`DES_RECORD=0` tu
   with the most L3 cache (`DES_AFFINITY=0` turns that off).
 - **Something is briefly black the first time you see it:** its shaders are compiling (`LD_PSO_ASYNC=0` waits
   instead).
-- **"needs AVX2":** the build came from another PC; run BUILD.bat on this one, or `set DS_AVX2=0` first.
+- **"needs AVX2" / "needs a CPU with AVX2, BMI1, BMI2, FMA ..." and names what is missing:** the build came from another
+  PC; run BUILD.bat on this one. BUILD.bat checks this PC's CPU itself: the game code is built for x86-64-v3 (AVX2,
+  BMI1/2, FMA, F16C, LZCNT, MOVBE: every Intel Haswell / AMD Ryzen or newer CPU, some virtual machines hide the BMI and
+  MOVBE ones), without it when the CPU lacks any. `set DES_MARCH=0` before BUILD.bat builds without v3, `set DS_AVX2=0`
+  without AVX2 at all. `set DES_LIFT_OPT=0` builds the lifted code without tools/lift_opt.py's rewrite (on by default
+  on Windows, fix 324).
 - **Online:** the official servers closed in 2018; the game starts straight in offline mode.
 
 ## Repo layout

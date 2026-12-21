@@ -338,6 +338,83 @@ def want_avx2():
         return True
 
 
+def cpu_has_v3():
+    """True when this CPU has everything x86-64-v3 code may use: AVX2, BMI1, BMI2, FMA, F16C, LZCNT, MOVBE
+    (and the OS saves the AVX state). Asked of CPUID itself, through a few bytes of machine code run from
+    Python on Windows; when that cannot be done the answer is no, never a guess."""
+    if os.name != 'nt':
+        return False
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        if not k32.IsProcessorFeaturePresent(40):   # PF_AVX2_INSTRUCTIONS_AVAILABLE (also says the OS keeps the YMM state)
+            return False
+        # void cpuid(uint32 leaf, uint32 sub, uint32 out[4]):  push rbx; mov eax,ecx; mov ecx,edx; cpuid; store; pop rbx; ret
+        code = bytes.fromhex('53' '89c8' '89d1' '0fa2' '418900' '41895804' '41894808' '4189500c' '5b' 'c3')
+        k32.VirtualAlloc.restype = ctypes.c_void_p
+        k32.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+        mem = k32.VirtualAlloc(None, len(code), 0x3000, 0x40)   # MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE
+        if not mem:
+            return False
+        try:
+            ctypes.memmove(mem, code, len(code))
+            fn = ctypes.CFUNCTYPE(None, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32 * 4))(mem)
+
+            def cpuid(leaf, sub=0):
+                out = (ctypes.c_uint32 * 4)()
+                fn(leaf, sub, ctypes.pointer(out))
+                return tuple(out)
+            top = cpuid(0)[0]
+            if top < 7:
+                return False
+            _, _, ecx1, _ = cpuid(1)
+            _, ebx7, _, _ = cpuid(7, 0)
+            ecx_ext = cpuid(0x80000001)[2]
+            return all((ecx1 >> b) & 1 for b in (12, 22, 29)) and all((ebx7 >> b) & 1 for b in (3, 5, 8)) \
+                and bool((ecx_ext >> 5) & 1)   # FMA, MOVBE, F16C; BMI1, AVX2, BMI2; LZCNT
+        finally:
+            k32.VirtualFree.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
+            k32.VirtualFree(mem, 0, 0x8000)   # MEM_RELEASE
+    except Exception:
+        return False
+
+
+def want_v3(avx2):
+    """The lifted code for x86-64-v3 (NOTES fix 324): Windows hosts with a CPU that has all of it; DES_MARCH=0 / 1 decides."""
+    if os.name != 'nt' or not avx2:
+        return False
+    e = os.environ.get('DES_MARCH', '').strip()
+    if e == '0':
+        return False
+    return cpu_has_v3() if e != '1' else True
+
+
+# Linux's set without noalias: with `ppu_context* __restrict ctx` the Windows (clang-cl) build hangs at the first
+# guest calls of the boot (NOTES fix 324; cause not found), the other five passes boot and play.
+WIN_LIFT_OPT_PASSES = 'drain,mem,so,cs,cr'
+
+
+def lift_opt_flags():
+    """CMake switches for tools/lift_opt.py (NOTES fix 324): on for a Windows host, DES_LIFT_OPT=0 turns it off.
+    Passed on every configure, the pass list too, because CMake keeps the last value in its cache."""
+    if os.name != 'nt':
+        return []
+    on = os.environ.get('DES_LIFT_OPT', '').strip() != '0'
+    f = ['-DDS_LIFT_OPT=' + ('ON' if on else 'OFF')]
+    if on:
+        f.append('-DDS_LIFT_OPT_PASSES=' + (os.environ.get('DES_LIFT_OPT_PASSES') or WIN_LIFT_OPT_PASSES))
+    return f
+
+
+def perf_flags(avx2):
+    """-D switches for the optimising steps, and the one line saying what was chosen."""
+    v3 = want_v3(avx2)
+    f = lift_opt_flags() + ['-DDS_MARCH_V3=' + ('ON' if v3 else 'OFF')]
+    say('  lifted code: ' + ('lift_opt' if '-DDS_LIFT_OPT=ON' in f else 'as lifted')
+        + (', x86-64-v3' if v3 else (', baseline x86-64 + AVX2' if avx2 and os.name == 'nt' else '')))
+    return f
+
+
 # --- cross toolchain: clang-cl + lld-link + xwin (Linux; Windows with DS_XWIN=1) -----------------
 
 def use_xwin():
@@ -782,11 +859,11 @@ def build_xwin(jobs=None, targets=(), runtime_only=False, plan_only=False):
         if not runtime_only:
             cfg += ['-DDS_BOOT_HARNESS=ON', f'-DPS3RECOMP_DIR={ps3recomp}',
                     f'-DRECOMP_DIR={fwd(os.path.join(ROOT, "port", "recompiled"))}',
-                    f'-DSPU_DIR={fwd(os.path.join(ROOT, "port", "spu"))}', flag]
+                    f'-DSPU_DIR={fwd(os.path.join(ROOT, "port", "spu"))}', flag, *perf_flags(avx2)]
     elif runtime_only:
         cfg = None
     else:   # existing build: a quick CMake re-run; the SPU code rebuilds only when the choice changed
-        cfg = [cmake, flag, fwd(bdir)]
+        cfg = [cmake, flag, *perf_flags(avx2), fwd(bdir)]
     if cfg and run_quiet(cfg, env=env, what='configuring'):
         return 5
     if runtime_only:
@@ -966,10 +1043,11 @@ def build(jobs=None, targets=(), plan_only=False):
         cfg = None
     avx2 = want_avx2()
     flag = '-DDS_AVX2=' + ('ON' if avx2 else 'OFF')
+    perf = ' '.join(perf_flags(avx2))
     if cfg:
-        lines[-1] = lines[-1].replace(' || exit /b 5', f' {flag} || exit /b 5')
+        lines[-1] = lines[-1].replace(' || exit /b 5', f' {flag} {perf} || exit /b 5')
     else:   # existing build: a quick CMake re-run; the SPU code rebuilds only when the choice changed
-        lines.append(f'"{cmake}" {flag} "{fwd(BUILD)}" >nul || exit /b 5')
+        lines.append(f'"{cmake}" {flag} {perf} "{fwd(BUILD)}" >nul || exit /b 5')
     if not avx2:
         say('  CPU without AVX2 (or DS_AVX2=0): building the SPU code without it')
     # two runs of the same environment: CMake (so that ninja's plan is the one the build will follow), then the
@@ -1083,6 +1161,12 @@ def finish(rc, avx2, full=True):
         else:
             with open(marker, 'w') as f:
                 f.write('Built without AVX2 (setup/build.py); PLAY.bat does not require it.\n')
+        v3 = os.path.join(BUILD, 'v3.txt')   # which build this is (the exe itself checks the CPU: DS_REQUIRE_V3)
+        if want_v3(avx2):
+            with open(v3, 'w') as f:
+                f.write('Built for x86-64-v3 (setup/build.py, NOTES fix 324); DES_MARCH=0 BUILD.bat for a build without.\n')
+        elif os.path.isfile(v3):
+            os.remove(v3)
         say(f'\n  built {os.path.join(BUILD, "DemonsSoulsRecomp.exe")}')
         kbm_icons()
     return rc

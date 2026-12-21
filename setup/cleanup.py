@@ -124,7 +124,7 @@ def _ls(d):
 
 
 # --deep keeps these of port/build_opt: the game's exe, what runs beside it and what PLAY.bat / status read
-DEEP_KEEP_BUILD = ('DemonsSoulsRecomp.exe', 'DemonsSoulsRecomp', 'no_avx2.txt', 'built')
+DEEP_KEEP_BUILD = ('DemonsSoulsRecomp.exe', 'DemonsSoulsRecomp', 'no_avx2.txt', 'v3.txt', 'built')
 DEEP_KEEP_EXT = ('.exe', '.dll', '.pdb', '.txt', '.json', '.ini', '.bin')
 
 

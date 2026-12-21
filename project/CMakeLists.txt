@@ -241,6 +241,17 @@ endif()
 # PS3_GUEST_PROF sampler) instead of the template's lean main.cpp.
 option(DS_BOOT_HARNESS "Build with runtime/ppu/tests/boot_main.cpp" OFF)
 option(DS_AVX2 "Build the lifted SPU code for AVX2 (setup/build.py turns it off on CPUs without it)" ON)
+# NOTES fix 324: the lifted PPU + SPU code (clang-cl on Windows) is compiled for x86-64-v3 (AVX2, BMI1/2, FMA, F16C, LZCNT,
+# MOVBE) and without errno from libm calls. -ffp-contract=off stays: v3 turns FMA on, and a fused a*b+c would round
+# once where the guest rounds twice. setup/build.py turns it off on a CPU without all of v3 (DES_MARCH=0 too);
+# boot_main.cpp then refuses to start the exe on a CPU without it (DS_REQUIRE_V3). Only the lifted code and the SPU code
+# get it, never project/ or the runtime library, so that start-up check always runs on any x86-64 CPU first.
+option(DS_MARCH_V3 "Build the lifted PPU/SPU code for x86-64-v3 (clang-cl)" OFF)
+set(DS_V3_FLAGS "")
+if(DS_MARCH_V3 AND DS_AVX2 AND MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(DS_V3_FLAGS "/clang:-march=x86-64-v3;/clang:-ffp-contract=off;/clang:-fno-math-errno")
+    message(STATUS "x86-64-v3:       lifted PPU + SPU code")
+endif()
 if(DS_BOOT_HARNESS)
     set(DS_RUNNER "${PS3RECOMP_DIR}/runtime/ppu/tests/boot_main.cpp")
 else()
@@ -271,6 +282,9 @@ set(DS_SOURCES
     ${RECOMP_SOURCES}
     ${SPU_SOURCES}
 )
+if(DS_V3_FLAGS)   # boot_main.cpp's start-up check for the CPU the lifted code needs
+    set_property(SOURCE ${DS_RUNNER} APPEND PROPERTY COMPILE_DEFINITIONS DS_REQUIRE_V3)
+endif()
 # the mod menu's text uses stb_truetype.h (public domain), which lives with the font library
 set_source_files_properties(ds_modmenu_ui.cpp PROPERTIES INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/font")
 if(ANDROID)
@@ -330,6 +344,7 @@ if(SPU_SOURCES)
         if(DS_AVX2 AND DS_SPU_X86)
             list(APPEND DS_SPU_OPTS "-mavx2")
         endif()
+        list(APPEND DS_SPU_OPTS ${DS_V3_FLAGS})
         set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "${DS_SPU_OPTS}")
     endif()
 endif()
@@ -438,6 +453,9 @@ if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     set(DS_PPU_SIMD ";-msse4.1;/GS-;/clang:-ffp-contract=off")
     if(DS_AVX2)
         set(DS_PPU_SIMD "${DS_PPU_SIMD};-mavx2;-mfma")
+    endif()
+    if(DS_V3_FLAGS)
+        set(DS_PPU_SIMD "${DS_PPU_SIMD};${DS_V3_FLAGS}")
     endif()
 endif()
 # The native Linux build on x86-64 (clang driver): the same fix 66 flags, spelt for it. Its

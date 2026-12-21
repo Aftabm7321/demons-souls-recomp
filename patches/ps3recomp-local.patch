@@ -39592,7 +39592,7 @@ index a55afb05..0a686abe 100644
          } else if (!strcmp(verb, "prof") && sscanf(cmd, "%*s %u %u", &a, &b) >= 1) {
              dbg_prof((DWORD)a, b ? b : 5);
          } else if (!strcmp(verb, "hle")) {
-@@ -1083,8 +1340,96 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
+@@ -1083,8 +1340,129 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
  }
  #endif
  
@@ -39686,10 +39686,43 @@ index a55afb05..0a686abe 100644
 +        return 3;
 +    }
 +#endif
++#ifdef DS_REQUIRE_V3
++    /* NOTES fix 324: the lifted PPU and SPU code is built for x86-64-v3: AVX2, BMI1, BMI2, FMA, F16C, LZCNT and MOVBE
++     * (every Intel Haswell / AMD Ryzen or newer CPU has them, some virtual machines hide the BMI and MOVBE ones).
++     * This runs first, in code built for plain x86-64, so an older CPU gets this message and not an illegal-instruction
++     * fault in the middle of the game. BUILD.bat on that PC builds without v3 (setup/build.py checks the CPU). */
++    {
++        int rmax[4] = {0}, r1[4] = {0}, r7[4] = {0}, rxm[4] = {0}, rx[4] = {0};
++        __cpuid(rmax, 0);
++        if (rmax[0] >= 1) __cpuid(r1, 1);
++        if (rmax[0] >= 7) __cpuidex(r7, 7, 0);
++        __cpuid(rxm, (int)0x80000000);
++        if ((unsigned)rxm[0] >= 0x80000001u) __cpuid(rx, (int)0x80000001);
++        char miss[160]; miss[0] = 0;
++        #define DS_V3_NEED(ok, name) do { if (!(ok)) { if (miss[0]) strcat(miss, ", "); strcat(miss, name); } } while (0)
++        DS_V3_NEED(IsProcessorFeaturePresent(40) && ((r7[1] >> 5) & 1), "AVX2");   /* 40: the OS keeps the YMM state too */
++        DS_V3_NEED((r7[1] >> 3) & 1, "BMI1");
++        DS_V3_NEED((r7[1] >> 8) & 1, "BMI2");
++        DS_V3_NEED((r1[2] >> 12) & 1, "FMA");
++        DS_V3_NEED((r1[2] >> 29) & 1, "F16C");
++        DS_V3_NEED((rx[2] >> 5) & 1, "LZCNT");
++        DS_V3_NEED((r1[2] >> 22) & 1, "MOVBE");
++        #undef DS_V3_NEED
++        if (miss[0]) {
++            char msg[512];
++            snprintf(msg, sizeof msg, "This build needs a CPU with AVX2, BMI1, BMI2, FMA, F16C, LZCNT and MOVBE "
++                     "(Intel Haswell / AMD Ryzen or newer). This CPU lacks: %s.\nRun BUILD.bat on this PC "
++                     "to build for it (or set DES_MARCH=0 first).", miss);
++            fprintf(stderr, "%s\n", msg);
++            MessageBoxA(NULL, msg, "ps3recomp", MB_OK | MB_ICONERROR);
++            return 3;
++        }
++    }
++#endif
      /* <PPU ELF> [--username NAME] [--psnr host[:port]], flags in any order. */
      const char* elf = NULL;
      const char* username = NULL;
-@@ -1106,6 +1451,7 @@ int main(int argc, char** argv)
+@@ -1106,6 +1484,7 @@ int main(int argc, char** argv)
  
  #ifdef _WIN32
  #pragma comment(lib, "winmm.lib")
@@ -39697,7 +39730,7 @@ index a55afb05..0a686abe 100644
      timeBeginPeriod(1);   /* 1ms timer resolution: the default ~15.6ms granularity
                             * inflates every sub-15ms wait (the game's event polls,
                             * usleeps) and throttled the whole title. */
-@@ -1136,8 +1482,26 @@ int main(int argc, char** argv)
+@@ -1136,8 +1515,26 @@ int main(int argc, char** argv)
      /* Reserve the full 4 GB guest space; pages commit on first touch via the VEH. */
      AddVectoredExceptionHandler(1, guard_report_veh);  /* diagnose 0x80000001 silent deaths */
      AddVectoredExceptionHandler(1, vm_commit_veh);
@@ -39725,7 +39758,7 @@ index a55afb05..0a686abe 100644
  #else
      vm_base = (uint8_t*)calloc(1, 0xE0000000u);
      ppu_vm_size = 0xE0000000u;
-@@ -1242,7 +1606,8 @@ int main(int argc, char** argv)
+@@ -1242,7 +1639,8 @@ int main(int argc, char** argv)
  #ifdef _WIN32
      fprintf(stderr, "[boot] MAIN guest thread tid=%lu\n", (unsigned long)GetCurrentThreadId());
  #endif

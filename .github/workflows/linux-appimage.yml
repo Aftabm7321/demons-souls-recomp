@@ -34,6 +34,8 @@ jobs:
           fetch-depth: 0
       - name: Apply the runtime patch, fresh and as an update
         run: python3 setup/selftest_patches.py
+      - name: tools/lift_opt.py unit tests (the lifter-output rewrite the Windows, Linux and Android builds use)
+        run: python3 tools/tests/test_lift_opt.py
 
   appimage:
     permissions:

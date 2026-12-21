@@ -6194,3 +6194,43 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
        away with 112, so probably not), the candelabra objects (1007-1019) and the shadow objects, EU / Asia / Japan.
      - Test aid: DES_MODMENU_TEST_SPAWNPAGE="<sec>:chrs,<tag>" logs every placed enemy's slot, entity id, think / npc, team, HP, flags, position and distance to the player ([nl2] lines).
      - Repro: python tools/make_nl2_enemies.py game; put the zip in mods/; DES_MODMENU=1 DES_WARP_AT=60:7,1,999 DES_TELEPORT_AT=80:140,96.5,-1 DES_MODMENU_TEST_SPAWNPAGE="90:chrs,a" (US disc, mod menu build; DES_GOD=1).
+
+324. **Windows build: tools/lift_opt.py on, lifted code for x86-64-v3 (branch perf-win-liftopt, 2026-12-21; US lift, 7950X3D pinned to CCD0 with DES_AFFINITY=FFFF, boost off).**
+    - setup/build.py passes `-DDS_LIFT_OPT=ON -DDS_LIFT_OPT_PASSES=drain,mem,so,cs,cr` on a Windows host (`DES_LIFT_OPT=0` = off; the Linux set minus `noalias`: with
+      `__restrict ctx` the clang-cl build hangs at the first guest calls of the boot, cause not found) and `-DDS_MARCH_V3=ON` when `cpu_has_v3()` (CPUID: AVX2, BMI1/2,
+      FMA, F16C, LZCNT, MOVBE) says so (`DES_MARCH=0` off, `=1` forced). v3 adds `-march=x86-64-v3 -ffp-contract=off -fno-math-errno` to the lifted PPU + SPU code only
+      (-ffp-contract=off stays: a fused a*b+c would round once where the guest rounds twice). boot_main.cpp (patch) refuses to start a v3 exe on a CPU without them and
+      names what is missing (DS_REQUIRE_V3, the check runs in plain x86-64 code). `port/build_opt/v3.txt` marks a v3 build.
+    - Who breaks: a CPU without all of AVX2, BMI1, BMI2, FMA, F16C, LZCNT, MOVBE (before Intel Haswell 2013 / AMD Excavator-Ryzen; some VMs hide BMI/MOVBE). BUILD.bat on that PC builds
+      without v3, and without AVX2 at all when it lacks that. An exe copied from another PC gets the message, not an illegal-instruction fault.
+    - Measurement (valid route; the first route was invalid: PAD_STICK_SEQ values are 0-255 with 128 = centred, the first pass wrote `0,0,100,0` = full forward-left, so the
+      player walked off the walkway / into a fence). Route: Boletarian Palace save (6 h, level 59), DES_GOD=1, DES_TELEPORT_AT=110:-88.37,59.50,-62.08 once, then
+      PAD_STICK_SEQ camera pans (`128,128,190,128` / `128,128,66,128`, ~39 deg/s, 8 s holds, 15 holds from 122 s), measured 110 s starting 14 s after arrival.
+      Per-run validity in analyze2.py: stayed within 2.5 m of the spot, y > 58, HP == max in every dump, 350-800 draws (mean 550-590), no crash lines, game time 1.00.
+      Frames checked in-engine (LD_FRAME_DUMP): alive, camera free, panning across walls, stairs, the open drop and the sky. 6 valid runs per build and mode, ABCCBA x3.
+      ### unlimited fps
+      | build | valid/total | fps median (min-max, noise) | frame ms p50 | p99 | cores | CPU ms/frame | HighGraphics % | render CPU ms |
+      |---|---|---|---|---|---|---|---|---|
+      | base (as lifted, AVX2) | 6/6 | 132.2 (131.1-132.9, 1.3%) | 6.96 | 11.68 | 4.99 | 37.7 | 92.4 | 5.21 |
+      | lift_opt | 6/6 | 152.9 (151.2-155.1, 2.6%) | 5.86 | 11.04 | 5.02 | 32.7 | 91.2 | 5.14 |
+      | lift_opt + x86-64-v3 | 6/6 | 153.1 (152.2-154.6, 1.6%) | 5.84 | 11.07 | 5.00 | 32.6 | 90.7 | 5.07 |
+      - lift_opt vs base: fps +15.7%, CPU per frame -13.3%
+      - lift_opt + x86-64-v3 vs base: fps +15.8%, CPU per frame -13.6%
+      - lift_opt + v3 vs lift_opt: fps +0.1%, CPU per frame -0.4%
+
+      ### locked 60 fps
+      | build | valid/total | fps median (min-max, noise) | frame ms p50 | p99 | cores | CPU ms/frame | HighGraphics % | render CPU ms |
+      |---|---|---|---|---|---|---|---|---|
+      | base (as lifted, AVX2) | 6/6 | 60.0 (60.0-60.0, 0.0%) | 16.66 | 18.27 | 3.11 | 51.8 | 34.8 | 5.66 |
+      | lift_opt | 6/6 | 60.0 (60.0-60.0, 0.0%) | 16.66 | 18.23 | 2.85 | 47.4 | 23.1 | 5.58 |
+      | lift_opt + x86-64-v3 | 6/6 | 60.0 (60.0-60.0, 0.0%) | 16.67 | 18.24 | 2.86 | 47.6 | 22.1 | 5.66 |
+      - lift_opt vs base: fps +0.0%, CPU per frame -8.5%
+      - lift_opt + x86-64-v3 vs base: fps +0.0%, CPU per frame -8.1%
+      - lift_opt + v3 vs lift_opt: fps +0.0%, CPU per frame +0.4%
+
+    - Reading: lift_opt is the gain (+15.7 % fps at unlimited, -8.5 % CPU per frame at the locked 60); x86-64-v3 on top is within noise (+0.1 % / +0.4 %) on this route, so
+      v3 is kept for the (small) rest of the lifted SPU/PPU maths but is not what makes it faster. The first-pass numbers (fence route, +30 % lift_opt, v3 alone +2 %)
+      overstated the gain because that scene was light.
+    - Checks: lift_opt output is byte-identical run to run (131 files, two runs, and equal to the tree the benchmark exe was built from); tools/tests, setup/tests: all pass
+      except test_make_mods (needs 4 path arguments); mac/tests: the same 20 errors as at HEAD (posix scripts / wrap_spu_elf on Windows).
+    - Not checked: a real CPU without v3 (the message path only read, not run), a Linux/Mac build of this branch.
