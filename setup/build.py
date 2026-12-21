@@ -380,13 +380,11 @@ def cpu_has_v3():
 
 
 def want_v3(avx2):
-    """The lifted code for x86-64-v3 (NOTES fix 324): Windows hosts with a CPU that has all of it; DES_MARCH=0 / 1 decides."""
+    """The lifted code for x86-64-v3 (NOTES fix 324): opt-in, DES_MARCH=1, on a Windows host. Off by default: it measured
+    the same as the baseline build, and the exe then runs on any CPU the baseline runs on."""
     if os.name != 'nt' or not avx2:
         return False
-    e = os.environ.get('DES_MARCH', '').strip()
-    if e == '0':
-        return False
-    return cpu_has_v3() if e != '1' else True
+    return os.environ.get('DES_MARCH', '').strip() == '1'
 
 
 # Linux's set without noalias: with `ppu_context* __restrict ctx` the Windows (clang-cl) build hangs at the first
@@ -395,7 +393,7 @@ WIN_LIFT_OPT_PASSES = 'drain,mem,so,cs,cr'
 
 
 def lift_opt_flags():
-    """CMake switches for tools/lift_opt.py (NOTES fix 324): on for a Windows host, DES_LIFT_OPT=0 turns it off.
+    """CMake switches for tools/lift_opt.py (NOTES fix 324): on for a Windows host (the default), DES_LIFT_OPT=0 turns it off.
     Passed on every configure, the pass list too, because CMake keeps the last value in its cache."""
     if os.name != 'nt':
         return []
@@ -407,11 +405,14 @@ def lift_opt_flags():
 
 
 def perf_flags(avx2):
-    """-D switches for the optimising steps, and the one line saying what was chosen."""
+    """-D switches for the optimising steps, and the one line saying what was chosen (Windows; Linux has its own defaults)."""
     v3 = want_v3(avx2)
     f = lift_opt_flags() + ['-DDS_MARCH_V3=' + ('ON' if v3 else 'OFF')]
-    say('  lifted code: ' + ('lift_opt' if '-DDS_LIFT_OPT=ON' in f else 'as lifted')
-        + (', x86-64-v3' if v3 else (', baseline x86-64 + AVX2' if avx2 and os.name == 'nt' else '')))
+    if os.name == 'nt':
+        if v3 and not cpu_has_v3():
+            say('  DES_MARCH=1: this CPU lacks part of x86-64-v3, so the exe built here will refuse to start on it')
+        say('  lifted code: ' + ('lift_opt' if '-DDS_LIFT_OPT=ON' in f else 'as lifted')
+            + (', x86-64-v3 (DES_MARCH=1)' if v3 else (', baseline x86-64 + AVX2' if avx2 else ', baseline x86-64')))
     return f
 
 
@@ -1164,7 +1165,7 @@ def finish(rc, avx2, full=True):
         v3 = os.path.join(BUILD, 'v3.txt')   # which build this is (the exe itself checks the CPU: DS_REQUIRE_V3)
         if want_v3(avx2):
             with open(v3, 'w') as f:
-                f.write('Built for x86-64-v3 (setup/build.py, NOTES fix 324); DES_MARCH=0 BUILD.bat for a build without.\n')
+                f.write('Built for x86-64-v3 (setup/build.py, NOTES fix 324, DES_MARCH=1); BUILD.bat without DES_MARCH builds without.\n')
         elif os.path.isfile(v3):
             os.remove(v3)
         say(f'\n  built {os.path.join(BUILD, "DemonsSoulsRecomp.exe")}')

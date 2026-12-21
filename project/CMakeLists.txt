@@ -54,11 +54,19 @@ endif()
 # DS_LIFT_OPT: build from tools/lift_opt.py's rewrite of the lifted PPU code (a copy under the build
 # folder, so port/recompiled stays what the lifter plus patches/lifted-code*.patch made, for
 # patch_sync). The passes are listed in that script; DS_LIFT_OPT_PASSES picks a subset.
-option(DS_LIFT_OPT "Optimise the lifted PPU code with tools/lift_opt.py" OFF)
+# On for a Windows host (NOTES fix 324); setup/build.py passes the same value, DES_LIFT_OPT=0 turns it off.
+if(CMAKE_HOST_WIN32 AND WIN32 AND NOT ANDROID)
+    set(DS_LIFT_OPT_DEFAULT ON)
+else()
+    set(DS_LIFT_OPT_DEFAULT OFF)
+endif()
+option(DS_LIFT_OPT "Optimise the lifted PPU code with tools/lift_opt.py" ${DS_LIFT_OPT_DEFAULT})
 # The passes added for Android (NOTES fix 240: vscr, vbyte, nan, tail) are its default only; native Linux keeps the
 # set it was tested with until they have been checked there.
 if(ANDROID)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail")
+elseif(CMAKE_HOST_WIN32 AND WIN32)   # without noalias: with `__restrict ctx` the clang-cl build hangs at the first guest calls (fix 324)
+    set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr")
 else()
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias")
 endif()
@@ -241,9 +249,10 @@ endif()
 # PS3_GUEST_PROF sampler) instead of the template's lean main.cpp.
 option(DS_BOOT_HARNESS "Build with runtime/ppu/tests/boot_main.cpp" OFF)
 option(DS_AVX2 "Build the lifted SPU code for AVX2 (setup/build.py turns it off on CPUs without it)" ON)
-# NOTES fix 324: the lifted PPU + SPU code (clang-cl on Windows) is compiled for x86-64-v3 (AVX2, BMI1/2, FMA, F16C, LZCNT,
-# MOVBE) and without errno from libm calls. -ffp-contract=off stays: v3 turns FMA on, and a fused a*b+c would round
-# once where the guest rounds twice. setup/build.py turns it off on a CPU without all of v3 (DES_MARCH=0 too);
+# NOTES fix 324: optional (off by default, setup/build.py DES_MARCH=1): the lifted PPU + SPU code (clang-cl on Windows) is
+# compiled for x86-64-v3 (AVX2, BMI1/2, FMA, F16C, LZCNT, MOVBE) and without errno from libm calls. It measured the same
+# as the baseline build. -ffp-contract=off stays: v3 turns FMA on, and a fused a*b+c would round
+# once where the guest rounds twice.
 # boot_main.cpp then refuses to start the exe on a CPU without it (DS_REQUIRE_V3). Only the lifted code and the SPU code
 # get it, never project/ or the runtime library, so that start-up check always runs on any x86-64 CPU first.
 option(DS_MARCH_V3 "Build the lifted PPU/SPU code for x86-64-v3 (clang-cl)" OFF)
