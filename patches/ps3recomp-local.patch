@@ -39690,7 +39690,7 @@ index a55afb05..0a686abe 100644
 +    /* NOTES fix 324: the lifted PPU and SPU code is built for x86-64-v3: AVX2, BMI1, BMI2, FMA, F16C, LZCNT and MOVBE
 +     * (every Intel Haswell / AMD Ryzen or newer CPU has them, some virtual machines hide the BMI and MOVBE ones).
 +     * This runs first, in code built for plain x86-64, so an older CPU gets this message and not an illegal-instruction
-+     * fault in the middle of the game. BUILD.bat on that PC builds without v3 (setup/build.py checks the CPU). */
++     * fault in the middle of the game. v3 is opt-in (DES_MARCH=1); BUILD.bat without it builds without v3. */
 +    {
 +        int rmax[4] = {0}, r1[4] = {0}, r7[4] = {0}, rxm[4] = {0}, rx[4] = {0};
 +        __cpuid(rmax, 0);
@@ -39712,7 +39712,7 @@ index a55afb05..0a686abe 100644
 +            char msg[512];
 +            snprintf(msg, sizeof msg, "This build needs a CPU with AVX2, BMI1, BMI2, FMA, F16C, LZCNT and MOVBE "
 +                     "(Intel Haswell / AMD Ryzen or newer). This CPU lacks: %s.\nRun BUILD.bat on this PC "
-+                     "to build for it (or set DES_MARCH=0 first).", miss);
++                     "to build without v3 (leave DES_MARCH unset).", miss);
 +            fprintf(stderr, "%s\n", msg);
 +            MessageBoxA(NULL, msg, "ps3recomp", MB_OK | MB_ICONERROR);
 +            return 3;
