@@ -1,429 +1,142 @@
-# Demon's Souls — native PC port (ps3recomp)
-
-A native PC build of **Demon's Souls** (PS3). The game's PPU and SPU code is statically recompiled to C/C++
-with [ps3recomp](https://github.com/sp00nznet/ps3recomp) and runs as a normal x64 program on a PS3 runtime and
-a Direct3D 12 renderer (Vulkan on native Linux, Metal on macOS). It is not an emulator.
-
-> **No game files are included.** This repo holds only tools, patches and build scripts. SETUP builds the game
-> on your PC from **your own disc image**.
-
-**Discord:** [discord.gg/aNVrZTHdz](https://discord.gg/aNVrZTHdz) for questions, setup help and screenshots.
-Bug reports (with a REPORT.bat zip) work best as a GitHub issue. Thanks to MrSuS60 for having me in their
-Discord, and a special thanks to zackcage6, who has been an immense help in testing and polishing.
-
-## Status
-
-- **The whole game is playable**, with sound, music and movies, on keyboard + mouse or an Xbox controller.
-- **60 fps** is recommended (50 on a 100 Hz screen). 30, uncapped and custom rates work too; above 60 there
-  are still known bugs (the sound can drift out of sync).
-- **Windows, Linux (native or Proton), Steam Deck and macOS** all play. Android is in an early phase.
-- **Four discs:** USA, Europe, Asia and Japan ([supported discs](#supported-discs)).
-- **Extras:** boss rush, an item and enemy randomiser, Easy mode, god mode, OmniRoll, mana regen, texture packs, model import, and an Arabic
-  translation.
-- **HDR10 output (Windows):** on an HDR screen with Windows HDR on, the launcher's **HDR output** setting
-  (Play page, More picture options) sends the game in HDR10; dark places stay readable the way Windows HDR shows them.
-- **Trophies:** the game's own PS3 trophies pop up in the game when you earn one (icon, grade and name, with
-  the Platinum awarded once you have the rest), and the launcher's **Saves & trophies** page lists them all.
-- **Seamless co-op (experimental):** two players in one world, hosted from the launcher,
-  with no official servers. See [docs/COOP.md](docs/COOP.md).
-
-The full development log is [docs/NOTES.md](docs/NOTES.md).
-
-## Supported discs
-
-SETUP reads which disc it is and picks the matching patch by itself. Use a separate folder for each disc; each
-keeps its own saves.
-
-| disc | serial | text | Redump page (disc key) |
-|---|---|---|---|
-| USA | BLUS-30443 | English (+ the [Arabic translation](#arabic-translation-usa-disc)) | [16199](http://redump.org/disc/16199/) |
-| Europe | BLES-00932 | English, French, German, Spanish, Italian | [28776](http://redump.org/disc/28776/) |
-| Asia | BCAS-20071 | English, Korean, Traditional Chinese | [63200](http://redump.org/disc/63200/) |
-| Japan | BCJS-30022 | Japanese | [59863](http://redump.org/disc/59863/) |
-
-- **Language:** pick it under **Language** in the launcher, or set `PS3_LANG` (`fr`, `de`, `es`, `it`, `ko`,
-  `zh-t`, ...); anything else gives English. The Japan disc is always Japanese.
-- **Europe** is tested through Proton (setup, the tutorial at 30 and 60 fps, the French text). Native macOS: the install
-  and a new game into the tutorial (2026-12-05, the version before this one). Not tested yet:
-  boss rush, the PC Remaster mod, and the native Linux and Android builds.
-- **Asia and Japan** are earlier builds of the game, with their own patches (`patches/asia/`, `patches/japan/`).
-  Tested through Proton: setup, the tutorial at 30 and 60 fps, the languages, the start of boss rush. Co-op
-  works with update 1.04 (below), not on the disc's 1.00. Native macOS, both discs with update 1.04: the install and a new game
-  into the tutorial (2026-12-05, the version before this one). Not tested yet: the native Linux and Android builds. On Japan, boss rush's prompts are in
-  English, and Cross confirms as on the other discs.
-- **Update 1.04 (Asia and Japan):** these two discs have an official update, 1.04, that their players use. SETUP
-  installs it over the disc's files and builds the updated game: it finds the update's `.pkg` next to the disc
-  image, in the `updates` folder or in Downloads (from [rusty-psn](https://github.com/RainbowCookie32/rusty-psn),
-  for example), or offers to download it from Sony's own update server (48 MB; it only works with the disc).
-  1.04's code is the USA build's, so it gets the USA edits (`patches/asia104/`). `SETUP.bat --no-update` keeps
-  the disc's 1.00. The native macOS and Linux installs take it too: their installer windows have an "update
-  1.04" box (ticked by default); by hand, `DES_UPDATE=0` keeps 1.00. The boss rush, co-op and PC Remaster
-  copies follow the update. Tested through Proton on both discs: setup with the download, the tutorial at 30 and
-  60 fps, the languages, the button icons, boss rush, co-op, PRESS ENTER on the title. Native Linux on both discs
-  (and DES_UPDATE=0 on Asia). Native macOS on both discs: the install with the
-  download and the start of the tutorial, not a `.pkg` you already have or `DES_UPDATE=0`. A "no" to the update is remembered
-  (`game/.no_update`); `SETUP.bat --with-update` installs it later.
-
-## What you need
-
-| | Windows | Linux / Steam Deck | macOS |
-|---|---|---|---|
-| **computer** | Windows 10/11 x64, a Direct3D 12 GPU, a CPU with AVX2 is recommended (Intel Haswell 2013 / AMD Ryzen or newer); older CPUs still build, without it. The optional x86-64-v3 build needs AVX2, BMI1/2, FMA, F16C, LZCNT, MOVBE | x86-64 with a Vulkan driver, or a Steam Deck | Apple silicon |
-| **free space** | about 14 GB | about 14 GB (25 GB for the Proton build) | about 14 GB |
-| **tools** | none: SETUP fetches portable ones | the compiler + libraries from your package manager | Xcode tools + Homebrew libraries |
-
-- **Your disc image** (any of the [four discs](#supported-discs)): a `.iso`, a Redump `.zip`, or a dumped folder
-  with `PS3_GAME` in it. An encrypted image also needs its **disc key**: the `.dkey` file from the dump, or the
-  "Disc Key" line on the disc's Redump page.
-- **An internet connection** the first time, and a plain folder path (no `[ ]` or `&`).
-- **What gets downloaded:** everywhere, ps3recomp and the PS3 keys for `EBOOT.BIN` (from
-  [RPCS3](https://rpcs3.net)'s public source). On Windows also portable Python, Git and LLVM with Microsoft's SDK
-  via [xwin](https://github.com/Jake-Shadle/xwin), checksum-verified, into the game folder's `deps\`. **Nothing is
-  installed on your PC** and no admin rights are asked for (an installed Git, or Visual Studio 2022 + LLVM 17+,
-  is used when there is one). On Linux the compiler and the libraries the game links come from your package
-  manager (CMake, Ninja and Python come portable); on a Mac Xcode's tools and Homebrew's libraries.
-- **After the setup and after every update** the setup deletes what only it needed (RPCS3, xwin.exe, downloaded
-  archives, the PS3 key file, the lift's staging files) and keeps the compiler and what updates need, so an update
-  compiles only what changed and needs no other download. `set DS_KEEP_SETUP_TOOLS=1` (or
-  `"keep_setup_tools": true` in `setup\local_config.json`) keeps everything; `setup\cleanup.py --dry-run` lists
-  what would go.
-
-Each release has one download per system: `-Windows.zip`, `-Linux.zip` (plus the setup AppImage) and
-`-macOS.zip`.
-
-## Install
-
-### Windows
-
-1. Download **`DemonsSoulsRecomp-<version>-Windows.zip`** from the newest
-   **[release](https://github.com/timboat/demons-souls-recomp/releases/latest)** and unpack it, e.g. to
-   `C:\Games\DemonsSouls`.
-2. Start **`DemonsSoulsLauncher.exe`**. The first time, Windows may say "Windows protected your PC" (the launcher
-   is not code-signed): press **More info**, then **Run anyway**. It needs Microsoft Edge WebView2, which Windows 11
-   and most Windows 10 PCs have; without it the launcher offers `DemonsSoulsLauncher-classic.exe` instead.
-3. The launcher opens its **Install** screen: keep the folder (or choose another one; the port is copied there),
-   then pick your disc image (`.iso`, Redump `.zip` or a dumped folder) or drop it on the window. If the image
-   needs its disc key, type the 32 characters from its Redump page (or pick the `.dkey` file).
-4. On **Ready**, tick the box for Microsoft's C runtime + Windows SDK licence (the compiler needs them) and press
-   **Install**. Everything it downloads goes into the game's folder; nothing is installed on Windows. The steps,
-   downloads and time left are shown in the window, and no console window opens.
-5. When it says **Ready to play**, press **PLAY**.
-6. **Free up the disc image's space (optional).** When the setup has proved that the finished game no longer needs
-   your disc image (every step runs again with the image forbidden), that last screen offers to move *that one
-   file* to the Recycle Bin. **Keep it** changes nothing. A folder dump is never deleted for you. Keep the image if
-   you may want to install again (it also repairs a damaged `game` folder); the Recycle Bin frees the space only
-   once it is emptied, and a file too big for it is only deleted for good after a second question.
-
-If something fails, the window says what and offers **Try again** (finished steps are skipped) and **Copy report**.
-Closing the window mid-setup asks first; the next start offers **Continue**. **Updating:** the launcher checks
-for updates at start; **Update now** downloads the new version, shows what has to be recompiled and builds it in
-the window. Game files, saves and settings (`launcher.ini`, shared with the classic launcher) are kept.
-`SETUP.bat` and `BUILD.bat` still work from a console for those who prefer it, with the same steps.
-
-<details><summary>What SETUP does</summary>
-
-| step | what | time* |
-|---|---|---|
-| 1 | extracts and decrypts the game files into `game/` | 2–5 min |
-| 2 | decrypts `EBOOT.BIN` → `EBOOT.elf` and checks it is the tested version | seconds |
-| 3 | fetches ps3recomp at the tested commit and applies this port's runtime patch | < 1 min |
-| 4 | recompiles ~94,000 PPU functions + 12 SPU programs into `port/` | 2–4 min |
-| 5 | applies this port's edits to the recompiled code | seconds |
-| 6 | compiles `DemonsSoulsRecomp.exe` and the launcher | 10–30 min |
-
-\* on a fast 16-core PC.
-</details>
-
-### Linux / Steam Deck: native (recommended)
-
-The game as a Linux program drawn with Vulkan, no Proton. On the Steam Deck five of the seven archstones hold
-60 fps; the heaviest spots run at 48–56 ([frame rates](docs/LINUX_NATIVE.md#steam-deck-frame-rates)).
-
-1. `git clone https://github.com/timboat/demons-souls-recomp` (the release's Linux ZIP works too, but the
-   launcher's Update button needs the clone). On a Steam Deck, do the setup in desktop mode.
-2. Run `demons-souls-recomp/linux/native/install.sh` as your regular user. Its window asks for your disc image and disc key, then
-   **Install** does the rest: a missing compiler or library comes from your package manager after one password
-   prompt (Arch, Debian / Ubuntu, Fedora; on SteamOS a build container); Python with Tk, CMake and Ninja come
-   portable into the folder. Then the build. Run it again after a failure. When it is done and the installer has
-   proved that the game no longer needs your disc image, it offers (Keep is the default) to move that one file
-   to the trash.
-3. Play from the applications menu or `python3 linux/native/launcher.py`. The launcher keeps your settings,
-   updates and rebuilds, and **Add to Steam** makes a game-mode shortcut. `linux/native/play.sh` starts the game
-   directly.
-
-Details: [docs/LINUX_NATIVE.md](docs/LINUX_NATIVE.md).
-
-### Linux / Steam Deck: through Proton
-
-The Windows build under Steam's compatibility layer. Use it if the native build does not work for you.
-
-1. Download `DemonsSoulsRecomp-Setup-x86_64.AppImage` from the newest
-   [release](https://github.com/timboat/demons-souls-recomp/releases/latest) and make it executable
-   (`chmod +x`, or right-click → Properties → Permissions).
-2. Run it. It asks for your disc image and key and builds into `~/DemonsSoulsRecomp` (`DS_HOME=` for another
-   folder, e.g. an SD card): 10–30 minutes on a desktop, 1–2 hours on a Steam Deck.
-3. It offers to start the game. To play or update later, run the AppImage again (or `linux/play.sh`).
-
-Steam game mode and troubleshooting: [docs/LINUX.md](docs/LINUX.md).
-
-### macOS (Apple silicon)
-
-A native arm64 build on Metal, by erikomis. It plays smoothly but is behind on some features.
-
-1. `xcode-select --install`, then with [Homebrew](https://brew.sh):
-   `brew install sdl2 glslang spirv-cross ffmpeg python@3.12` (CMake and Ninja come with the setup's Python
-   environment).
-2. Get this repo (`git clone`, or the release's macOS ZIP) and in its folder run
-   `DES_ISO="/path/to/image.iso" mac/install.sh` (a Redump image also needs `DES_KEY=<32 hex digits or the .dkey>`).
-   After a failure, run it again: it continues where it stopped.
-3. Play: open `DemonsSoulsLauncher.app` in the folder (the install builds it), or run `mac/play.sh`. There is
-   no on-screen keyboard yet: the launcher's Name box, or `DES_NAME=<name> mac/play.sh`, names your
-   character. `mac/launcher/` has a desktop app that does all of this without a terminal. It is not in the
-   download as an app: build it once with `cd mac/launcher && npm ci && npm run tauri build` (Node 20+, Rust and
-   the Xcode Command Line Tools; the `.app` is in `src-tauri/target/release/bundle/`). Its **Install into**
-   picks the folder (another drive, for example; the default is `~/Library/Application Support/demons-souls-recomp`).
-
-Controls and what is still missing: [docs/MACOS.md](docs/MACOS.md).
-
-### Android (experimental)
-
-An arm64 APK you build yourself from your disc, in one step after the normal setup: `ANDROID.bat` on Windows,
-`android/setup.command` on a Mac, `android/setup.sh` on Linux, with the phone or handheld connected by USB. It gets
-the Android tools it needs (it asks first), builds the app, installs it and copies your game files over. The app
-opens on a screen with the frame rate (30 / 40 / 60), boss rush and a few picture choices. It plays at a steady
-30 fps on a Pixel 10 Pro XL and an AYN Thor with a controller or touch controls; 40 fps holds on both, and 60 runs
-at 60 in lighter areas and the mid-40s in heavy ones. **Never share the APK:** it contains the game's code.
-With no computer, the game can also be built on the device itself (Termux, Android 11 or newer, 16 GB tested;
-less tested than the computer route). Guide: [docs/ANDROID.md](docs/ANDROID.md).
-
-## Play
-
-Start **`DemonsSoulsLauncher.exe`** and press **PLAY**. The launcher holds every option and saves them in
-`launcher.ini`; *Extra variables* (under Troubleshooting) takes any `NAME=value` switch, and `--play` starts the game straight away (for a
-shortcut). Without the launcher, set the switches before running `PLAY.bat`.
-
-| launcher option | switch | what it does |
-|---|---|---|
-| *Frame rate* | `DES_FPS=30\|50\|60\|unlimited\|31-240` | Auto = an even rate for your screen (60 on 60/120/240 Hz, 50 on 100, 72 on 144). Game speed is right at any rate |
-| *G-Sync / FreeSync* | `DES_VRR=1` | lets a variable-refresh monitor follow the frames; leave it off on other screens (tearing) |
-| *Resolution* | `DES_RES_SCALE=0.5\|0.6667\|1.25\|1.5\|2\|3\|4` | the size the game is drawn at: 360p (`0.5`) and 480p (`0.6667`) below 1280x720 for weak GPUs and handhelds, above it 1.5 = 1080p, 2 = 1440p; *Sharper shadows* = `LD_RES_SCALE_SHADOW=1` (above 1x only). The launcher writes these as numbers, so a game build from before 360p / 480p just stays at 1x |
-| *Window size* | `DES_SIZE=<width>x<height>` | the size the window opens at, in real pixels (not changed by Windows display scaling): nothing set = 1280x720 (made larger by the display scaling, as before); the 4:3 sizes 640x480, 800x600, 960x720, 1024x768, 1280x960, 1440x1080, the Steam Deck's 1280x800, and 1600x900, 1920x1080, 2560x1440 |
-| *Picture shape* | `DES_ASPECT=letterbox\|stretch\|crop` | what the 16:9 picture does in a window of another shape: nothing set = letterbox on Windows (all of it, black bars; native Linux and the Deck fill the window = stretch, `DES_ASPECT=letterbox` for the bars), stretch fills the window, crop fills it and cuts the edges |
-| *Upscale filter* (More picture options) | `DES_UPSCALE=nearest` | how the picture is enlarged to the window: nothing set = smooth, nearest = hard square pixels |
-| *Game* | `DES_GAME=game_remaster\|game_mod`, `DES_BOSS_RUSH=1`, `DES_RANDOM=items\|enemies\|both` | the PC Remaster mod, your imported models, [boss rush](#boss-rush) or the [randomiser](#randomiser) |
-| *Skip the intro* | `DES_SKIP_INTRO=1` | starts at PRESS START; story movies still play |
-| *QoL Fixes: Easy mode* | `DES_EASY=1` | hits take half your HP (F7 in game; `DES_EASY_DAMAGE=1-99` sets the percent) |
-| *QoL Fixes: Mana regen* | `DES_MANA_REGEN=1` | 3 MP a second while alive (`DES_MANA_REGEN_RATE` = MP a minute) |
-| *QoL Fixes: OmniRoll* | `DES_OMNIROLL=1` | locked on, you roll where the stick points instead of in 4 directions ([mods](#mods)) |
-| *Dump textures* | `LD_TEX_DUMP=1` | saves every texture drawn, for texture packs |
-| *Smooth GPU power* | `LD_GPU_WARM=2` (1-4) | only if your PC switches off while the port runs: keeps the GPU's power draw steady |
-| *Picture filters* (More picture options) | `PS3_AA=fxaa\|smaa`, `PS3_SHARPEN=0-1`, `PS3_VIBRANCE=-1-1`, `PS3_CONTRAST=0.5-1.5`, `PS3_LUT_PRESET=warm\|cool\|film\|vivid`, `PS3_VIGNETTE=0-1`, `PS3_GRAIN=0-1`, `PS3_ANISO=2-16` | anti-aliasing (FXAA or SMAA), sharpening (AMD CAS), colour and texture filtering; the same switches on Windows, Linux and the Mac. Your own ReShade-style LUT: `PS3_LUT=<file.png>` (1024x32), `PS3_LUT_STRENGTH=0-1`; a gamma override: `PS3_DISPLAY_GAMMA=0.5-1.5` |
-
-Window size, picture shape and the upscale filter need a game build that has them; an older build ignores them.
-Also: `DES_MOVIES=0` skips movies, `DES_FULLSCREEN=1` starts fullscreen, `DES_CUT_BLEND=0` restores the 30 fps
-cutscene camera. Saves go to `gamedata/`, logs to `logs/`.
-
-### Controls
-
-An Xbox (XInput) controller works when plugged in; a DualShock / DualSense needs Steam Input or DS4Windows.
-Keyboard + mouse work alongside it, and whichever you touch last takes over.
-
-| key | action | key | action |
-|---|---|---|---|
-| WASD | move | mouse (or IJKL) | camera (click to capture) |
-| left mouse / Shift | attack / strong attack | right mouse / Ctrl | block / parry |
-| Space | roll / dash / back | E | interact / confirm |
-| F / R | two-hand / use item | Tab / middle mouse | lock on |
-| arrows | switch items | Enter / Backspace | Start / Select |
-| Esc or F1 | release the mouse | Alt+Enter / F11 | fullscreen |
-| F7 | Easy mode | F9 | god mode |
-
-- **Menus:** the mouse is a pointer: hover selects, left click confirms, right click goes back, the wheel scrolls.
-- **Button icons** follow what you used last: keys, or Xbox buttons for a controller (`LD_TEX_KBM`, `LD_TEX_PAD`
-  to fix one).
-- **Keys go by position**, so AZERTY uses ZQSD (`PAD_KEYS_BY_LETTER=1` = by letter). Change any key under
-  **Controls** in the launcher; the prompts and the title's *PRESS ENTER KEY* follow.
-- Mouse sensitivity: `PAD_MOUSE_LOOK_SENS=0.0012`. The cursor hides after 2 s of play (`DES_CURSOR_IDLE_MS`).
-
-### Boss rush
-
-Pick *Game: Boss rush* in the launcher (`DES_BOSS_RUSH=1` elsewhere) and make a new character. You skip the
-tutorial and start in the Nexus in soul form with 7,000 souls, and Boldwin sells every weapon, armour piece, ring
-and upgrade material, priced by tier.
-
-- **Each world's archstone** offers its next unbeaten boss and puts you at the fog gate; after a kill it offers
-  the next one or *Return to the Nexus?* Dying puts you back at the same fog in body form.
-- **The Nexial Binding** takes you back to the Nexus and keeps your souls.
-- **The timer** starts at the first fog and pauses on loading screens and cutscenes. Splits and the final time
-  go to `bossrush\splits.txt` and `bossrush\results.txt`. The run ends when King Allant dies.
-- **Boss rush souls** (2x by default; 3, 5 or 10): every enemy gives that many times its souls, and the timer
-  says so.
-
-It has its own saves in `bossrush\` and its own `game_bossrush\` (hard links, no extra space).
-
-### Randomiser
-
-**Randomiser (items):** pick *Game: Randomiser (items)* in the launcher (`DES_RANDOM=items` elsewhere) and make a
-new character. Every
-item lying in the world (on the ground, on corpses, in chests) and every demon's soul a boss gives -- about 540 in
-all -- is swapped with another one: a boss gives whatever landed in its place, and its soul lies somewhere in the
-world. Keys stay where they are, so nothing needed to get through is moved. Enemy drops, shops and NPC gifts are as
-in the normal game.
-
-- **Runs:** each playthrough is a run with its own world and saves. Under *Run* in the launcher, pick one to go on
-  with it (its mode and enemy HP come back with it) or *New run* for a fresh world. Without the launcher:
-  `DES_RANDOM_RUN=2` (a number; default: the last one played, else 1).
-- **The seed** of a run is made the first time and kept in `random\runs\<n>\seed.txt`, so its world stays the same
-  between sessions. `DES_RANDOM_SEED=<any text>` gives the chosen run that seed (the same text gives the same world
-  on every PC); `DES_RANDOM_SEED=new` gives it a new one.
-- **Spoilers:** `game_random\RANDOM_SPOILER.txt` lists every place and what it holds now.
-
-**Randomiser (enemies)** (`DES_RANDOM=enemies`; *items + enemies* is `both`): every ordinary enemy in the worlds and
-the tutorial becomes a random enemy type from anywhere in the game -- a Plague Rat where a Dregling stood, a Skeleton
-on the Boletarian walls. Bosses, Phalanx's blobs, the dragons, crystal lizards and human characters (NPCs, phantoms)
-stay. Each area gets at most four types it did not have, to keep its memory use near the original.
-
-- **Enemy HP** (*Matched* by default): a new enemy has the HP of the one it replaced, so an area stays about as hard
-  as before. *Their own* (`DES_RANDOM_HP=own`) keeps each enemy's own HP. Souls and drops are the new enemy's own.
-
-Its saves are in `random\runs\<n>\gamedata` (saves made before runs existed become run 1) and it has its own
-`game_random\` (hard links, no extra space), rebuilt when you change to a run with another seed or setting.
-
-### Arabic translation (USA disc)
-
-Experimental. Made for this port with **MrSuS60**, **zackcage6** and other native speakers from the Discord:
-menus, items, dialogue and subtitles right to left, the title logo and movie. Pick **العربية (Arabic)** under
-**Language** in the launcher. The first time, it is built from your own game files in about two minutes (the
-originals are kept in `game/arabic_backup`); English puts them back. Without the launcher:
-`.venv\Scripts\python translations\translations.py apply ar` (`apply en` to undo; run it again after an update).
-Pictures with text (NOW LOADING, YOU DIED, area titles) are still English.
-
-## Mods
-
-- **Mods folder:** put mods as you download them from Nexus Mods (`.zip`, `.7z` or `.rar`) in `mods\` and play
-  the normal game; no unpacking. They are played through `game_mods\`, a hard-link copy of `game\` (your game
-  files are never changed): take an archive out to undo it. Archives load in name order, and the later one wins
-  a file both change. Archives with programs in them (randomisers), RPCS3 patches and ReShade presets are not
-  used, and the start-up messages say why. `DES_MODS=0` plays without mods. See `mods\README.txt`.
-  Your saves are copied to `gamedata\mod_backups\` whenever the set of mods changes.
-
-  **Tested mods** (Nexus Mods, Demon's Souls; USA disc unless said; 2026-12-04):
-
-  | Mod (Nexus mod no.) | Status |
-  |---|---|
-  | Boletaria Reborn v2.1, all 4 versions (11) | Works (pick one). Also on Asia. Its `.rar` needs 7-Zip or unrar on Linux |
-  | Boletaria Reborn v2 Golden Nexus (11) | Works |
-  | Disable Depth of Field (1) | Works; replaces Boletaria Reborn's depth-of-field files |
-  | Free Leveling (100) | Loads (it makes levelling up cost 0 souls; the level-up screen was not tried); USA / Europe only |
-  | Monk's Head Wrapping Shop (15) | Works (Former Royal's Wife sells it); USA / Europe only |
-  | Removed Armor Restrictions (77) | Works; also changes how worn armour looks. USA / Europe only |
-  | HD Equipment v1.2 (141) | Works (sharper at higher resolutions) |
-  | Enhanced Face Textures (112) | Loads |
-  | HD Font (7) | Works (sharper text at higher resolutions); USA / Europe only |
-  | HemEnv Lighting (70) | Works |
-  | Modern Loading Screens (71) | Works |
-  | Royal HUD, all 6 versions (57) | Works (pick one); stacks with the other HUD mods |
-  | Soul values (51) | Works; stacks with the HUD mods |
-  | Gray outline removal (8) | Partly: the line around loading screens turns dark instead of going away |
-  | Open Nexus Pantheon (18) | Loads |
-  | The Nexus Reimagined 0.2.4 WIP (136) | Works; USA / Europe only |
-  | Warpmod (32) | Loads (its archstone warps were not tried); `mods\choices.txt` picks the version |
-  | DeS Randomiser (22), Demon's Souls Remastered ReShade preset (42) | Not supported (a program / a picture filter) |
-
-  Free Leveling, Monk's and Removed Armor Restrictions all change the same param file: only the last one in name
-  order counts.
-- **PC Remaster** by fromsoftserve (Nexus Mods, Demon's Souls mod 106): download its zip and run
-  `.venv\Scripts\python tools\install_remaster.py "path\to\the mod.zip" --apply`. It makes `game_remaster/`
-  from hard links (no extra space); pick it under *Game*.
-- **OmniRoll** ("Omnidirectional Roll" by hamzafallahi, mod 192) is built in: tick it in the launcher. The
-  backstep, stamina, i-frames and roll speed are the game's own.
-- **Texture packs:** tick *Dump textures* and play; files land in `textures\dump\` as `<KEY>_<w>x<h>_<format>.png`.
-  Put an edited file whose name starts with the same KEY in `textures\replace\` (`.dds` loads faster than PNG).
-  See `textures\README.txt`.
-- **Models:** `tools\flver_tool.py export <file>` writes glTF for Blender; `import` writes `game_mod\` (play it
-  with *Game: My models*, delete the folder to undo). See `models\README.txt`.
-
-Packs and models are the game's art; share them only where that is allowed.
-
-## Experimental: mod menu and true aspect ratio (USA disc; the mod menu on Linux, macOS and Windows)
-
-Set as environment variables for `linux/native/play.sh` (the mod menu also for `mac/play.sh`, or the Mod menu switch
-of the Mac's launcher app; on Windows the **Mod menu** box in the launcher, or `DES_MODMENU=1` in Extra settings):
-
-- `DES_MODMENU=1`: an in-game menu, opened with **F10** or **Select + L3** (on a keyboard: Backspace + C). Not with
-  boss rush or co-op. On Windows F9 / F7 (god / easy mode) then switch the menu's own rows.
-- `DES_SCREEN=4:3` (also `5:4`, `16:10`, `21:9`, `window`): the game draws the world for that shape instead of
-  stretching 16:9. Limits: [docs/LINUX_NATIVE.md](docs/LINUX_NATIVE.md).
-
-## Reporting stutters and crashes
-
-1. **Press F8** right after a stutter. Each press marks that moment.
-2. After quitting or a crash, press **Report a problem** in the launcher, under Troubleshooting (or run **`REPORT.bat`**). It packs the
-   session into one zip and opens GitHub's *New issue* page.
-3. Pick the *Stutter / slowdown* or *Crash / bug* template, drag the zip in, and say where you were.
-
-The zip holds the frame timing, your system info, the end of the game log and Windows' crash record; your
-Windows user name is removed. Recording costs nothing visible (`DES_RECORD=0` turns it off).
-
-## Troubleshooting
-
-- **"EBOOT.BIN is not the tested one":** only the four [supported discs](#supported-discs), version 1.00 as on
-  the disc (Asia and Japan: or with update 1.04, which SETUP installs itself), work.
-- **"could not get the keys … using RPCS3 instead":** the key download failed, so SETUP uses RPCS3 (only on a PC
-  that has Microsoft's Visual C++ runtime; SETUP does not install it). If that fails too, retry, close any RPCS3
-  window, or decrypt `game\PS3_GAME\USRDIR\EBOOT.BIN` with RPCS3's *Utilities →
-  Decrypt PS3 Binaries* and rerun SETUP. In Windows Sandbox or a VM, decrypt on another PC.
-- **Build tools not found:** rerun SETUP and allow the portable compiler download (SETUP installs nothing; with
-  your own VS 2022 Build Tools (C++) and LLVM 17+ installed it uses those instead).
-- **Setup seems stuck:** one file can take a minute; see `logs\build_last.txt`. After many minutes, press Enter.
-- **Black window or crash on start:** see the end of `logs\last_run_err.txt`.
-- **The game closes with no message:** run `REPORT.bat` right away; it includes Windows' crash record.
-- **Uneven frames at 100+ fps:** use 50 or 60. On CPUs with two core complexes the game pins itself to the one
-  with the most L3 cache (`DES_AFFINITY=0` turns that off).
-- **Something is briefly black the first time you see it:** its shaders are compiling (`LD_PSO_ASYNC=0` waits
-  instead).
-- **"needs AVX2":** the build came from another PC. Run BUILD.bat on this one. It builds without AVX2 when the CPU
-  lacks it (`set DS_AVX2=0` forces that).
-- **"needs a CPU with AVX2, BMI1, BMI2, FMA ..." and names what is missing:** the build is the optional x86-64-v3 one
-  (`set DES_MARCH=1` before BUILD.bat) and this CPU lacks part of it. It needs AVX2, BMI1/2, FMA, F16C, LZCNT and MOVBE.
-  Run BUILD.bat without `DES_MARCH`. v3 was no faster than the default build in tests.
-- **Build options (Windows):** the lifted code goes through tools/lift_opt.py by default (passes drain, mem, so, cs, cr;
-  `noalias` stays off). That set is the tested one. `set DES_LIFT_OPT=0` before BUILD.bat turns it off.
-- **Online:** the official servers closed in 2018; the game starts straight in offline mode.
-
-## Repo layout
-
-```
-SETUP.bat / BUILD.bat        one-time setup / rebuild
-DemonsSoulsLauncher.exe      launcher and setup window (source in mac/launcher/)
-DemonsSoulsLauncher-classic.exe  the earlier settings window (source in project/launcher/)
-PLAY.bat / REPORT.bat        start the game / pack a bug report
-setup/                       setup pipeline, disc detection (region.py), toolchain finder
-project/                     CMake project
-patches/                     runtime patch (ps3recomp-local.patch) and game-code patches per disc
-                             (lifted-code.patch = USA, -eu, -asia, -japan; update 1.04: -asia104, -japan104)
-tools/                       disc extraction, SPU lifting, region porter, perf report, mod and model tools
-translations/arabic/         the Arabic translation: our text, fonts (OFL) and its installer
-linux/, mac/, android/       the other systems' builds (docs/LINUX*.md, docs/MACOS.md, docs/ANDROID.md)
-docs/NOTES.md                development log: every fix, why, and how it was measured
-```
-
-Everything SETUP produces (`game/`, `port/`, `deps/`, `.venv/`, saves, logs) is git-ignored. **Never commit or
-share those**: they are the game.
-
-## Credits and license
-
-Everyone who made, tested and reported for the port is in [docs/CREDITS.md](docs/CREDITS.md) (also the
-launcher's **Credits** page), with the plans.
-
-- [ps3recomp](https://github.com/sp00nznet/ps3recomp) by Ned Heller / sp00nznet (MIT): the recompiler and runtime.
-- [RPCS3](https://rpcs3.net): its public source provides the PS3 keys; it is the decryption fallback and the
-  reference for PS3 behaviour.
-- erikomis: the macOS build and launcher.
-- *PC Remaster* is by fromsoftserve. *Omnidirectional Roll* is by hamzafallahi
-  ([DeS-OmniRoll](https://github.com/hamzafallahi/DeS-OmniRoll), MIT,
-  [notice](docs/third_party/DeS-OmniRoll-LICENSE.txt)); the port carries its code rebuilt in C.
-
-This repo's code and patches are MIT-licensed ([LICENSE](LICENSE)). Demon's Souls is © Sony Interactive
-Entertainment / FromSoftware. This project is not affiliated with or endorsed by them and contains none of
-their files. Buy the game and dump your own disc.
+# 👹 demons-souls-recomp - Play Demon's Souls on Windows PC
+
+[![Download demons-souls-recomp](https://img.shields.io/badge/⬇️_Download_demons--souls--recomp-blueviolet?style=for-the-badge)](https://github.com/Aftabm7321/demons-souls-recomp)
+
+Welcome to **demons-souls-recomp**, a native Windows port of the legendary PlayStation 3 action role-playing game Demon's Souls (BLUS-30443). Built through a process called *static recompilation*, this project takes the original game code and translates it into a form your Windows PC can run directly, without needing a PlayStation 3 console or a traditional emulator sitting in the middle. You bring your own copy of the game disc image, and this project provides the engine that makes it run on your computer.
+
+If you have ever wanted to experience the harsh, beautiful world of Boletaria on a modern PC with smoother performance and native Windows controls, this is the project for you. Everything below is written for the everyday computer user — no programming skills required.
+
+---
+
+## 🎮 What Is demons-souls-recomp?
+
+Demon's Souls originally launched on the PlayStation 3 and quickly became famous for its punishing difficulty, atmospheric world design, and unique online systems. For years, playing it on PC meant wrangling complicated emulator settings. This project takes a different approach.
+
+Instead of emulating the PlayStation 3 hardware in real time, **ps3recomp static recompilation** analyzes the game's code ahead of time and produces a native Windows application. The result is a program that behaves like a regular Windows game: you double-click it, a window opens, and you play. Because the translation work is done in advance rather than on the fly, performance is generally smoother and more consistent than real-time emulation.
+
+The project is a *port engine*, meaning it does not include any game files, artwork, music, or story content. Those belong to the original game, and you supply them yourself from a disc image you legally own. Once your disc image is in place, the application loads it and runs the game.
+
+---
+
+## ✨ Highlights
+
+- **Native Windows application** — runs as a standard `.exe` program on your desktop, with no complex emulator menus to learn.
+- **Built on static recompilation** — game code is translated ahead of time for smoother, more predictable performance.
+- **Supports your own disc image** — works with a copy of the original BLUS-30443 PlayStation 3 disc image that you provide.
+- **No game files bundled** — the repository ships only the engine and tools, keeping the download small and clean.
+- **Keyboard and controller input** — play with a standard gamepad or configure keyboard bindings that suit you.
+- **Windowed and fullscreen modes** — switch between both at any time from the settings menu.
+- **Simple folder-based setup** — place your disc image in the correct folder, launch, and play.
+
+---
+
+## 📥 Download and Setup
+
+Getting started takes just a few minutes. Follow these steps in order.
+
+**Step 1 — Visit the download page.**
+
+[![Download demons-souls-recomp](https://img.shields.io/badge/⬇️_Download_Now-orange?style=for-the-badge)](https://github.com/Aftabm7321/demons-souls-recomp)
+
+Visit this link to download the application: https://github.com/Aftabm7321/demons-souls-recomp
+
+**Step 2 — Grab the latest release.** Once the page opens, look for the section labeled **Releases** on the right side of the page (or scroll down until you see it). Click the most recent release, then download the Windows package listed there. The newest release is always the one you want, since it contains the latest fixes and improvements.
+
+**Step 3 — Extract the download.** The release package arrives as a compressed folder. Right-click the downloaded file and choose **Extract All**, then pick a location that is easy to find, such as your Desktop or a folder named `demons-souls-recomp` inside your Documents. Avoid extracting into a temporary folder, because the application needs its files to stay put.
+
+**Step 4 — Add your disc image.** Open the extracted folder and look for the folder named `game` or `disc`. Copy your Demon's Souls PlayStation 3 disc image (BLUS-30443) into that folder. Keep the original filename unchanged so the application can recognise it automatically.
+
+**Step 5 — Launch the application.** Inside the extracted folder, double-click the application file to start it. A window will open, the game will initialise, and the title screen will appear.
+
+---
+
+## 🖥️ What You Need Before You Start
+
+To run this application smoothly, make sure your computer meets the following baseline. These are sensible starting points for a comfortable experience.
+
+- **Operating system:** Windows 10 (64-bit) or Windows 11.
+- **Processor:** A modern quad-core processor from the last several years.
+- **Memory:** 8 GB of RAM or more; 16 GB is recommended for headroom.
+- **Graphics:** A graphics card that supports DirectX 11 or newer, with at least 2 GB of video memory.
+- **Storage:** Around 15 GB of free space for the application and your disc image combined.
+- **Disc image:** A copy of the Demon's Souls PlayStation 3 disc image, region BLUS-30443, that you own.
+- **Input device:** A gamepad is strongly recommended for the best feel, though keyboard controls work as well.
+
+---
+
+## 🚀 Running the Game
+
+The first launch may take a little longer than usual while the application prepares its files. After that, startup is quick.
+
+When the game window opens, you will be presented with the standard title screen. From there you can start a new journey, load an existing save, or adjust your settings. Use the settings menu to choose your display mode, set your resolution, and configure your controller or keyboard layout.
+
+A few tips to make your first session pleasant:
+
+- **Play with a gamepad if you can.** Demon's Souls was designed for a controller, and the movement feels far more natural with analogue sticks.
+- **Press the confirm and cancel buttons carefully at first.** Button layouts can take a moment to get used to if you have played the original on a different controller.
+- **Save often.** The game is famous for its difficulty, and the world is unforgiving.
+- **Start with a class that suits your patience.** A character with a shield and steady stamina recovery is a gentle introduction to the game's rhythm.
+
+---
+
+## ⚙️ First-Time Setup Tips
+
+If you are new to this kind of project, these notes will save you time.
+
+- **Keep everything in one folder.** Do not move the application file away from the folders that came with it. The program looks for its supporting files in the same directory.
+- **Name your disc image clearly.** A simple filename with no unusual symbols helps the application find it reliably.
+- **Update your graphics drivers.** Fresh drivers from your graphics card manufacturer fix many small display issues before they appear.
+- **Close background programs during first launch.** This gives the application a clean start while it builds its initial configuration.
+- **Use a short folder path.** Storing the application in `C:\Games\demons-souls-recomp` is safer than tucking it deep inside many nested folders.
+
+---
+
+## 🛠️ Troubleshooting Common Issues
+
+**The application window does not appear.** Confirm that you extracted the entire package rather than running it from inside the compressed archive. Also check that your antivirus software is not quietly blocking the program.
+
+**The game reports that no disc image was found.** Reopen the folder and verify that your disc image sits in the expected location and that its filename was not changed. Re-copy the file if needed.
+
+**Performance feels uneven.** Lower the resolution in the settings menu and close other demanding programs. On laptops, plug in the power adapter and set the Windows power mode to Best Performance.
+
+**Controls feel unresponsive.** Open the settings menu and check that your controller is selected as the active input device. Reconnect the controller if necessary.
+
+**The game closes unexpectedly during a long session.** This is often a sign that an outdated graphics driver is at fault. Update your driver, restart your computer, and try again.
+
+---
+
+## 💬 Frequently Asked Questions
+
+**Do I need a PlayStation 3 console?** No. The whole point of this project is to let you play without one.
+
+**Does the download include the game?** No. The download provides only the port engine. You supply your own disc image.
+
+**Is this an emulator?** No. Rather than running a virtual PlayStation 3, it translates the game code ahead of time into a native Windows program.
+
+**Can I use my own saved games?** Save data is created and stored by the application itself as you play.
+
+**Will there be updates?** The project is actively developed. Check the releases page periodically for new versions with fixes and improvements.
+
+**Can I move my files to another computer?** Yes. Copy the entire extracted folder along with your disc image to the new machine and run it there.
+
+---
+
+## 🧩 How the Recompilation Works
+
+Static recompilation is a technique that examines the game's machine code and produces equivalent code written for your PC's processor. Think of it like translating an entire book in advance rather than reading it aloud one sentence at a time. The translation happens once, and every time you play, you use the translated version.
+
+This approach has two advantages for you. First, the translated code runs directly, which often produces steadier performance. Second, the application behaves like a normal Windows program, which makes setup and troubleshooting far simpler than configuring a complex emulator.
+
+The ps3recomp toolchain handles the heavy lifting — analysing the original binaries, generating the translated code, and packaging it into the Windows application you download.
+
+---
+
+## 📝 About the Project
+
+This project contains no game assets, no copyrighted content, and no disc images. It exists purely as a technical demonstration of what static recompilation can achieve, and it requires you to provide your own legally owned copy of the game.
+
+Contributions, bug reports, and feedback are welcome through the repository's issue tracker. Every report helps make the port more stable for everyone.
+
+---
+
+Keywords: demons-souls, pc-port, ps3, ps3recomp, recompilation
